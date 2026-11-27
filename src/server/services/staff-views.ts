@@ -1,0 +1,72 @@
+import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from "drizzle-orm";
+import { db, schema } from "../db";
+import { cairoToUtc, addDays } from "../lib/time";
+
+export type BookingFilter = {
+  branchId?: string; from?: string; to?: string; status?: string; visitType?: string; source?: string; method?: string; callStatus?: string; q?: string; sessionId?: string;
+};
+
+export async function listBookings(f: BookingFilter, limit = 200) {
+  const w: SQL[] = [];
+  if (f.branchId) w.push(eq(schema.sessions.branchId, f.branchId));
+  if (f.from) w.push(gte(schema.sessions.date, f.from));
+  if (f.to) w.push(lte(schema.sessions.date, f.to));
+  if (f.sessionId) w.push(eq(schema.bookings.sessionId, f.sessionId));
+  if (f.status === "completed") w.push(and(eq(schema.bookings.status, "confirmed"), sql`${schema.sessions.startsAt} <= now()`)!);
+  else if (f.status === "expired") w.push(sql`(${schema.bookings.status} = 'expired' or (${schema.bookings.status} in ('pending_payment','awaiting_transfer') and ${schema.bookings.holdExpiresAt} <= now()))`);
+  else if (f.status === "active") w.push(sql`(${schema.bookings.status} = 'confirmed' or (${schema.bookings.status} in ('pending_payment','awaiting_transfer') and ${schema.bookings.holdExpiresAt} > now()))`);
+  else if (f.status) w.push(eq(schema.bookings.status, f.status));
+  if (f.visitType) w.push(eq(schema.bookings.visitType, f.visitType));
+  if (f.source) w.push(eq(schema.bookings.source, f.source));
+  if (f.callStatus) w.push(eq(schema.bookings.callStatus, f.callStatus));
+  if (f.method) w.push(sql`exists (select 1 from payments p where p.booking_id = ${schema.bookings.id} and p.status = 'succeeded' and p.method = ${f.method})`);
+  if (f.q) {
+    const q = f.q.trim();
+    w.push(or(ilike(schema.patientProfiles.fullName, `%${q}%`), ilike(schema.patientProfiles.phone, `%${q.replace(/\s/g, "")}%`), ilike(schema.bookings.code, `%${q.toUpperCase()}%`))!);
+  }
+  return db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles })
+    .from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(w.length ? and(...w) : undefined)
+    .orderBy(desc(schema.sessions.startsAt), asc(schema.bookings.createdAt))
+    .limit(limit);
+}
+
+export async function transferQueue() {
+  return db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles })
+    .from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(or(eq(schema.bookings.status, "awaiting_transfer"), and(eq(schema.bookings.status, "expired"), eq(schema.bookings.holdKind, "transfer"), gte(schema.sessions.startsAt, new Date()))))
+    .orderBy(asc(schema.bookings.holdExpiresAt));
+}
+
+export async function callList(date: string) {
+  return db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles })
+    .from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(and(eq(schema.sessions.date, date), eq(schema.bookings.status, "confirmed")))
+    .orderBy(asc(schema.branches.sort), asc(schema.sessions.startTime), asc(schema.bookings.createdAt));
+}
+
+export async function patientFile(profileId: string) {
+  const [p] = await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, profileId));
+  if (!p) return null;
+  const account = p.accountId ? (await db.select().from(schema.users).where(eq(schema.users.id, p.accountId)))[0] : null;
+  const bookings = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches }).from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .where(eq(schema.bookings.patientId, profileId)).orderBy(desc(schema.sessions.startsAt));
+  const ids = bookings.map((x) => x.b.id);
+  const payments = ids.length ? await db.select().from(schema.payments).where(and(inArray(schema.payments.bookingId, ids), eq(schema.payments.status, "succeeded"))) : [];
+  const docs = await db.select({ d: schema.documents, f: { mime: schema.files.mime, size: schema.files.size } }).from(schema.documents)
+    .innerJoin(schema.files, eq(schema.files.id, schema.documents.fileId)).where(eq(schema.documents.patientId, profileId)).orderBy(desc(schema.documents.createdAt));
+  return { p, account, bookings, payments, docs };
+}
+
+export function dayRange(from: string, to: string) { return { start: cairoToUtc(from, "00:00"), end: cairoToUtc(addDays(to, 1), "00:00") }; }

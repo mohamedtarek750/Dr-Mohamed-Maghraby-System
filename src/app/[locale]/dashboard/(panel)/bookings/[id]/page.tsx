@@ -1,0 +1,110 @@
+import { notFound } from "next/navigation";
+import { setRequestLocale } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
+import { requireStaff } from "@/server/web/current";
+import { bookingDetail } from "@/server/services/views";
+import { displayStatus, holdActive } from "@/server/services/bookings";
+import { getClinic } from "@/server/services/clinic";
+import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
+import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
+import { Section } from "@/components/dash/kit";
+import { NotesEditor, MeetingLinkEditor, StaffCancel, StaffReschedule, RecordPayment, TransferActions, CallRow, DocViewerButton, RefundControls } from "@/components/dash/booking-actions";
+import { L, money } from "@/lib/l";
+import { audit } from "@/server/lib/audit";
+
+export default async function BookingDetail({ params }: { params: Promise<{ locale: string; id: string }> }) {
+  const { locale, id } = await params;
+  setRequestLocale(locale);
+  const v = await requireStaff(locale, "bookings.view");
+  if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
+  const d = await bookingDetail(id);
+  if (!d) notFound();
+  const { b, s, br, p, u } = d;
+  await audit(v.user.id, "booking.viewed", "booking", b.id);
+  const c = await getClinic();
+  const st = displayStatus(b, s.startsAt);
+  const has = (x: string) => v.perms.has(x as never);
+  const started = s.startsAt <= new Date();
+  const branches = c.branches.map((x) => ({ id: x.id, name: locale === "en" ? x.nameEn : x.nameAr }));
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="font-mono text-2xl font-bold" dir="ltr">{b.code}</p>
+          <p className="text-ink-soft">{locale === "en" ? br.nameEn : br.nameAr} · {fmtDate(s.date, locale)} · {fmtTime12(s.startTime, locale)} – {fmtTime12(s.endTime, locale)}</p>
+        </div>
+        <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Section title={L(locale, "المريض", "Patient")}>
+          <p className="font-semibold">{has("patients.view") ? <Link href={`/dashboard/patients/${p.id}`} className="text-crimson underline">{p.fullName}</Link> : p.fullName}</p>
+          <p className="text-sm text-ink-soft">{p.age != null && `${p.age} ${L(locale, "سنة", "yrs")}`}</p>
+          {has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}{u?.email && ` · ${u.email}`}</p>}
+          <p className="mt-2 text-sm">{b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {b.isFollowUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>
+          {has("payments.view") && <p className="mt-1 text-sm">{L(locale, "السعر", "Price")}: <b>{money(b.price, locale)}</b> · {L(locale, "المدفوع", "Paid")}: <b>{money(b.amountPaid, locale)}</b></p>}
+          {b.status === "awaiting_transfer" && holdActive(b) && <p className="mt-1 text-sm text-warn">{L(locale, "المهلة حتى", "Hold until")} {fmtDateTime(b.holdExpiresAt!, locale)}</p>}
+        </Section>
+
+        <Section title={L(locale, "الإجراءات", "Actions")}>
+          <div className="flex flex-wrap gap-2">
+            {(b.status === "confirmed") && has("bookings.reschedule") && (!started || has("bookings.reschedule_past")) && <StaffReschedule bookingId={b.id} branches={branches} past={started} defaultBranch={br.id} />}
+            {["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status) && has("bookings.cancel") && <StaffCancel bookingId={b.id} />}
+          </div>
+          {(b.status === "awaiting_transfer" || (b.status === "expired" && b.holdKind === "transfer")) && has("bookings.confirm_transfer") && (
+            <div className="mt-3"><TransferActions bookingId={b.id} patientId={p.id} active={holdActive(b)} amount={b.price - b.amountPaid} receipts={has("payments.view_receipts") ? d.receipts.map((r) => r.id) : []} /></div>
+          )}
+          {b.status === "confirmed" && b.amountPaid < b.price && has("payments.record_manual") && (
+            <div className="mt-3"><p className="mb-1 text-sm font-semibold">{L(locale, "تسجيل دفعة متبقية", "Record a remaining payment")}</p><RecordPayment bookingId={b.id} due={b.price - b.amountPaid} canOverride={has("payments.override_amount")} /></div>
+          )}
+        </Section>
+
+        {has("bookings.set_call_status") && b.status === "confirmed" && (
+          <Section title={L(locale, "مكالمة التأكيد", "Confirmation call")}>
+            <p className="mb-2 text-sm text-muted">{CALL_STATUS[b.callStatus]?.[locale === "en" ? 1 : 0]}</p>
+            <CallRow bookingId={b.id} status={b.callStatus} note={b.callNote} phone={has("patients.view_contact") ? p.phone : null} />
+          </Section>
+        )}
+        {br.isOnline && has("bookings.set_meeting_link") && (
+          <Section title={L(locale, "رابط زووم", "Zoom link")}>
+            <MeetingLinkEditor bookingId={b.id} link={b.meetingLink ?? s.meetingLink ?? ""} />
+            <p className="mt-1 text-xs text-muted">{L(locale, "يظهر للمريض فقط بعد تأكيد الحجز.", "Shown to the patient only once the booking is confirmed.")}</p>
+          </Section>
+        )}
+        {has("bookings.edit_notes") && <Section title={L(locale, "ملاحظات داخلية", "Internal notes")}><NotesEditor bookingId={b.id} notes={b.internalNotes ?? ""} /></Section>}
+
+        {has("payments.view") && (
+          <Section title={L(locale, "المدفوعات", "Payments")}>
+            <ul className="space-y-2 text-sm">
+              {d.payments.map(({ p: pay, by }) => (
+                <li key={pay.id} className="flex flex-wrap justify-between gap-2 rounded-lg bg-paper p-2">
+                  <span>{methodName(pay.method, locale)} · {pay.channel === "gateway" ? L(locale, "بوابة", "gateway") : L(locale, "يدوي", "manual")} · {pay.purpose === "difference" ? L(locale, "فرق سعر", "difference") : ""} {by && `· ${by}`}{pay.reference && ` · ${pay.reference}`}</span>
+                  <span><b>{money(pay.amount, locale)}</b> · {pay.status}</span>
+                </li>
+              ))}
+              {!d.payments.length && <li className="text-muted">—</li>}
+            </ul>
+            {d.refunds.length > 0 && <div className="mt-3 space-y-2">{d.refunds.map((r) => (
+              <div key={r.id} className="rounded-lg border border-line p-2 text-sm">
+                <p>{L(locale, "استرداد", "Refund")}: <b>{money(r.amount, locale)}</b> · {r.status} {r.reason && `· ${r.reason}`}</p>
+                {has("payments.refund") && <RefundControls id={r.id} status={r.status} amount={r.amount} gateway={!!d.payments.find((x) => x.p.id === r.paymentId && x.p.channel === "gateway")} />}
+              </div>
+            ))}</div>}
+          </Section>
+        )}
+
+        {has("payments.view_receipts") && d.receipts.length > 0 && (
+          <Section title={L(locale, "إيصالات التحويل", "Transfer receipts")}><div className="flex flex-wrap gap-2">{d.receipts.map((r, i) => <DocViewerButton key={r.id} documentId={r.id} label={`${L(locale, "إيصال", "Receipt")} ${i + 1}`} />)}</div></Section>
+        )}
+      </div>
+
+      <Section title={L(locale, "سجل التغييرات", "Timeline")}>
+        <ol className="space-y-2 border-s-2 border-line ps-4 text-sm">
+          {d.events.map(({ e, actor }) => (
+            <li key={e.id}><span className="text-muted">{fmtDateTime(e.createdAt, locale)}</span> — <b>{e.type}</b>{e.toStatus && ` → ${e.toStatus}`}{actor && ` · ${actor}`}</li>
+          ))}
+        </ol>
+      </Section>
+    </div>
+  );
+}

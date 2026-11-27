@@ -22,19 +22,19 @@ export const DEFAULTS = {
     holdOnlineMin: 10, holdTransferMin: 120, bookingWindowDays: 30, closeBeforeMin: 60,
     rescheduleCutoffHours: 6, maxReschedules: 2, cancelCutoffHours: 24, refundPercent: 100,
     refundDifference: false, maxUnpaidHolds: 1,
-  } satisfies Policy,
+  } as Policy,
   contact: {
     numbers: ["01142009433", "01055011901", "01020805974", "01035563448"],
     open: "13:00", close: "23:00", helpline: "", email: "",
-  } satisfies Contact,
+  } as Contact,
   identity: {
     nameAr: "عيادات د. محمد مغربي — للأمراض النفسية وأمراض المخ والأعصاب",
     nameEn: "Dr. Mohamed Maghraby Clinics — Neurology and Psychiatry",
     doctorAr: "د. محمد مغربي",
     doctorEn: "Dr. Mohamed Maghraby",
     facebook: "https://www.facebook.com/share/18CLRz2fji/",
-  } satisfies Identity,
-  transfer: { number: "01095042201", accountName: "يارا مصطفى" } satisfies Transfer,
+  } as Identity,
+  transfer: { number: "01095042201", accountName: "يارا مصطفى" } as Transfer,
 };
 type Defaults = typeof DEFAULTS;
 export type SettingKey = keyof Defaults;

@@ -1,0 +1,309 @@
+"use server";
+import { z } from "zod";
+import { and, eq } from "drizzle-orm";
+import { act, currentViewer } from "@/server/web/current";
+import { fail } from "@/server/lib/errors";
+import { env } from "@/server/lib/env";
+import { db, schema } from "@/server/db";
+import { audit } from "@/server/lib/audit";
+import type { Permission } from "@/server/lib/permissions";
+import * as B from "@/server/services/bookings";
+import * as A from "@/server/services/admin";
+import { recordManualPayment } from "@/server/services/payments";
+import { createProfile, linkProfile, mergeProfiles, searchPatients } from "@/server/services/patients";
+import { storeUpload, addDocument, documentUrl, receiptUrl, deleteDocument } from "@/server/services/documents";
+import { setNewPassword } from "@/server/auth/core";
+import { notifyBooking } from "@/server/services/notify";
+import { sessionsWithCounts, ensureSessions } from "@/server/services/schedule";
+import { DEFAULTS } from "@/server/services/settings";
+
+async function staff(perm?: Permission | Permission[]) {
+  const v = await currentViewer();
+  if (!v || v.user.kind !== "staff") fail("session_expired", 401);
+  if (v!.user.mustChangePassword || (env.staff2fa() && !v!.user.totpEnabled)) fail("forbidden", 403);
+  if (perm) { const l = Array.isArray(perm) ? perm : [perm]; if (!l.some((p) => v!.perms.has(p))) fail("forbidden", 403); }
+  return { id: v!.user.id, perms: v!.perms as Set<string>, user: v!.user, sessionId: v!.sessionId };
+}
+const uuid = z.string().uuid();
+
+/* ---------- first sign-in ---------- */
+export async function setFirstPasswordAction(input: { password: string }) {
+  return act(async () => {
+    const v = await currentViewer();
+    if (!v || v.user.kind !== "staff") fail("session_expired", 401);
+    await setNewPassword(v!.user, z.string().min(1).max(200).parse(input.password), v!.sessionId);
+  });
+}
+
+/* ---------- bookings ---------- */
+export async function confirmTransferAction(bookingId: string, input: { method: string; reference?: string; receiptFileId?: string | null }) {
+  return act(async () => { const a = await staff("bookings.confirm_transfer"); return B.confirmTransfer(a.id, uuid.parse(bookingId), input); });
+}
+export async function rejectTransferAction(bookingId: string, reason?: string) {
+  return act(async () => { const a = await staff("bookings.confirm_transfer"); await B.rejectTransfer(a.id, uuid.parse(bookingId), reason); });
+}
+export async function reviveAction(bookingId: string) {
+  return act(async () => { const a = await staff("bookings.confirm_transfer"); await B.reviveBooking(a.id, uuid.parse(bookingId)); });
+}
+
+const ManualInput = z.object({
+  sessionId: uuid, visitType: z.enum(["regular", "urgent"]), isFollowUp: z.boolean().optional(),
+  patient: z.union([z.object({ id: uuid }), z.object({ fullName: z.string().trim().min(3).max(150), age: z.coerce.number().int().min(0).max(120).nullable(), phone: z.string().max(30) })]),
+  payment: z.object({ method: z.enum(["instapay", "vodafone_cash", "cash", "bank_transfer", "other"]), amount: z.coerce.number().int().min(0).optional(), reference: z.string().max(120).optional(), receiptFileId: uuid.nullable().optional() }).nullable(),
+  saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(),
+});
+export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
+  return act(async () => {
+    const a = await staff("bookings.create_manual");
+    const d = ManualInput.parse(input);
+    let patientId: string;
+    if ("id" in d.patient) patientId = d.patient.id;
+    else {
+      if (!a.perms.has("patients.create")) fail("forbidden", 403);
+      patientId = (await createProfile({ accountId: null, fullName: d.patient.fullName, age: d.patient.age, phone: d.patient.phone, createdBy: a.id })).id;
+    }
+    const b = await B.createManualBooking(a, { sessionId: d.sessionId, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes });
+    return { id: b.id, code: b.code };
+  });
+}
+export async function findPatientsAction(q: string) {
+  return act(async () => {
+    const a = await staff("patients.view");
+    const rows = await searchPatients(z.string().max(100).parse(q), 10);
+    return rows.map((p) => ({ id: p.id, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••" }));
+  });
+}
+export async function sessionsForDateAction(branchId: string, date: string) {
+  return act(async () => {
+    const a = await staff(["bookings.create_manual", "bookings.reschedule", "schedule.view"]);
+    z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(date);
+    await ensureSessions(date, date, [uuid.parse(branchId)]);
+    const list = await sessionsWithCounts({ from: date, to: date, branchId });
+    const [pr] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "regular")));
+    const [pu] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
+    const occ = a.perms.has("bookings.view_occupancy");
+    return {
+      prices: { regular: pr?.price ?? 0, urgent: pu?.offered ? pu.price : null },
+      sessions: list.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime, capR: s.capacityRegular, capU: s.capacityUrgent, takenR: occ ? s.takenRegular : null, takenU: occ ? s.takenUrgent : null })),
+    };
+  });
+}
+
+export async function staffRescheduleAction(bookingId: string, sessionId: string, visitType: "regular" | "urgent", reason?: string) {
+  return act(async () => {
+    const a = await staff("bookings.reschedule");
+    await B.rescheduleBooking({ id: a.id, isPatient: false, perms: a.perms }, uuid.parse(bookingId), { sessionId: uuid.parse(sessionId), visitType, reason });
+  });
+}
+export async function staffCancelAction(bookingId: string, reason: string, byClinic: boolean) {
+  return act(async () => { const a = await staff("bookings.cancel"); await B.cancelByStaff(a, uuid.parse(bookingId), z.string().max(500).parse(reason), byClinic); });
+}
+export async function setCallStatusAction(bookingId: string, status: string, note?: string) {
+  return act(async () => {
+    const a = await staff("bookings.set_call_status");
+    const st = z.enum(["not_called", "confirmed", "no_answer", "reschedule", "wont_come"]).parse(status);
+    await db.update(schema.bookings).set({ callStatus: st, callNote: note?.slice(0, 500) ?? null }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
+    await db.insert(schema.bookingEvents).values({ bookingId, type: "call_status", data: { status: st, note }, actorId: a.id });
+  });
+}
+export async function editNotesAction(bookingId: string, notes: string) {
+  return act(async () => {
+    const a = await staff("bookings.edit_notes");
+    await db.update(schema.bookings).set({ internalNotes: z.string().max(4000).parse(notes) }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
+    await audit(a.id, "booking.notes", "booking", bookingId);
+  });
+}
+export async function setMeetingLinkAction(bookingId: string, link: string) {
+  return act(async () => {
+    const a = await staff("bookings.set_meeting_link");
+    const url = link ? z.string().url().max(500).parse(link) : null;
+    await db.update(schema.bookings).set({ meetingLink: url }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
+    await audit(a.id, "booking.meeting_link", "booking", bookingId);
+    if (url) await notifyBooking(bookingId, "meeting_link");
+  });
+}
+export async function setSessionLinkAction(sessionId: string, link: string) {
+  return act(async () => {
+    const a = await staff("bookings.set_meeting_link");
+    const url = link ? z.string().url().max(500).parse(link) : null;
+    await db.update(schema.sessions).set({ meetingLink: url }).where(eq(schema.sessions.id, uuid.parse(sessionId)));
+    await audit(a.id, "session.meeting_link", "session", sessionId);
+  });
+}
+export async function recordPaymentAction(bookingId: string, input: { method: string; amount: number; reference?: string }) {
+  return act(async () => { const a = await staff("payments.record_manual"); await recordManualPayment(a, uuid.parse(bookingId), input); });
+}
+
+/* ---------- refunds ---------- */
+export async function approveRefundAction(refundId: string, amount?: number) {
+  return act(async () => { const a = await staff("payments.refund"); await B.approveRefund(a, uuid.parse(refundId), amount); });
+}
+export async function refundSentAction(refundId: string, method: string, reference?: string) {
+  return act(async () => { const a = await staff("payments.refund"); await B.markRefundSent(a, uuid.parse(refundId), { method, reference }); });
+}
+export async function rejectRefundAction(refundId: string) {
+  return act(async () => { const a = await staff("payments.refund"); await B.rejectRefund(a, uuid.parse(refundId)); });
+}
+export async function resolveAlertAction(id: string) {
+  return act(async () => { await staff("bookings.view"); await db.update(schema.staffAlerts).set({ resolvedAt: new Date() }).where(eq(schema.staffAlerts.id, uuid.parse(id))); });
+}
+
+/* ---------- patients & documents ---------- */
+export async function staffUploadAction(form: FormData) {
+  return act(async () => {
+    const a = await staff(["documents.upload", "payments.record_manual", "bookings.confirm_transfer"]);
+    const file = form.get("file");
+    if (!(file instanceof File)) fail("file_type");
+    const fileId = await storeUpload(Buffer.from(await (file as File).arrayBuffer()), a.id);
+    const patientId = form.get("patientId");
+    const docType = String(form.get("docType") || "other");
+    if (patientId && docType !== "receipt") {
+      if (!a.perms.has("documents.upload")) fail("forbidden", 403);
+      await addDocument({ patientId: uuid.parse(patientId), fileId, docType, title: String(form.get("title") || "") || undefined, uploadedBy: a.id, bookingId: form.get("bookingId") ? uuid.parse(form.get("bookingId")) : null });
+    } else if (patientId) {
+      await addDocument({ patientId: uuid.parse(patientId), fileId, docType: "receipt", uploadedBy: a.id, bookingId: form.get("bookingId") ? uuid.parse(form.get("bookingId")) : null });
+    }
+    return { fileId };
+  });
+}
+export async function openDocumentAction(documentId: string) {
+  return act(async () => {
+    const a = await staff(["documents.view", "payments.view_receipts"]);
+    const [d] = await db.select().from(schema.documents).where(eq(schema.documents.id, uuid.parse(documentId)));
+    if (!d) fail("not_found", 404);
+    if (d!.docType === "receipt" ? !a.perms.has("payments.view_receipts") && !a.perms.has("documents.view") : !a.perms.has("documents.view")) fail("forbidden", 403);
+    return { url: await documentUrl(a.id, documentId) };
+  });
+}
+export async function openReceiptFileAction(fileId: string) {
+  return act(async () => {
+    const a = await staff("payments.view_receipts");
+    await audit(a.id, "receipt.opened", "file", fileId);
+    return { url: receiptUrl(uuid.parse(fileId)) };
+  });
+}
+export async function deleteDocumentAction(documentId: string) {
+  return act(async () => { const a = await staff("documents.delete"); await deleteDocument(a.id, uuid.parse(documentId)); });
+}
+export async function createPatientAction(input: { fullName: string; age: number | null; phone: string; gender?: string | null }) {
+  return act(async () => { const a = await staff("patients.create"); return createProfile({ accountId: null, ...input, createdBy: a.id }); });
+}
+export async function editPatientAction(id: string, input: { fullName: string; age: number | null; phone: string; gender?: string | null; notes?: string }) {
+  return act(async () => {
+    const a = await staff("patients.edit");
+    const { normalizePhone } = await import("@/server/auth/core");
+    const phone = normalizePhone(input.phone); if (!phone) fail("phone_invalid");
+    await db.update(schema.patientProfiles).set({ fullName: input.fullName.trim(), age: input.age, phone: phone!, gender: input.gender || null, notes: input.notes ?? null }).where(eq(schema.patientProfiles.id, uuid.parse(id)));
+    await audit(a.id, "patient.edited", "patient", id);
+  });
+}
+export async function blockPatientAction(userId: string, blocked: boolean) {
+  return act(async () => {
+    const a = await staff("patients.block");
+    await db.update(schema.users).set({ blocked }).where(and(eq(schema.users.id, uuid.parse(userId)), eq(schema.users.kind, "patient")));
+    await audit(a.id, blocked ? "patient.blocked" : "patient.unblocked", "user", userId);
+  });
+}
+export async function deletePatientAction(profileId: string) {
+  return act(async () => {
+    const a = await staff("patients.delete");
+    const [p] = await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, uuid.parse(profileId)));
+    if (!p) fail("not_found", 404);
+    const docs = await db.select().from(schema.documents).where(eq(schema.documents.patientId, p!.id));
+    for (const d of docs) await deleteDocument(a.id, d.id);
+    await db.update(schema.patientProfiles).set({ fullName: "—", phone: "—", age: null, gender: null, notes: null, anonymized: true }).where(eq(schema.patientProfiles.id, p!.id));
+    await db.update(schema.bookings).set({ internalNotes: null, callNote: null }).where(eq(schema.bookings.patientId, p!.id));
+    await audit(a.id, "patient.deleted", "patient", p!.id);
+  });
+}
+export async function linkPatientAction(profileId: string, userId: string) {
+  return act(async () => { const a = await staff("patients.link_account"); await linkProfile(a, uuid.parse(profileId), uuid.parse(userId)); });
+}
+export async function mergePatientsAction(keepId: string, dropId: string) {
+  return act(async () => { const a = await staff("patients.link_account"); await mergeProfiles(a, uuid.parse(keepId), uuid.parse(dropId)); });
+}
+
+/* ---------- schedule ---------- */
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export async function addTemplateAction(input: { branchId: string; weekday: number; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
+  return act(async () => { const a = await staff("schedule.manage"); await A.addTemplate(a, z.object({ branchId: uuid, weekday: z.number().int().min(0).max(6), startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0).max(500), capacityUrgent: z.number().int().min(0).max(500) }).parse(input)); });
+}
+export async function updateTemplateAction(id: string, input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean }) {
+  return act(async () => { const a = await staff("schedule.manage"); await A.updateTemplate(a, uuid.parse(id), z.object({ startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0), capacityUrgent: z.number().int().min(0), defaultMeetingLink: z.string().url().nullable().optional().or(z.literal("").transform(() => null)), active: z.boolean() }).parse(input)); });
+}
+export async function deleteTemplateAction(id: string) {
+  return act(async () => { const a = await staff("schedule.manage"); await A.deleteTemplate(a, uuid.parse(id)); });
+}
+export async function closeDateAction(input: { branchId: string; date: string; reason?: string }) {
+  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.closeDate(a, { branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), reason: input.reason }); });
+}
+export async function extraPeriodAction(input: { branchId: string; date: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
+  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.addExtraPeriod(a, { ...input, branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), startTime: HHMM.parse(input.startTime), endTime: HHMM.parse(input.endTime) }); });
+}
+export async function capacityOverrideAction(sessionId: string, r: number, u: number) {
+  return act(async () => { const a = await staff("schedule.manage"); await A.overrideCapacity(a, uuid.parse(sessionId), { capacityRegular: z.number().int().min(0).parse(r), capacityUrgent: z.number().int().min(0).parse(u) }); });
+}
+export async function removeExceptionAction(id: string) {
+  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.removeException(a, uuid.parse(id)); });
+}
+
+/* ---------- clinic settings ---------- */
+export async function saveBranchAction(id: string | null, input: { slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; landmarksAr: string; landmarksEn: string; mapUrl: string | null; isOnline: boolean; active: boolean; sort: number }) {
+  return act(async () => {
+    const a = await staff("branches.manage");
+    const d = z.object({ slug: z.string().regex(/^[a-z0-9-]{2,40}$/), nameAr: z.string().min(2).max(120), nameEn: z.string().min(2).max(120), addressAr: z.string().max(300), addressEn: z.string().max(300), landmarksAr: z.string().max(300), landmarksEn: z.string().max(300), mapUrl: z.string().url().nullable().or(z.literal("").transform(() => null)), isOnline: z.boolean(), active: z.boolean(), sort: z.number().int() }).parse(input);
+    return A.saveBranch(a, id ? uuid.parse(id) : null, d);
+  });
+}
+export async function savePriceAction(branchId: string, visitType: string, price: number, offered: boolean) {
+  return act(async () => { const a = await staff("prices.manage"); await A.savePrice(a, uuid.parse(branchId), z.enum(["regular", "urgent"]).parse(visitType), z.number().int().min(0).max(1_000_000).parse(price), offered); });
+}
+export async function saveMethodAction(key: string, input: { enabled: boolean; instructionsAr?: string | null; instructionsEn?: string | null }) {
+  return act(async () => { const a = await staff("payment_methods.manage"); await A.saveMethod(a, z.string().max(60).parse(key), input); });
+}
+export async function savePolicyAction(v: typeof DEFAULTS.policy) {
+  return act(async () => {
+    const a = await staff("policies.manage");
+    const n = z.number().int().min(0).max(100000);
+    await A.saveSetting(a, "policy", z.object({ holdOnlineMin: n, holdTransferMin: n, bookingWindowDays: n, closeBeforeMin: n, rescheduleCutoffHours: n, maxReschedules: n, cancelCutoffHours: n, refundPercent: z.number().int().min(0).max(100), refundDifference: z.boolean(), maxUnpaidHolds: z.number().int().min(1).max(10) }).parse(v));
+  });
+}
+export async function saveContactAction(v: typeof DEFAULTS.contact) {
+  return act(async () => { const a = await staff("contact.manage"); await A.saveSetting(a, "contact", z.object({ numbers: z.array(z.string().regex(/^0\d{10}$/)).min(1).max(8), open: HHMM, close: HHMM, helpline: z.string().max(60), email: z.string().max(200) }).parse(v)); });
+}
+export async function saveTransferAction(v: typeof DEFAULTS.transfer) {
+  return act(async () => { const a = await staff("payment_methods.manage"); await A.saveSetting(a, "transfer", z.object({ number: z.string().min(5).max(30), accountName: z.string().min(2).max(100) }).parse(v)); });
+}
+export async function saveIdentityAction(v: typeof DEFAULTS.identity) {
+  return act(async () => { const a = await staff("content.manage"); await A.saveSetting(a, "identity", z.object({ nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), doctorAr: z.string().min(2).max(80), doctorEn: z.string().min(2).max(80), facebook: z.string().url() }).parse(v)); });
+}
+export async function saveContentAction(key: string, ar: string, en: string) {
+  return act(async () => { const a = await staff("content.manage"); await A.saveContent(a, z.string().regex(/^[a-z.]+$/).parse(key), z.string().max(50000).parse(ar), z.string().max(50000).parse(en)); });
+}
+
+/* ---------- users & roles ---------- */
+export async function inviteStaffAction(input: { email: string; name: string; roleId: string }) {
+  return act(async () => { const a = await staff("users.manage"); const r = await A.inviteStaff(a, { email: z.string().email().parse(input.email), name: z.string().min(1).max(100).parse(input.name), roleId: uuid.parse(input.roleId) }); return { link: r.link }; });
+}
+export async function updateStaffAction(userId: string, input: { name?: string; email?: string; roleId?: string; active?: boolean }) {
+  return act(async () => { const a = await staff("users.manage"); await A.updateStaff(a, uuid.parse(userId), input); });
+}
+export async function resetStaffPasswordAction(userId: string) {
+  return act(async () => { const a = await staff("users.manage"); return { temp: await A.resetStaffPassword(a, uuid.parse(userId)) }; });
+}
+export async function resetStaff2faAction(userId: string) {
+  return act(async () => { const a = await staff("users.manage"); await A.resetStaff2fa(a, uuid.parse(userId)); });
+}
+export async function setOverrideAction(userId: string, permission: string, mode: "grant" | "revoke" | "inherit") {
+  return act(async () => { const a = await staff("roles.manage"); await A.setUserOverride(a, uuid.parse(userId), permission as Permission, mode); });
+}
+export async function createRoleAction(nameAr: string, nameEn: string) {
+  return act(async () => { const a = await staff("roles.manage"); await A.createRole(a, { nameAr: z.string().min(2).max(80).parse(nameAr), nameEn: z.string().max(80).parse(nameEn) }); });
+}
+export async function setRolePermAction(roleId: string, permission: string, on: boolean) {
+  return act(async () => { const a = await staff("roles.manage"); await A.setRolePermission(a, uuid.parse(roleId), permission as Permission, on); });
+}
+export async function deleteRoleAction(roleId: string) {
+  return act(async () => { const a = await staff("roles.manage"); await A.deleteRole(a, uuid.parse(roleId)); });
+}

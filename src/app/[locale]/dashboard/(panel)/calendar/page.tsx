@@ -1,0 +1,62 @@
+import { setRequestLocale } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
+import { requireStaff } from "@/server/web/current";
+import { getClinic } from "@/server/services/clinic";
+import { ensureSessions, sessionsWithCounts } from "@/server/services/schedule";
+import { addDays, cairoDate, fmtShortDate, fmtTime12, weekdayOf } from "@/server/lib/time";
+import { Occ } from "@/components/dash/kit";
+import { L } from "@/lib/l";
+
+export default async function Calendar({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ branch?: string; start?: string }> }) {
+  const { locale } = await params;
+  setRequestLocale(locale);
+  const v = await requireStaff(locale, ["schedule.view", "bookings.view_occupancy"]);
+  const sp = await searchParams;
+  const c = await getClinic();
+  const branch = c.branches.find((b) => b.id === sp.branch) ?? c.branches[0];
+  const today = cairoDate();
+  const base = sp.start && /^\d{4}-\d{2}-\d{2}$/.test(sp.start) ? sp.start : today;
+  const start = addDays(base, -((weekdayOf(base) + 1) % 7)); // week starts Saturday
+  const end = addDays(start, 6);
+  if (branch) await ensureSessions(start, end, [branch.id]);
+  const sessions = branch ? await sessionsWithCounts({ from: start, to: end, branchId: branch.id }) : [];
+  const occ = v.perms.has("bookings.view_occupancy");
+  const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">{L(locale, "التقويم", "Calendar")}</h1>
+        <div className="flex flex-wrap gap-1">
+          {c.branches.map((b) => <Link key={b.id} href={`/dashboard/calendar?branch=${b.id}&start=${start}`} className={`btn btn-sm ${b.id === branch?.id ? "btn-primary" : "btn-secondary"}`}>{locale === "en" ? b.nameEn : b.nameAr}</Link>)}
+        </div>
+      </div>
+      <div className="flex items-center justify-between">
+        <Link className="btn btn-secondary btn-sm" href={`/dashboard/calendar?branch=${branch?.id}&start=${addDays(start, -7)}`}>{L(locale, "الأسبوع السابق", "Previous week")}</Link>
+        <span className="text-sm font-semibold">{fmtShortDate(start, locale)} – {fmtShortDate(end, locale)}</span>
+        <Link className="btn btn-secondary btn-sm" href={`/dashboard/calendar?branch=${branch?.id}&start=${addDays(start, 7)}`}>{L(locale, "الأسبوع التالي", "Next week")}</Link>
+      </div>
+      <div className="grid gap-2 md:grid-cols-7">
+        {days.map((d) => {
+          const list = sessions.filter((s) => s.date === d);
+          return (
+            <div key={d} className={`card min-h-24 p-2 ${d === today ? "border-crimson" : ""}`}>
+              <p className="mb-2 text-xs font-bold">{fmtShortDate(d, locale)}</p>
+              <div className="space-y-2">
+                {list.map((s) => (
+                  <Link key={s.id} href={`/dashboard/bookings?session=${s.id}`} className="block rounded-lg bg-paper p-2 text-xs hover:bg-blush">
+                    <p className="font-semibold">{fmtTime12(s.startTime, locale)}</p>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "ع", "R")} />
+                      {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "م", "U")} />}
+                    </div>
+                  </Link>
+                ))}
+                {!list.length && <p className="text-xs text-muted">—</p>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

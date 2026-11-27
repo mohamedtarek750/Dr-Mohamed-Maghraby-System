@@ -1,0 +1,49 @@
+import { setRequestLocale } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
+import { requireStaff } from "@/server/web/current";
+import { transferQueue } from "@/server/services/staff-views";
+import { holdActive } from "@/server/services/bookings";
+import { db, schema } from "@/server/db";
+import { inArray, and, eq } from "drizzle-orm";
+import { fmtShortDate, fmtTime12 } from "@/server/lib/time";
+import { Countdown } from "@/components/account-client";
+import { TransferActions } from "@/components/dash/booking-actions";
+import { L, money } from "@/lib/l";
+
+export default async function Transfers({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ q?: string }> }) {
+  const { locale } = await params;
+  setRequestLocale(locale);
+  const v = await requireStaff(locale, "bookings.confirm_transfer");
+  const { q } = await searchParams;
+  let rows = await transferQueue();
+  if (q) rows = rows.filter((r) => r.b.code.includes(q.toUpperCase().trim()) || r.p.phone.includes(q.trim()));
+  const receipts = rows.length ? await db.select().from(schema.documents).where(and(inArray(schema.documents.bookingId, rows.map((r) => r.b.id)), eq(schema.documents.docType, "receipt"))) : [];
+  return (
+    <div className="space-y-4">
+      <h1 className="text-2xl font-bold">{L(locale, "في انتظار التحويل", "Waiting for transfer")}</h1>
+      <form className="flex gap-2"><input name="q" defaultValue={q} className="input" placeholder={L(locale, "ابحث برقم الحجز أو الهاتف", "Search by booking code or phone")} dir="ltr" /><button className="btn btn-secondary">{L(locale, "بحث", "Search")}</button></form>
+      {!rows.length && <p className="text-muted">{L(locale, "لا توجد حجوزات تنتظر التحويل.", "No bookings are waiting for a transfer.")}</p>}
+      <div className="grid gap-3">
+        {rows.map(({ b, s, br, p }) => {
+          const active = holdActive(b);
+          return (
+            <div key={b.id} className="card space-y-3 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <Link href={`/dashboard/bookings/${b.id}`} className="font-mono font-bold text-crimson" dir="ltr">{b.code}</Link>
+                  <p className="font-semibold">{p.fullName} {p.age != null && <span className="text-sm text-muted">· {p.age}</span>}</p>
+                  <p className="text-sm text-ink-soft">{locale === "en" ? br.nameEn : br.nameAr} · {fmtShortDate(s.date, locale)} · {fmtTime12(s.startTime, locale)} · {b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</p>
+                  {v.perms.has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}</p>}
+                </div>
+                <p className="text-xl font-bold">{money(b.price - b.amountPaid, locale)}</p>
+              </div>
+              {active ? <Countdown until={b.holdExpiresAt!.toISOString()} /> : <p className="chip bg-line text-ink-soft">{L(locale, "انتهت المهلة", "Hold expired")}</p>}
+              <TransferActions bookingId={b.id} patientId={p.id} active={active} amount={b.price - b.amountPaid}
+                receipts={v.perms.has("payments.view_receipts") ? receipts.filter((r) => r.bookingId === b.id).map((r) => r.id) : []} />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

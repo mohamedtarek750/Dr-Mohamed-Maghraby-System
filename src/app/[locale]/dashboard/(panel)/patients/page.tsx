@@ -1,0 +1,45 @@
+import { setRequestLocale } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
+import { requireStaff } from "@/server/web/current";
+import { searchPatients, possibleMatches } from "@/server/services/patients";
+import { ActionButton, Section } from "@/components/dash/kit";
+import { linkPatientAction } from "@/app/actions/staff";
+import { L } from "@/lib/l";
+
+export default async function Patients({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ q?: string }> }) {
+  const { locale } = await params;
+  setRequestLocale(locale);
+  const v = await requireStaff(locale, "patients.view");
+  const { q } = await searchParams;
+  const rows = await searchPatients(q?.slice(0, 80) ?? "", 50);
+  const matches = v.perms.has("patients.link_account") ? await possibleMatches() : [];
+  const contact = v.perms.has("patients.view_contact");
+  return (
+    <div className="space-y-4">
+      <h1 className="text-2xl font-bold">{L(locale, "المرضى", "Patients")}</h1>
+      <form className="flex gap-2"><input name="q" defaultValue={q} className="input" placeholder={L(locale, "الاسم أو رقم الموبايل", "Name or mobile")} /><button className="btn btn-primary">{L(locale, "بحث", "Search")}</button></form>
+      {matches.length > 0 && (
+        <Section title={L(locale, "تطابق محتمل (نفس رقم الهاتف)", "Possible matches (same phone number)")}>
+          <p className="mb-2 text-xs text-muted">{L(locale, "الرقم غير مُتحقق منه، لذلك لا يتم الربط تلقائيًا. راجع قبل التأكيد.", "Phone numbers are unverified, so records are never linked automatically. Check before confirming.")}</p>
+          <ul className="space-y-2 text-sm">
+            {matches.map((m) => (
+              <li key={m.profile_id + m.user_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2">
+                <span>{m.full_name} ↔ {m.account_name || m.email} {contact && <span dir="ltr">({m.phone})</span>}</span>
+                <ActionButton action={linkPatientAction.bind(null, m.profile_id, m.user_id)} confirmText={L(locale, "ربط ملف المريض بهذا الحساب؟", "Link this record to that account?")}>{L(locale, "ربط", "Link")}</ActionButton>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      <div className="card divide-y divide-line">
+        {rows.map((p) => (
+          <Link key={p.id} href={`/dashboard/patients/${p.id}`} className="flex items-center justify-between gap-2 p-3 hover:bg-paper">
+            <span className="font-semibold">{p.fullName}</span>
+            <span className="text-sm text-muted">{contact && <span dir="ltr">{p.phone}</span>}{p.age != null && ` · ${p.age}`}{!p.accountId && ` · ${L(locale, "بدون حساب", "no account")}`}</span>
+          </Link>
+        ))}
+        {!rows.length && <p className="p-3 text-muted">{L(locale, "لا توجد نتائج.", "No results.")}</p>}
+      </div>
+    </div>
+  );
+}

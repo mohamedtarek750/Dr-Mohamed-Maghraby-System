@@ -1,0 +1,143 @@
+"use server";
+import { z } from "zod";
+import { and, eq } from "drizzle-orm";
+import { act, clientIp, currentViewer } from "@/server/web/current";
+import { fail } from "@/server/lib/errors";
+import { db, schema } from "@/server/db";
+import { branchAvailability } from "@/server/services/schedule";
+import { createProfile, myProfiles, updateProfile } from "@/server/services/patients";
+import { createPatientHold, cancelByPatient, rescheduleBooking, cancelPendingReschedule } from "@/server/services/bookings";
+import { availableMethods, startGatewayPayment, mockCheckoutOutcome } from "@/server/services/payments";
+import { storeUpload, addDocument } from "@/server/services/documents";
+
+async function patient() {
+  const v = await currentViewer();
+  if (!v || v.user.kind !== "patient") fail("session_expired", 401);
+  return v!;
+}
+
+export async function availabilityAction(branchId: string) {
+  return act(async () => branchAvailability(z.string().uuid().parse(branchId)));
+}
+
+export async function wizardStateAction() {
+  return act(async () => {
+    const v = await currentViewer();
+    if (!v || v.user.kind !== "patient") return { signedIn: false as const, staff: v?.user.kind === "staff" };
+    return { signedIn: true as const, verified: !!v.user.emailVerifiedAt, profiles: await myProfiles(v.user.id), email: v.user.email };
+  });
+}
+
+const ProfileInput = z.object({ fullName: z.string().trim().min(5).max(150), age: z.coerce.number().int().min(0).max(120).nullable().optional(), phone: z.string().max(30), gender: z.enum(["male", "female", ""]).nullable().optional() });
+
+export async function createProfileAction(input: z.infer<typeof ProfileInput>) {
+  return act(async () => {
+    const v = await patient();
+    const d = ProfileInput.parse(input);
+    return createProfile({ accountId: v.user.id, fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null, createdBy: v.user.id });
+  });
+}
+export async function updateProfileAction(id: string, input: z.infer<typeof ProfileInput>) {
+  return act(async () => {
+    const v = await patient();
+    const d = ProfileInput.parse(input);
+    return updateProfile(v.user.id, z.string().uuid().parse(id), { fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null });
+  });
+}
+
+export async function paymentOptionsAction(branchId: string) {
+  return act(async () => {
+    const [b] = await db.select().from(schema.branches).where(eq(schema.branches.id, z.string().uuid().parse(branchId)));
+    const methods = await availableMethods({ online: !!b?.isOnline });
+    return methods.map((m) => ({ key: m.key, nameAr: m.nameAr, nameEn: m.nameEn, channel: m.channel, instant: m.instant, group: m.group, instructionsAr: m.instructionsAr, instructionsEn: m.instructionsEn }));
+  });
+}
+
+const HoldInput = z.object({
+  sessionId: z.string().uuid(), visitType: z.enum(["regular", "urgent"]), patientId: z.string().uuid(), isFollowUp: z.boolean(),
+  consents: z.object({ terms: z.boolean(), privacy: z.boolean(), telemedicine: z.boolean().optional() }),
+  method: z.string().min(2).max(60),
+});
+
+/** Payment step: re-checks availability on the server; the seat hold starts here. */
+export async function createHoldAction(input: z.infer<typeof HoldInput>) {
+  return act(async () => {
+    const v = await patient();
+    const d = HoldInput.parse(input);
+    const now = new Date().toISOString();
+    const consents: Record<string, string> = {};
+    if (d.consents.terms) consents.terms = now;
+    if (d.consents.privacy) consents.privacy = now;
+    if (d.consents.telemedicine) consents.telemedicine = now;
+    const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, d.sessionId));
+    if (!s) fail("not_found", 404);
+    const methods = await availableMethods({ online: true });
+    const m = methods.find((x) => x.key === d.method);
+    if (!m) fail("invalid_method");
+    const manual = m!.channel === "manual";
+    const kiosk = m!.key === "paymob_kiosk";
+    const b = await createPatientHold({
+      accountId: v.user.id, patientId: d.patientId, sessionId: d.sessionId, visitType: d.visitType, isFollowUp: d.isFollowUp, consents,
+      holdKind: manual ? "transfer" : kiosk ? "kiosk" : "online", ip: await clientIp(),
+      kioskExpiry: kiosk ? new Date(Date.now() + 24 * 3600_000) : undefined,
+    });
+    if (manual) return { bookingId: b.id, redirectUrl: null as string | null };
+    const p = await startGatewayPayment(v.user.id, b.id, m!.key);
+    return { bookingId: b.id, redirectUrl: p.redirectUrl };
+  });
+}
+
+export async function payAgainAction(bookingId: string, method: string) {
+  return act(async () => {
+    const v = await patient();
+    return startGatewayPayment(v.user.id, z.string().uuid().parse(bookingId), z.string().parse(method));
+  });
+}
+
+export async function mockOutcomeAction(paymentId: string, outcome: "succeed" | "fail" | "pending") {
+  return act(async () => {
+    const v = await patient();
+    const bookingId = await mockCheckoutOutcome(v.user.id, z.string().uuid().parse(paymentId), z.enum(["succeed", "fail", "pending"]).parse(outcome));
+    return { bookingId };
+  });
+}
+
+export async function uploadPatientDocumentAction(form: FormData) {
+  return act(async () => {
+    const v = await patient();
+    const file = form.get("file");
+    const patientId = z.string().uuid().parse(form.get("patientId"));
+    const docType = z.enum(["prescription", "lab", "scan", "other", "receipt"]).parse(form.get("docType"));
+    const bookingId = form.get("bookingId") ? z.string().uuid().parse(form.get("bookingId")) : null;
+    if (!(file instanceof File)) fail("file_type");
+    const [p] = await db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.id, patientId), eq(schema.patientProfiles.accountId, v.user.id)));
+    if (!p) fail("forbidden", 403);
+    if (bookingId) {
+      const [b] = await db.select().from(schema.bookings).where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.accountId, v.user.id)));
+      if (!b) fail("forbidden", 403);
+    }
+    const fileId = await storeUpload(Buffer.from(await (file as File).arrayBuffer()), v.user.id);
+    await addDocument({ patientId, bookingId, fileId, docType, title: String(form.get("title") || "").slice(0, 120) || undefined, uploadedBy: v.user.id });
+  });
+}
+
+export async function cancelBookingAction(bookingId: string) {
+  return act(async () => {
+    const v = await patient();
+    return cancelByPatient(v.user.id, z.string().uuid().parse(bookingId));
+  });
+}
+
+export async function rescheduleAction(bookingId: string, sessionId: string, visitType: "regular" | "urgent") {
+  return act(async () => {
+    const v = await patient();
+    const r = await rescheduleBooking({ id: v.user.id, isPatient: true, perms: new Set() }, z.string().uuid().parse(bookingId), { sessionId: z.string().uuid().parse(sessionId), visitType: z.enum(["regular", "urgent"]).parse(visitType) });
+    return r.kind === "moved" ? { kind: "moved" as const } : { kind: "needs_payment" as const, difference: r.difference };
+  });
+}
+export async function cancelPendingRescheduleAction(bookingId: string) {
+  return act(async () => {
+    const v = await patient();
+    await cancelPendingReschedule(v.user.id, z.string().uuid().parse(bookingId));
+  });
+}

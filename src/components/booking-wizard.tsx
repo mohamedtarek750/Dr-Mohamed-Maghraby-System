@@ -1,0 +1,429 @@
+"use client";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { useLocale } from "next-intl";
+import { motion } from "motion/react";
+import { MapPin, Video, Check, ChevronLeft, AlertTriangle } from "lucide-react";
+import { useRouter, Link } from "@/i18n/navigation";
+import { StepTransition } from "./motion";
+import { Alert, Field, Submit, useErr } from "./ui/form";
+import { LoginForm, SignupForm, VerifyEmailStep, TwoFactorChoice } from "./auth-forms";
+import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction } from "@/app/actions/booking";
+import { L, cn, money } from "@/lib/l";
+
+export type WizardBranch = {
+  id: string; slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; isOnline: boolean;
+  prices: { regular: number; urgent: number; urgentOffered: boolean }; daysText: string;
+};
+export type WizardPolicy = { rescheduleCutoffHours: number; maxReschedules: number; cancelCutoffHours: number; refundPercent: number; holdOnlineMin: number; holdTransferMin: number };
+type Period = { id: string; startTime: string; endTime: string; startsAt: string; state: "available" | "urgent_only" | "full" | "closed" };
+type Days = Record<string, { state: "available" | "full" | "none"; periods: Period[] }>;
+type Profile = { id: string; fullName: string; age: number | null; phone: string };
+type Method = { key: string; nameAr: string; nameEn: string; channel: string; instant: boolean; group: string; instructionsAr: string | null; instructionsEn: string | null };
+
+const STEPS = ["branch", "date", "period", "patient", "review", "payment"] as const;
+type Step = (typeof STEPS)[number];
+const KEY = "mm_wizard_v1";
+
+function fmtT(t: string, locale: string) {
+  const [h, m] = t.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${locale === "ar" ? (h < 12 ? "ص" : "م") : h < 12 ? "AM" : "PM"}`;
+}
+function localTime(iso: string, locale: string) {
+  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { hour: "2-digit", minute: "2-digit", weekday: "short" }).format(new Date(iso));
+}
+const dayLabel = (d: string, locale: string, opts: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "UTC", ...opts }).format(new Date(d + "T12:00:00Z"));
+
+export function BookingWizard({ branches, policy, initialBranch }: { branches: WizardBranch[]; policy: WizardPolicy; initialBranch?: string }) {
+  const locale = useLocale(); const router = useRouter(); const err = useErr();
+  const en = locale === "en";
+  const [step, setStep] = useState<Step>("branch");
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [days, setDays] = useState<Days | null>(null);
+  const [date, setDate] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period | null>(null);
+  const [visitType, setVisitType] = useState<"regular" | "urgent">("regular");
+  const [account, setAccount] = useState<{ signedIn: boolean; verified?: boolean; profiles?: Profile[]; staff?: boolean } | null>(null);
+  const [patientId, setPatientId] = useState<string | null>(null);
+  const [followUp, setFollowUp] = useState<boolean | null>(null);
+  const [consents, setConsents] = useState({ terms: false, privacy: false, telemedicine: false });
+  const [methods, setMethods] = useState<Method[] | null>(null);
+  const [method, setMethod] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const [fullHint, setFullHint] = useState<Period | null>(null);
+
+  const branch = branches.find((b) => b.id === branchId) || null;
+
+  // restore selection (e.g. after signing in) — never patient data
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(KEY);
+      const init = initialBranch ? branches.find((b) => b.slug === initialBranch) : null;
+      if (raw) {
+        const s = JSON.parse(raw);
+        if (s.branchId && branches.some((b) => b.id === s.branchId)) { setBranchId(s.branchId); setDate(s.date ?? null); setVisitType(s.visitType ?? "regular"); setStep(s.step ?? "date"); if (s.period) setPeriod(s.period); return; }
+      }
+      if (init) { setBranchId(init.id); setStep("date"); }
+    } catch { /* ignore */ }
+  }, [branches, initialBranch]);
+  useEffect(() => {
+    try { sessionStorage.setItem(KEY, JSON.stringify({ branchId, date, visitType, step: step === "payment" ? "review" : step, period })); } catch { /* ignore */ }
+  }, [branchId, date, visitType, step, period]);
+
+  useEffect(() => {
+    if (!branchId) return;
+    setDays(null);
+    availabilityAction(branchId).then((r) => { if (r.ok) setDays((r.data as { days: Days }).days); else setError(r.error); });
+  }, [branchId]);
+  const refreshAccount = () => wizardStateAction().then((r) => { if (r.ok) setAccount(r.data as typeof account); });
+  useEffect(() => { refreshAccount(); }, []);
+  useEffect(() => { if (branchId && step === "payment" && !methods) paymentOptionsAction(branchId).then((r) => r.ok && setMethods(r.data as Method[])); }, [branchId, step, methods]);
+
+  const idx = STEPS.indexOf(step);
+  const go = (s: Step) => { setError(null); setStep(s); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const price = branch ? (visitType === "urgent" ? branch.prices.urgent : branch.prices.regular) : 0;
+  const patient = account?.profiles?.find((p) => p.id === patientId);
+
+  const stepTitle: Record<Step, string> = {
+    branch: L(locale, "اختر العيادة", "Choose a clinic"), date: L(locale, "اختر اليوم", "Choose a day"),
+    period: L(locale, "اختر الفترة ونوع الكشف", "Choose the period and visit type"), patient: L(locale, "بيانات المريض", "Patient details"),
+    review: L(locale, "مراجعة الحجز", "Review"), payment: L(locale, "الدفع", "Payment"),
+  };
+
+  return (
+    <div className="mx-auto max-w-2xl px-4 py-8">
+      {/* progress */}
+      <ol className="mb-6 flex items-center gap-1.5" aria-label={L(locale, "خطوات الحجز", "Booking steps")}>
+        {STEPS.map((s, i) => (
+          <li key={s} className="flex-1" aria-current={i === idx ? "step" : undefined}>
+            <div className="h-1.5 overflow-hidden rounded-full bg-line">
+              <motion.div className="h-full rounded-full bg-crimson" initial={false} animate={{ width: i < idx ? "100%" : i === idx ? "50%" : "0%" }} transition={{ duration: 0.3 }} />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="mb-5 flex items-center gap-3">
+        {idx > 0 && <button type="button" onClick={() => go(STEPS[idx - 1])} className="btn btn-ghost btn-sm px-2" aria-label={L(locale, "رجوع", "Back")}><ChevronLeft size={20} className="rtl-flip" style={{ transform: en ? undefined : "scaleX(-1)" }} /></button>}
+        <div>
+          <p className="text-xs font-semibold text-muted">{L(locale, `الخطوة ${idx + 1} من ${STEPS.length}`, `Step ${idx + 1} of ${STEPS.length}`)}</p>
+          <h1 className="text-2xl font-bold">{stepTitle[step]}</h1>
+        </div>
+      </div>
+      {error && <div className="mb-4"><Alert>{err(error)}</Alert></div>}
+
+      <StepTransition stepKey={step}>
+        {step === "branch" && (
+          <div className="grid gap-3">
+            {branches.map((b) => (
+              <button key={b.id} type="button" onClick={() => { setBranchId(b.id); setDate(null); setPeriod(null); go("date"); }}
+                className={cn("card flex w-full items-start gap-4 p-5 text-start transition hover:border-crimson", branchId === b.id && "border-crimson ring-2 ring-crimson/20")}>
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-blush text-crimson">{b.isOnline ? <Video size={20} /> : <MapPin size={20} />}</span>
+                <span className="flex-1">
+                  <span className="block text-lg font-bold">{en ? b.nameEn : b.nameAr}</span>
+                  <span className="mt-1 block text-sm text-ink-soft">{en ? b.addressEn : b.addressAr}</span>
+                  <span className="mt-1 block text-sm text-muted">{b.daysText}</span>
+                  <span className="mt-2 flex flex-wrap gap-2 text-sm">
+                    <span className="chip bg-paper">{L(locale, "عادي", "Regular")}: {money(b.prices.regular, locale)}</span>
+                    {b.prices.urgentOffered && <span className="chip bg-paper">{L(locale, "مستعجل", "Urgent")}: {money(b.prices.urgent, locale)}</span>}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {step === "date" && (
+          <div>
+            {!days ? <p className="py-10 text-center text-muted">{L(locale, "جارٍ تحميل المواعيد…", "Loading availability…")}</p> : (
+              <>
+                <div className="mb-3 flex flex-wrap gap-3 text-xs text-ink-soft">
+                  <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-ok-soft ring-1 ring-ok/40" />{L(locale, "متاح", "Available")}</span>
+                  <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-line" />{L(locale, "مكتمل", "Full")}</span>
+                  <span className="flex items-center gap-1"><span className="h-3 w-3 rounded border border-dashed border-line" />{L(locale, "لا توجد عيادة", "No clinic")}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {Object.entries(days).filter(([, d]) => d.state !== "none").map(([d, info]) => {
+                    const full = info.state === "full" || info.periods.every((p) => p.state === "closed" || p.state === "full");
+                    return (
+                      <motion.button key={d} type="button" whileTap={{ scale: 0.96 }} disabled={full} aria-disabled={full}
+                        onClick={() => { setDate(d); setPeriod(null); go("period"); }}
+                        className={cn("rounded-xl border p-3 text-center", full ? "cursor-not-allowed border-line bg-line/60 text-muted line-through" : "border-ok/30 bg-ok-soft text-ink hover:border-ok", date === d && "ring-2 ring-crimson")}>
+                        <span className="block text-xs">{dayLabel(d, locale, { weekday: "long" })}</span>
+                        <span className="block text-lg font-bold">{dayLabel(d, locale, { day: "numeric" })}</span>
+                        <span className="block text-xs">{dayLabel(d, locale, { month: "short" })}</span>
+                        <span className="sr-only">{full ? L(locale, "مكتمل", "Full") : L(locale, "متاح", "Available")}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+                {Object.values(days).every((d) => d.state === "none") && <Alert kind="info">{L(locale, "لا توجد مواعيد متاحة حاليًا لهذا الفرع.", "No periods are open for this clinic right now.")}</Alert>}
+              </>
+            )}
+          </div>
+        )}
+
+        {step === "period" && days && date && (
+          <div className="space-y-3">
+            <p className="text-ink-soft">{dayLabel(date, locale, { weekday: "long", day: "numeric", month: "long" })}</p>
+            {days[date]?.periods.map((p) => {
+              const disabled = p.state === "full" || p.state === "closed";
+              const label = p.state === "available" ? L(locale, "متاح", "Available") : p.state === "urgent_only" ? L(locale, "الكشف العادي مكتمل — المستعجل متاح", "Regular full — urgent available") : p.state === "closed" ? L(locale, "الحجز مغلق", "Booking closed") : L(locale, "مكتمل", "Full");
+              return (
+                <button key={p.id} type="button" disabled={disabled}
+                  onClick={() => { setPeriod(p); if (p.state === "urgent_only") { setVisitType("urgent"); setFullHint(p); } else { setFullHint(null); } }}
+                  className={cn("card flex w-full items-center justify-between gap-3 p-4 text-start", disabled ? "cursor-not-allowed bg-paper text-muted" : "hover:border-crimson", period?.id === p.id && "border-crimson ring-2 ring-crimson/20")}>
+                  <span>
+                    <span className="block font-bold">{fmtT(p.startTime, locale)} – {fmtT(p.endTime, locale)} <span className="text-xs font-normal text-muted">{L(locale, "(بتوقيت القاهرة)", "(Cairo time)")}</span></span>
+                    {branch?.isOnline && <span className="block text-xs text-muted">{L(locale, "بتوقيت جهازك:", "Your device time:")} {localTime(p.startsAt, locale)}</span>}
+                  </span>
+                  <span className={cn("chip", p.state === "available" ? "bg-ok-soft text-ok" : p.state === "urgent_only" ? "bg-warn-soft text-warn" : "bg-line text-muted")}>{label}</span>
+                </button>
+              );
+            })}
+            {period && (
+              <div className="card mt-4 space-y-3 p-4">
+                {fullHint && (
+                  <Alert kind="warn">
+                    <p className="font-semibold">{L(locale, "الكشف العادي في هذه الفترة مكتمل.", "Regular visits in this period are full.")}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => { setVisitType("urgent"); go("patient"); }}>{L(locale, `احجز كشفًا مستعجلًا (${money(branch!.prices.urgent, locale)})`, `Book an urgent visit (${money(branch!.prices.urgent, locale)})`)}</button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setPeriod(null); setVisitType("regular"); go("date"); }}>{L(locale, "اختر يومًا آخر لكشف عادي", "Pick another day for a regular visit")}</button>
+                    </div>
+                  </Alert>
+                )}
+                {!fullHint && (
+                  <fieldset>
+                    <legend className="label mb-2">{L(locale, "نوع الكشف", "Visit type")}</legend>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {(["regular", "urgent"] as const).filter((t) => t === "regular" || branch?.prices.urgentOffered).map((t) => (
+                        <label key={t} className={cn("card flex cursor-pointer items-center justify-between gap-2 p-3", visitType === t && "border-crimson ring-2 ring-crimson/20")}>
+                          <span className="flex items-center gap-2"><input type="radio" name="vt" className="h-4 w-4 accent-[#a32035]" checked={visitType === t} onChange={() => setVisitType(t)} />
+                            {t === "regular" ? L(locale, "كشف عادي", "Regular visit") : L(locale, "كشف مستعجل", "Urgent visit")}</span>
+                          <b>{money(t === "regular" ? branch!.prices.regular : branch!.prices.urgent, locale)}</b>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
+                {!fullHint && <button type="button" className="btn btn-primary w-full" onClick={() => go("patient")}>{L(locale, "التالي", "Next")}</button>}
+              </div>
+            )}
+          </div>
+        )}
+
+        {step === "patient" && (
+          <PatientStep account={account} refresh={refreshAccount} patientId={patientId} setPatientId={setPatientId}
+            followUp={followUp} setFollowUp={setFollowUp} onNext={() => go("review")} />
+        )}
+
+        {step === "review" && branch && period && patient && (
+          <div className="space-y-4">
+            <dl className="card divide-y divide-line">
+              {[
+                [L(locale, "العيادة", "Clinic"), en ? branch.nameEn : branch.nameAr],
+                [L(locale, "اليوم", "Day"), dayLabel(date!, locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
+                [L(locale, "الفترة", "Period"), `${fmtT(period.startTime, locale)} – ${fmtT(period.endTime, locale)}`],
+                [L(locale, "نوع الكشف", "Visit type"), visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")],
+                [L(locale, "المريض", "Patient"), patient.fullName],
+                [L(locale, "السعر", "Price"), money(price, locale)],
+              ].map(([k, v]) => <div key={k} className="flex justify-between gap-4 px-4 py-3"><dt className="text-muted">{k}</dt><dd className="text-end font-semibold">{v}</dd></div>)}
+            </dl>
+            <Alert kind="info">
+              <p className="font-semibold">{L(locale, "الدخول بأسبقية الحضور داخل الفترة.", "Entry is in order of arrival within the period.")}</p>
+              <p className="mt-1">{L(locale,
+                `يمكنك تغيير الموعد حتى ${policy.rescheduleCutoffHours} ساعات قبل بداية الفترة (حتى ${policy.maxReschedules} مرات)، والإلغاء حتى ${policy.cancelCutoffHours} ساعة قبلها مع استرداد ${policy.refundPercent}%.`,
+                `You can change the appointment until ${policy.rescheduleCutoffHours} hours before the period starts (up to ${policy.maxReschedules} times), and cancel until ${policy.cancelCutoffHours} hours before it with a ${policy.refundPercent}% refund.`)}</p>
+              <p className="mt-1 text-xs">{L(locale, "في الطوارئ توجّه لأقرب مستشفى أو اتصل بالإسعاف 123.", "In an emergency go to the nearest hospital or call the ambulance on 123.")}</p>
+            </Alert>
+            <div className="space-y-3">
+              <Check2 checked={consents.terms} onChange={(v) => setConsents({ ...consents, terms: v })}>
+                {L(locale, "أوافق على ", "I accept the ")}<Link href="/legal/terms" target="_blank" className="text-crimson underline">{L(locale, "شروط الاستخدام", "terms of use")}</Link>{L(locale, " و", " and the ")}<Link href="/legal/booking-policy" target="_blank" className="text-crimson underline">{L(locale, "سياسة الحجز والإلغاء", "booking and cancellation policy")}</Link>
+              </Check2>
+              <Check2 checked={consents.privacy} onChange={(v) => setConsents({ ...consents, privacy: v })}>
+                {L(locale, "أوافق على ", "I accept the ")}<Link href="/legal/privacy" target="_blank" className="text-crimson underline">{L(locale, "سياسة الخصوصية", "privacy policy")}</Link>{L(locale, " ومعالجة البيانات الصحية لهذا الحجز", " and the processing of health data for this booking")}
+              </Check2>
+              {branch.isOnline && (
+                <Check2 checked={consents.telemedicine} onChange={(v) => setConsents({ ...consents, telemedicine: v })}>
+                  {L(locale, "أوافق على ", "I accept the ")}<Link href="/legal/telemedicine" target="_blank" className="text-crimson underline">{L(locale, "شروط الاستشارة عن بُعد", "telemedicine consent")}</Link>
+                </Check2>
+              )}
+            </div>
+            <button type="button" className="btn btn-primary w-full" disabled={!consents.terms || !consents.privacy || (branch.isOnline && !consents.telemedicine)} onClick={() => go("payment")}>
+              {L(locale, "المتابعة للدفع", "Continue to payment")}
+            </button>
+          </div>
+        )}
+
+        {step === "payment" && branch && period && patientId && (
+          <div className="space-y-4">
+            <p className="text-ink-soft">{L(locale, "المبلغ المطلوب:", "Amount due:")} <b className="text-ink">{money(price, locale)}</b></p>
+            {!methods ? <p className="text-muted">{L(locale, "جارٍ التحميل…", "Loading…")}</p> : (
+              <fieldset className="space-y-2">
+                <legend className="label mb-2">{L(locale, "اختر طريقة الدفع", "Choose how to pay")}</legend>
+                {methods.filter((m) => m.channel === "gateway").map((m) => (
+                  <label key={m.key} className={cn("card flex cursor-pointer items-center gap-3 p-4", method === m.key && "border-crimson ring-2 ring-crimson/20")}>
+                    <input type="radio" name="pm" className="h-4 w-4 accent-[#a32035]" checked={method === m.key} onChange={() => setMethod(m.key)} />
+                    <span>{en ? m.nameEn : m.nameAr}{!m.instant && <span className="block text-xs text-warn">{L(locale, "غير فوري: يُحجز المكان حتى انتهاء صلاحية مرجع الدفع.", "Not instant: the place is held until the payment reference expires.")}</span>}</span>
+                  </label>
+                ))}
+                {methods.some((m) => m.key === "instapay" || m.key === "vodafone_cash") && (
+                  <label className={cn("card flex cursor-pointer items-center gap-3 p-4", method === "instapay" && "border-crimson ring-2 ring-crimson/20")}>
+                    <input type="radio" name="pm" className="h-4 w-4 accent-[#a32035]" checked={method === "instapay"} onChange={() => setMethod("instapay")} />
+                    <span>{L(locale, "تحويل إنستاباي أو فودافون كاش", "InstaPay or Vodafone Cash transfer")}<span className="block text-xs text-muted">{L(locale, `يُحجز مكانك ${policy.holdTransferMin} دقيقة داخل مواعيد التواصل حتى نراجع التحويل.`, `Your place is held for ${policy.holdTransferMin} minutes within contact hours while we check the transfer.`)}</span></span>
+                  </label>
+                )}
+                {branch.isOnline && methods.filter((m) => m.key === "international_transfer").map((m) => (
+                  <label key={m.key} className={cn("card flex cursor-pointer items-center gap-3 p-4", method === m.key && "border-crimson ring-2 ring-crimson/20")}>
+                    <input type="radio" name="pm" className="h-4 w-4 accent-[#a32035]" checked={method === m.key} onChange={() => setMethod(m.key)} />
+                    <span>{en ? m.nameEn : m.nameAr}</span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <button type="button" disabled={!method || pending} className="btn btn-primary w-full" onClick={() => {
+              setError(null);
+              start(async () => {
+                const r = await createHoldAction({ sessionId: period.id, visitType, patientId, isFollowUp: !!followUp, consents, method: method! });
+                if (!r.ok) {
+                  setError(r.error);
+                  if (r.error === "period_full" || r.error === "period_closed") { availabilityAction(branch.id).then((x) => x.ok && setDays((x.data as { days: Days }).days)); setTimeout(() => go("period"), 1200); }
+                  return;
+                }
+                try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
+                const pendingDoc = (window as unknown as { __mmDoc?: FormData }).__mmDoc;
+                if (pendingDoc) { pendingDoc.set("bookingId", r.data!.bookingId); await uploadPatientDocumentAction(pendingDoc); }
+                if (r.data!.redirectUrl) {
+                  if (r.data!.redirectUrl.startsWith("http")) window.location.href = r.data!.redirectUrl;
+                  else router.push(r.data!.redirectUrl);
+                } else router.push(`/account/bookings/${r.data!.bookingId}?new=1`);
+              });
+            }}>
+              {pending && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+              {L(locale, "تأكيد والدفع", "Confirm and pay")}
+            </button>
+            <p className="flex items-center gap-1 text-xs text-muted"><AlertTriangle size={14} aria-hidden />{L(locale, "سنتأكد من توفر المكان قبل الدفع، ويُحجز لك مؤقتًا من هذه اللحظة.", "We check the place is still free before you pay, and hold it for you from this moment.")}</p>
+          </div>
+        )}
+      </StepTransition>
+    </div>
+  );
+}
+
+function Check2({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
+  return (
+    <label className="flex items-start gap-3 text-sm">
+      <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[#a32035]" checked={checked} onChange={(e) => onChange(e.target.checked)} required />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+function PatientStep({ account, refresh, patientId, setPatientId, followUp, setFollowUp, onNext }: {
+  account: { signedIn: boolean; verified?: boolean; profiles?: Profile[]; staff?: boolean } | null; refresh: () => Promise<unknown>;
+  patientId: string | null; setPatientId: (id: string) => void; followUp: boolean | null; setFollowUp: (v: boolean) => void; onNext: () => void;
+}) {
+  const locale = useLocale(); const err = useErr();
+  const [mode, setMode] = useState<"login" | "signup" | "verify" | "2fa">("signup");
+  const [dc, setDc] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [f, setF] = useState({ fullName: "", age: "", phone: "", gender: "" });
+  const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
+  const [doc, setDoc] = useState<File | null>(null);
+  const profiles = useMemo(() => account?.profiles ?? [], [account]);
+  useEffect(() => { if (profiles.length && !patientId) setPatientId(profiles[0].id); if (account?.signedIn && !profiles.length) setAdding(true); }, [profiles, patientId, setPatientId, account]);
+
+  if (!account) return <p className="text-muted">{L(locale, "جارٍ التحميل…", "Loading…")}</p>;
+  if (account.staff) return <Alert kind="info">{L(locale, "أنت مسجل كموظف. استخدم «حجز جديد» من لوحة التحكم.", "You are signed in as staff. Use “New booking” in the dashboard.")}</Alert>;
+  if (!account.signedIn || mode === "verify" || mode === "2fa") {
+    return (
+      <div className="card p-5">
+        {mode === "verify" ? <VerifyEmailStep devCode={dc} onDone={() => setMode("2fa")} />
+          : mode === "2fa" ? <TwoFactorChoice onDone={() => { setMode("login"); refresh(); }} />
+          : (
+            <>
+              <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-paper p-1">
+                {(["signup", "login"] as const).map((m) => (
+                  <button key={m} type="button" onClick={() => setMode(m)} className={cn("btn btn-sm", mode === m ? "bg-white shadow-sm" : "btn-ghost")}>
+                    {m === "signup" ? L(locale, "حساب جديد", "New account") : L(locale, "لدي حساب", "I have an account")}
+                  </button>
+                ))}
+              </div>
+              {mode === "signup" ? <SignupForm onDone={(c) => { setDc(c); setMode("verify"); }} /> : <LoginForm compact onDone={() => refresh()} />}
+              <p className="mt-4 text-xs text-muted">{L(locale, "اختياراتك محفوظة ولن تضيع.", "Your selection is kept.")}</p>
+            </>
+          )}
+      </div>
+    );
+  }
+  if (!account.verified) return <div className="card p-5"><VerifyEmailStep devCode={null} onDone={() => refresh()} /></div>;
+
+  return (
+    <div className="space-y-4">
+      {profiles.length > 0 && !adding && (
+        <fieldset className="space-y-2">
+          <legend className="label mb-2">{L(locale, "لمن هذا الكشف؟", "Who is this visit for?")}</legend>
+          {profiles.map((p) => (
+            <label key={p.id} className={cn("card flex cursor-pointer items-center gap-3 p-4", patientId === p.id && "border-crimson ring-2 ring-crimson/20")}>
+              <input type="radio" name="pt" className="h-4 w-4 accent-[#a32035]" checked={patientId === p.id} onChange={() => setPatientId(p.id)} />
+              <span><b>{p.fullName}</b>{p.age != null && <span className="text-sm text-muted"> · {p.age} {L(locale, "سنة", "yrs")}</span>}</span>
+            </label>
+          ))}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAdding(true)}>+ {L(locale, "مريض آخر", "Another patient")}</button>
+        </fieldset>
+      )}
+      {adding && (
+        <form className="card space-y-3 p-5" onSubmit={(ev) => {
+          ev.preventDefault();
+          start(async () => {
+            const r = await createProfileAction({ fullName: f.fullName, age: f.age ? Number(f.age) : null, phone: f.phone, gender: (f.gender || null) as "male" | "female" | null });
+            if (!r.ok) return setE(r.error);
+            await refresh(); setPatientId((r.data as { id: string }).id); setAdding(false);
+          });
+        }}>
+          {e && <Alert>{err(e)}</Alert>}
+          <Field label={L(locale, "الاسم الثلاثي للمريض", "Patient's full name (three parts)")}>{(id) => <input id={id} className="input" value={f.fullName} onChange={(x) => setF({ ...f, fullName: x.target.value })} required minLength={5} />}</Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={L(locale, "السن", "Age")}>{(id) => <input id={id} type="number" min={0} max={120} inputMode="numeric" className="input" value={f.age} onChange={(x) => setF({ ...f, age: x.target.value })} required />}</Field>
+            <Field label={`${L(locale, "النوع", "Gender")} (${L(locale, "اختياري", "optional")})`}>{(id) => (
+              <select id={id} className="input" value={f.gender} onChange={(x) => setF({ ...f, gender: x.target.value })}>
+                <option value="">—</option><option value="male">{L(locale, "ذكر", "Male")}</option><option value="female">{L(locale, "أنثى", "Female")}</option>
+              </select>)}</Field>
+          </div>
+          <Field label={L(locale, "رقم الموبايل", "Mobile number")}>{(id) => <input id={id} type="tel" dir="ltr" className="input" value={f.phone} onChange={(x) => setF({ ...f, phone: x.target.value })} required />}</Field>
+          <div className="flex gap-2">
+            <Submit pending={pending} className="flex-1">{L(locale, "حفظ", "Save")}</Submit>
+            {profiles.length > 0 && <button type="button" className="btn btn-secondary" onClick={() => setAdding(false)}>{L(locale, "إلغاء", "Cancel")}</button>}
+          </div>
+        </form>
+      )}
+      {patientId && !adding && (
+        <>
+          <fieldset>
+            <legend className="label mb-2">{L(locale, "كشف أول أم متابعة؟", "First visit or follow-up?")}</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {[false, true].map((v) => (
+                <label key={String(v)} className={cn("card flex cursor-pointer items-center gap-2 p-3", followUp === v && "border-crimson ring-2 ring-crimson/20")}>
+                  <input type="radio" name="fu" className="h-4 w-4 accent-[#a32035]" checked={followUp === v} onChange={() => setFollowUp(v)} />
+                  {v ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {followUp && (
+            <div className="card space-y-2 p-4">
+              <p className="label">{L(locale, "رفع الروشتة أو التحاليل السابقة", "Upload the previous prescription or test results")} <span className="font-normal text-muted">({L(locale, "اختياري", "optional")})</span></p>
+              <input type="file" accept="image/*,application/pdf" className="block w-full text-sm" onChange={(x) => {
+                const file = x.target.files?.[0] ?? null; setDoc(file);
+                if (file && patientId) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("docType", "prescription"); (window as unknown as { __mmDoc?: FormData }).__mmDoc = fd; }
+              }} />
+              <p className="text-xs text-muted">{L(locale, "صورة أو PDF حتى 10 ميجابايت. يراها الطبيب فقط.", "Image or PDF up to 10 MB. Only the doctor can see it.")}</p>
+              {doc && <p className="text-xs text-ok"><Check size={12} className="inline" /> {doc.name}</p>}
+            </div>
+          )}
+          <button type="button" className="btn btn-primary w-full" disabled={followUp === null} onClick={onNext}>{L(locale, "التالي", "Next")}</button>
+        </>
+      )}
+    </div>
+  );
+}

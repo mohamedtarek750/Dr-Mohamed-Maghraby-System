@@ -1,0 +1,28 @@
+import { NextResponse } from "next/server";
+import { and, eq, gte, lt } from "drizzle-orm";
+import { sweepExpiredHolds } from "@/server/services/bookings";
+import { cleanupAuth } from "@/server/auth/core";
+import { db, schema } from "@/server/db";
+import { notifyBooking } from "@/server/services/notify";
+import { addDays, cairoDate } from "@/server/lib/time";
+import { ensureSessions } from "@/server/services/schedule";
+import { getSetting } from "@/server/services/settings";
+import { sql } from "drizzle-orm";
+
+/** The single daily cron: cleanup, expiry emails, next-day reminders. Correctness never depends on it. */
+export async function GET(req: Request) {
+  const auth = req.headers.get("authorization");
+  if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const expired = await sweepExpiredHolds();
+  await cleanupAuth();
+  await db.execute(sql`delete from rate_limits where window_start < now() - interval '1 day'`);
+  const policy = await getSetting("policy");
+  const today = cairoDate();
+  await ensureSessions(today, addDays(today, policy.bookingWindowDays));
+  const tomorrow = addDays(today, 1);
+  const rows = await db.select({ id: schema.bookings.id }).from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .where(and(eq(schema.bookings.status, "confirmed"), gte(schema.sessions.date, tomorrow), lt(schema.sessions.date, addDays(tomorrow, 1))));
+  for (const r of rows) await notifyBooking(r.id, "reminder");
+  return NextResponse.json({ expired, reminders: rows.length });
+}

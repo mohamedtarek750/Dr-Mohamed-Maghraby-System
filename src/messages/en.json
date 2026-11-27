@@ -1,0 +1,59 @@
+{
+  "nav": {
+    "home": "Home", "about": "About the doctor", "branches": "Clinics", "online": "Online consultation", "prices": "Prices",
+    "faq": "FAQ", "contact": "Contact", "book": "Book now", "signIn": "Sign in", "account": "My account",
+    "signOut": "Sign out", "language": "العربية", "dashboard": "Dashboard", "menu": "Menu"
+  },
+  "common": {
+    "egp": "EGP", "regular": "Regular visit", "urgent": "Urgent visit", "save": "Save", "cancel": "Cancel", "back": "Back",
+    "next": "Next", "confirm": "Confirm", "loading": "Loading…", "close": "Close", "edit": "Edit", "delete": "Delete",
+    "search": "Search", "yes": "Yes", "no": "No", "optional": "optional", "required": "required", "lastUpdated": "Last updated",
+    "testMode": "Test mode: no real money is charged", "skip": "Skip", "map": "Map", "days": "Working days", "address": "Address"
+  },
+  "footer": {
+    "emergency": "This site is for booking only and gives no medical advice. In an emergency go to the nearest hospital or call the ambulance on 123.",
+    "legal": "Legal", "rights": "All rights reserved"
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "rate_limited": "Too many attempts. Please wait a little and try again.",
+    "bad_credentials": "Incorrect email or password.",
+    "account_locked": "Sign-in is paused after repeated failed attempts. Try again in 15 minutes.",
+    "email_taken": "This email is already registered. Sign in or reset your password.",
+    "phone_invalid": "Invalid phone number. Use an Egyptian number like 01012345678 or an international number starting with +.",
+    "password_weak": "Password too weak. Patients: at least 8 characters. Staff: at least 10 characters with a letter, a number and a symbol.",
+    "password_same_as_initial": "Choose a password different from the initial one.",
+    "password_same_as_current": "Choose a password different from the current one.",
+    "bad_current_password": "Current password is incorrect.",
+    "consent_required": "You must accept the terms and the privacy policy to continue.",
+    "code_invalid": "The code is incorrect or has expired.",
+    "code_too_many_attempts": "Too many attempts for this code. Request a new one.",
+    "session_expired": "Your session has expired. Please sign in again.",
+    "email_not_verified": "Please verify your email first to complete the booking.",
+    "account_blocked": "Online booking is not available for this account. Please contact the clinic.",
+    "too_many_holds": "You already have an unpaid booking. Pay for it or wait for its hold to end.",
+    "period_full": "This period is now full. Choose an urgent visit or another day.",
+    "period_closed": "Online booking for this period is closed.",
+    "visit_type_not_offered": "This visit type is not offered here.",
+    "hold_expired": "The booking hold has expired. Please start again.",
+    "invalid_method": "This payment method is not available.",
+    "invalid_status": "This action is not possible for the booking in its current state.",
+    "booking_locked": "This booking's period has started and it can no longer be moved. Please contact the clinic.",
+    "reschedule_cutoff_passed": "It is too late to move this booking. Please contact the clinic.",
+    "reschedule_limit": "You have reached the maximum number of changes for this booking.",
+    "cancel_cutoff_passed": "It is too late to cancel this booking. Please contact the clinic.",
+    "same_slot": "This is your current appointment.",
+    "reason_required": "Please write the reason.",
+    "forbidden": "You do not have permission for this action.",
+    "forbidden_override_amount": "Recording an amount different from the listed price needs a special permission.",
+    "not_found": "Not found.",
+    "file_too_large": "The file is larger than 10 MB.",
+    "file_type": "Unsupported file type. Upload an image or a PDF.",
+    "affected_bookings": "Bookings are affected by this change. Move or cancel them first.",
+    "last_owner": "There must always be at least one active Owner.",
+    "invite_invalid": "The invitation link is invalid or has expired.",
+    "payment_required": "Record the payment, or save the booking as “awaiting transfer”.",
+    "invalid_amount": "Invalid amount.",
+    "patient_not_found": "Patient not found."
+  }
+}

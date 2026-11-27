@@ -1,0 +1,39 @@
+import type { Metadata, Viewport } from "next";
+import { IBM_Plex_Sans_Arabic, Montserrat } from "next/font/google";
+import { notFound } from "next/navigation";
+import { NextIntlClientProvider, hasLocale } from "next-intl";
+import { setRequestLocale } from "next-intl/server";
+import { routing } from "@/i18n/routing";
+import { env } from "@/server/lib/env";
+import { SwRegister } from "@/components/sw-register";
+import "../globals.css";
+
+const arabic = IBM_Plex_Sans_Arabic({ subsets: ["arabic"], weight: ["400", "500", "600", "700"], variable: "--font-arabic", display: "swap" });
+const latin = Montserrat({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-latin", display: "swap" });
+
+export const viewport: Viewport = { themeColor: "#A32035", width: "device-width", initialScale: 1 };
+
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    metadataBase: new URL(env.appUrl()),
+    manifest: "/manifest.webmanifest",
+    icons: { icon: "/icons/icon-192.png", apple: "/icons/icon-192.png" },
+    appleWebApp: { capable: true, title: "د. محمد مغربي", statusBarStyle: "default" },
+  };
+}
+
+export const dynamic = "force-dynamic";
+
+export default async function LocaleLayout({ children, params }: { children: React.ReactNode; params: Promise<{ locale: string }> }) {
+  const { locale } = await params;
+  if (!hasLocale(routing.locales, locale)) notFound();
+  setRequestLocale(locale);
+  return (
+    <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"} className={`${arabic.variable} ${latin.variable}`}>
+      <body className="min-h-dvh antialiased">
+        <NextIntlClientProvider>{children}</NextIntlClientProvider>
+        <SwRegister />
+      </body>
+    </html>
+  );
+}

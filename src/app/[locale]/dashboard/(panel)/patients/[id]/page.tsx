@@ -1,0 +1,84 @@
+import { notFound } from "next/navigation";
+import { setRequestLocale } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
+import { requireStaff } from "@/server/web/current";
+import { patientFile } from "@/server/services/staff-views";
+import { displayStatus } from "@/server/services/bookings";
+import { audit } from "@/server/lib/audit";
+import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
+import { STATUS, methodName } from "@/lib/status";
+import { Section, ActionButton } from "@/components/dash/kit";
+import { DocViewerButton } from "@/components/dash/booking-actions";
+import { PatientEdit, StaffDocUpload } from "@/components/dash/patient-tools";
+import { blockPatientAction, deleteDocumentAction, deletePatientAction } from "@/app/actions/staff";
+import { L, money } from "@/lib/l";
+
+const TYPES: Record<string, [string, string]> = { prescription: ["روشتة", "Prescription"], lab: ["تحليل", "Lab result"], scan: ["أشعة", "Scan"], other: ["أخرى", "Other"], receipt: ["إيصال", "Receipt"] };
+
+export default async function PatientPage({ params }: { params: Promise<{ locale: string; id: string }> }) {
+  const { locale, id } = await params;
+  setRequestLocale(locale);
+  const v = await requireStaff(locale, "patients.view");
+  if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
+  const f = await patientFile(id);
+  if (!f) notFound();
+  await audit(v.user.id, "patient.file_opened", "patient", id);
+  const has = (x: string) => v.perms.has(x as never);
+  const docs = f.docs.filter(({ d }) => d.docType !== "receipt" || has("payments.view_receipts"));
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-2xl font-bold">{f.p.fullName}</h1>
+        <p className="text-ink-soft">{f.p.age != null && `${f.p.age} ${L(locale, "سنة", "yrs")}`}{has("patients.view_contact") && <> · <span dir="ltr">{f.p.phone}</span>{f.account && ` · ${f.account.email}`}</>}</p>
+        {f.account?.blocked && <p className="chip mt-2 bg-err-soft text-err">{L(locale, "محظور من الحجز الأونلاين", "Blocked from online booking")}</p>}
+      </div>
+
+      <Section title={L(locale, "كل المواعيد", "All appointments")}>
+        <ul className="divide-y divide-line text-sm">
+          {f.bookings.map(({ b, s, br }) => {
+            const st = displayStatus(b, s.startsAt);
+            return (
+              <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span><Link href={`/dashboard/bookings/${b.id}`} className="font-semibold text-crimson">{fmtDate(s.date, locale)}</Link> · {fmtTime12(s.startTime, locale)} · {locale === "en" ? br.nameEn : br.nameAr} · {b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</span>
+                <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
+              </li>
+            );
+          })}
+          {!f.bookings.length && <li className="py-2 text-muted">—</li>}
+        </ul>
+      </Section>
+
+      {has("documents.view") ? (
+        <Section title={L(locale, "الروشتات والملفات", "Prescriptions and documents")}>
+          <ul className="space-y-2 text-sm">
+            {docs.map(({ d, f: file }) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2">
+                <span><b>{TYPES[d.docType]?.[locale === "en" ? 1 : 0]}</b>{d.title && ` — ${d.title}`} <span className="text-xs text-muted">· {fmtDateTime(d.createdAt, locale)} · {file.mime === "application/pdf" ? "PDF" : L(locale, "صورة", "image")}</span></span>
+                <span className="flex gap-2">
+                  <DocViewerButton documentId={d.id} label={L(locale, "فتح", "Open")} />
+                  {has("documents.delete") && <ActionButton action={deleteDocumentAction.bind(null, d.id)} confirmText={L(locale, "حذف الملف نهائيًا؟", "Delete this file permanently?")}>{L(locale, "حذف", "Delete")}</ActionButton>}
+                </span>
+              </li>
+            ))}
+            {!docs.length && <li className="text-muted">{L(locale, "لا توجد ملفات.", "No documents.")}</li>}
+          </ul>
+        </Section>
+      ) : <Section title={L(locale, "الملفات", "Documents")}><p className="text-sm text-muted">{L(locale, `يوجد ${f.docs.length} ملف. فتح الملفات الطبية متاح للطبيب فقط.`, `${f.docs.length} file(s). Opening medical documents is for the doctor only.`)}</p></Section>}
+
+      {has("documents.upload") && <Section title={L(locale, "رفع ملف", "Upload a file")}><StaffDocUpload patientId={f.p.id} /></Section>}
+
+      {has("payments.view") && (
+        <Section title={L(locale, "المدفوعات", "Payments")}>
+          <ul className="space-y-1 text-sm">{f.payments.map((p) => <li key={p.id}>{fmtDateTime(p.processedAt ?? p.createdAt, locale)} · {methodName(p.method, locale)} · <b>{money(p.amount, locale)}</b></li>)}{!f.payments.length && <li className="text-muted">—</li>}</ul>
+        </Section>
+      )}
+
+      {has("patients.edit") && <Section title={L(locale, "تعديل البيانات", "Edit details")}><PatientEdit p={{ id: f.p.id, fullName: f.p.fullName, age: f.p.age, phone: f.p.phone, gender: f.p.gender, notes: f.p.notes }} /></Section>}
+
+      <div className="flex flex-wrap gap-2">
+        {f.account && has("patients.block") && <ActionButton action={blockPatientAction.bind(null, f.account.id, !f.account.blocked)}>{f.account.blocked ? L(locale, "إلغاء الحظر", "Unblock") : L(locale, "منع من الحجز الأونلاين", "Block online booking")}</ActionButton>}
+        {has("patients.delete") && <ActionButton action={deletePatientAction.bind(null, f.p.id)} confirmText={L(locale, "حذف بيانات المريض وملفاته نهائيًا؟ تبقى السجلات المالية مجهولة الهوية.", "Delete this patient's data and files permanently? Financial records stay anonymised.")}>{L(locale, "حذف المريض", "Delete patient")}</ActionButton>}
+      </div>
+    </div>
+  );
+}

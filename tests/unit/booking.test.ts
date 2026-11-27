@@ -202,7 +202,7 @@ describe("webhook", () => {
   it("rejects a bad signature", async () => {
     const { PaymobPaymentProvider } = await import("@/server/providers/payment");
     const p = new PaymobPaymentProvider();
-    expect(p.parseWebhook({ type: "TRANSACTION", obj: { id: 1, amount_cents: 200000, success: true } }, new URLSearchParams("hmac=bad"), new Headers())).toBeNull();
+    expect(p.parseWebhook({ type: "TRANSACTION", obj: { id: 1, amount_cents: 200000, success: true } }, new URLSearchParams("hmac=bad"))).toBeNull();
   });
   it("accepts a correctly signed Paymob callback, ignores a duplicate, rejects an amount mismatch", async () => {
     const { PaymobPaymentProvider, paymobHmac } = await import("@/server/providers/payment");
@@ -211,7 +211,7 @@ describe("webhook", () => {
       integration_id: 1, is_3d_secure: true, is_auth: false, is_capture: false, is_refunded: false, is_standalone_payment: true, is_voided: false,
       order: { id: 5, merchant_order_id: paymentId }, owner: 1, pending: false, source_data: { pan: "2346", sub_type: "MasterCard", type: "card" }, success: true };
     const q = new URLSearchParams({ hmac: paymobHmac(obj, "hmac-test") });
-    const parsed = new PaymobPaymentProvider().parseWebhook({ type: "TRANSACTION", obj }, q, new Headers());
+    const parsed = new PaymobPaymentProvider().parseWebhook({ type: "TRANSACTION", obj }, q);
     expect(parsed).not.toBeNull();
     expect(await processGatewayResult(parsed!)).toBe("confirmed");
     expect(await processGatewayResult(parsed!)).toBe("ignored_duplicate");

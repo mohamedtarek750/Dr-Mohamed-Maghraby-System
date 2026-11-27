@@ -1,0 +1,214 @@
+"use client";
+import { useEffect, useState } from "react";
+import { useLocale } from "next-intl";
+import { Phone, MessageCircle, FileText, X } from "lucide-react";
+import { useRun, ActionButton, Occ } from "./kit";
+import {
+  confirmTransferAction, rejectTransferAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
+  staffCancelAction, staffRescheduleAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
+} from "@/app/actions/staff";
+import { CALL_STATUS } from "@/lib/status";
+import { L, cn } from "@/lib/l";
+
+export function DocViewerButton({ documentId, label }: { documentId: string; label: string }) {
+  const [url, setUrl] = useState<string | null>(null); const [mime, setMime] = useState<string>("");
+  const { run, pending, view } = useRun();
+  return (
+    <>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={pending} onClick={() => run(() => openDocumentAction(documentId), (d) => {
+        const u = (d as { url: string }).url; setUrl(u);
+        fetch(u, { method: "GET" }).then((r) => setMime(r.headers.get("content-type") || "")).catch(() => setMime(""));
+      })}><FileText size={15} />{label}</button>
+      {view}
+      {url && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-black/80 p-3" role="dialog" aria-modal>
+          <div className="mb-2 flex justify-end"><button className="btn btn-secondary btn-sm" onClick={() => setUrl(null)}><X size={16} /></button></div>
+          <div className="flex-1 overflow-auto rounded-lg bg-white">
+            {mime.startsWith("image/") ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={url} alt="" className="mx-auto max-h-full" />
+              : <iframe src={url} title="document" className="h-full w-full" />}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function TransferActions({ bookingId, patientId, active, amount, receipts }: { bookingId: string; patientId: string; active: boolean; amount: number; receipts: string[] }) {
+  const locale = useLocale();
+  const [method, setMethod] = useState("instapay"); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
+  const { run, pending, view } = useRun();
+  if (!active) return <div className="flex flex-wrap gap-2"><ActionButton action={() => reviveAction(bookingId)}>{L(locale, "إعادة تفعيل الحجز (إن كان هناك مكان)", "Revive (if a seat is free)")}</ActionButton></div>;
+  return (
+    <div className="space-y-2">
+      {receipts.length > 0 && <div className="flex flex-wrap gap-2">{receipts.map((r, i) => <DocViewerButton key={r} documentId={r} label={`${L(locale, "إيصال", "Receipt")} ${i + 1}`} />)}</div>}
+      <div className="grid gap-2 sm:grid-cols-3">
+        <select className="input" value={method} onChange={(e) => setMethod(e.target.value)} aria-label={L(locale, "الطريقة", "Method")}>
+          <option value="instapay">{L(locale, "إنستاباي", "InstaPay")}</option><option value="vodafone_cash">{L(locale, "فودافون كاش", "Vodafone Cash")}</option><option value="international_transfer">{L(locale, "تحويل دولي", "International transfer")}</option>
+        </select>
+        <input className="input" placeholder={L(locale, "المرجع (اختياري)", "Reference (optional)")} value={ref} onChange={(e) => setRef(e.target.value)} dir="ltr" />
+        <input type="file" accept="image/*,application/pdf" className="input py-2 text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label={L(locale, "صورة الإيصال", "Receipt image")} />
+      </div>
+      {view}
+      <div className="flex flex-wrap gap-2">
+        <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(async () => {
+          let receiptFileId: string | null = null;
+          if (file) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("bookingId", bookingId); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
+          return confirmTransferAction(bookingId, { method, reference: ref || undefined, receiptFileId });
+        })}>{L(locale, `تأكيد استلام ${amount} جنيه`, `Confirm ${amount} EGP received`)}</button>
+        <ActionButton action={() => rejectTransferAction(bookingId)} confirmText={L(locale, "رفض التحويل وتحرير المكان؟", "Reject and release the seat?")}>{L(locale, "رفض", "Reject")}</ActionButton>
+      </div>
+    </div>
+  );
+}
+
+export function CallRow({ bookingId, status, note, phone }: { bookingId: string; status: string; note: string | null; phone: string | null }) {
+  const locale = useLocale();
+  const [n, setN] = useState(note ?? ""); const { run, pending, view } = useRun();
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {phone && <a href={`tel:${phone}`} className="btn btn-secondary btn-sm"><Phone size={15} />{L(locale, "اتصال", "Call")}</a>}
+        {phone && <a href={`https://wa.me/2${phone.replace(/^\+?2?/, "")}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MessageCircle size={15} className="text-ok" />WhatsApp</a>}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {Object.entries(CALL_STATUS).map(([k, [ar, en]]) => (
+          <button key={k} type="button" disabled={pending} aria-pressed={status === k} onClick={() => run(() => setCallStatusAction(bookingId, k, n))}
+            className={cn("btn btn-sm", status === k ? (k === "confirmed" ? "bg-ok text-white" : k === "not_called" ? "btn-secondary" : "bg-warn text-white") : "btn-secondary")}>{locale === "en" ? en : ar}</button>
+        ))}
+      </div>
+      <input className="input" placeholder={L(locale, "ملاحظة (اختياري)", "Note (optional)")} value={n} onChange={(e) => setN(e.target.value)} onBlur={() => n !== (note ?? "") && run(() => setCallStatusAction(bookingId, status, n))} />
+      {view}
+    </div>
+  );
+}
+
+export function NotesEditor({ bookingId, notes }: { bookingId: string; notes: string }) {
+  const locale = useLocale(); const [v, setV] = useState(notes); const { run, pending, view, ok } = useRun();
+  return (
+    <div className="space-y-2">
+      <textarea className="input" value={v} onChange={(e) => setV(e.target.value)} aria-label={L(locale, "ملاحظات داخلية", "Internal notes")} />
+      {view}{ok && <p className="text-xs text-ok">{L(locale, "تم الحفظ", "Saved")}</p>}
+      <button className="btn btn-secondary btn-sm" disabled={pending} onClick={() => run(() => editNotesAction(bookingId, v))}>{L(locale, "حفظ الملاحظات", "Save notes")}</button>
+    </div>
+  );
+}
+
+export function MeetingLinkEditor({ bookingId, link }: { bookingId: string; link: string }) {
+  const locale = useLocale(); const [v, setV] = useState(link); const { run, pending, view, ok } = useRun();
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row">
+      <input className="input" dir="ltr" placeholder="https://zoom.us/j/…" value={v} onChange={(e) => setV(e.target.value)} />
+      <button className="btn btn-secondary btn-sm" disabled={pending} onClick={() => run(() => setMeetingLinkAction(bookingId, v))}>{L(locale, "حفظ وإرسال للمريض", "Save and send")}</button>
+      {view}{ok && <p className="text-xs text-ok">✓</p>}
+    </div>
+  );
+}
+
+export function StaffCancel({ bookingId }: { bookingId: string }) {
+  const locale = useLocale(); const [open, setOpen] = useState(false); const [reason, setReason] = useState(""); const [clinic, setClinic] = useState(false);
+  const { run, pending, view } = useRun();
+  if (!open) return <button className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "إلغاء الحجز", "Cancel booking")}</button>;
+  return (
+    <div className="space-y-2 rounded-lg border border-line p-3">
+      <input className="input" placeholder={L(locale, "السبب (مطلوب)", "Reason (required)")} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clinic} onChange={(e) => setClinic(e.target.checked)} className="accent-[#a32035]" />{L(locale, "العيادة هي التي ألغت (يستحق المريض نقلًا مجانيًا أو استردادًا كاملًا)", "Cancelled by the clinic (patient gets a free move or a full refund)")}</label>
+      {view}
+      <div className="flex gap-2"><button className="btn btn-primary btn-sm" disabled={pending || !reason.trim()} onClick={() => run(() => staffCancelAction(bookingId, reason, clinic), () => setOpen(false))}>{L(locale, "تأكيد الإلغاء", "Confirm")}</button><button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button></div>
+    </div>
+  );
+}
+
+type Sess = { id: string; startTime: string; endTime: string; capR: number; capU: number; takenR: number | null; takenU: number | null };
+export function SlotPicker({ branches, onPick, defaultBranch }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: "regular" | "urgent"; price: number }) => void; defaultBranch?: string }) {
+  const locale = useLocale();
+  const [branchId, setBranchId] = useState(defaultBranch ?? branches[0]?.id); const [date, setDate] = useState(() => new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10));
+  const [data, setData] = useState<{ prices: { regular: number; urgent: number | null }; sessions: Sess[] } | null>(null);
+  const [sel, setSel] = useState<string | null>(null); const [vt, setVt] = useState<"regular" | "urgent">("regular");
+  useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date]);
+  useEffect(() => { if (sel && data) onPick({ sessionId: sel, visitType: vt, price: vt === "urgent" ? data.prices.urgent ?? 0 : data.prices.regular }); }, [sel, vt, data, onPick]);
+  const fmt = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${locale === "ar" ? (h < 12 ? "ص" : "م") : h < 12 ? "AM" : "PM"}`; };
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label={L(locale, "الفرع", "Branch")}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+        <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} aria-label={L(locale, "التاريخ", "Date")} />
+      </div>
+      {!data ? <p className="text-sm text-muted">…</p> : !data.sessions.length ? <p className="text-sm text-muted">{L(locale, "لا توجد فترات في هذا اليوم.", "No periods on this day.")}</p> : (
+        <div className="grid gap-2">
+          {data.sessions.map((s) => (
+            <button key={s.id} type="button" onClick={() => setSel(s.id)} className={cn("flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-start text-sm", sel === s.id ? "border-crimson bg-blush" : "border-line bg-white")}>
+              <b>{fmt(s.startTime)} – {fmt(s.endTime)}</b>
+              <span className="flex gap-1"><Occ taken={s.takenR} cap={s.capR} label={L(locale, "عادي", "Reg")} />{s.capU > 0 && <Occ taken={s.takenU} cap={s.capU} label={L(locale, "مستعجل", "Urg")} />}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {sel && (
+        <div className="grid grid-cols-2 gap-2">
+          {(["regular", "urgent"] as const).filter((t) => t === "regular" || data?.prices.urgent != null).map((t) => (
+            <button key={t} type="button" onClick={() => setVt(t)} className={cn("btn", vt === t ? "btn-primary" : "btn-secondary")}>
+              {t === "regular" ? L(locale, "عادي", "Regular") : L(locale, "مستعجل", "Urgent")} · {t === "regular" ? data?.prices.regular : data?.prices.urgent}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StaffReschedule({ bookingId, branches, past, defaultBranch }: { bookingId: string; branches: { id: string; name: string }[]; past: boolean; defaultBranch: string }) {
+  const locale = useLocale(); const [open, setOpen] = useState(false); const [pick, setPick] = useState<{ sessionId: string; visitType: "regular" | "urgent" } | null>(null); const [reason, setReason] = useState("");
+  const { run, pending, view } = useRun();
+  if (!open) return <button className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "نقل الموعد", "Move booking")}</button>;
+  return (
+    <div className="space-y-3 rounded-lg border border-line p-3">
+      <SlotPicker branches={branches} defaultBranch={defaultBranch} onPick={(p) => setPick(p)} />
+      {past && <input className="input" placeholder={L(locale, "سبب نقل حجز بدأت فترته (مطلوب)", "Reason for moving a started booking (required)")} value={reason} onChange={(e) => setReason(e.target.value)} />}
+      {view}
+      <div className="flex gap-2">
+        <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim())} onClick={() => run(() => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType, reason || undefined), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button>
+      </div>
+    </div>
+  );
+}
+
+export function RecordPayment({ bookingId, due, canOverride }: { bookingId: string; due: number; canOverride: boolean }) {
+  const locale = useLocale(); const [m, setM] = useState("cash"); const [amt, setAmt] = useState(due); const [ref, setRef] = useState("");
+  const { run, pending, view } = useRun();
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-2 sm:grid-cols-3">
+        <select className="input" value={m} onChange={(e) => setM(e.target.value)}>{["cash", "instapay", "vodafone_cash", "bank_transfer", "other"].map((k) => <option key={k} value={k}>{k}</option>)}</select>
+        <input type="number" className="input" value={amt} disabled={!canOverride} onChange={(e) => setAmt(Number(e.target.value))} />
+        <input className="input" placeholder={L(locale, "المرجع", "Reference")} value={ref} onChange={(e) => setRef(e.target.value)} />
+      </div>
+      {view}
+      <button className="btn btn-secondary btn-sm" disabled={pending} onClick={() => run(() => recordPaymentAction(bookingId, { method: m, amount: amt, reference: ref || undefined }))}>{L(locale, "تسجيل الدفعة", "Record payment")}</button>
+    </div>
+  );
+}
+
+export function RefundControls({ id, status, amount, gateway }: { id: string; status: string; amount: number; gateway: boolean }) {
+  const locale = useLocale(); const [amt, setAmt] = useState(amount); const [m, setM] = useState("instapay"); const [ref, setRef] = useState("");
+  const { run, pending, view } = useRun();
+  if (status === "requested") return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="number" min={0} className="input w-32" value={amt} onChange={(e) => setAmt(Number(e.target.value))} aria-label={L(locale, "المبلغ", "Amount")} />
+        <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(() => approveRefundAction(id, amt))}>{gateway ? L(locale, "موافقة واسترداد عبر البوابة", "Approve & refund via gateway") : L(locale, "موافقة", "Approve")}</button>
+        <button className="btn btn-ghost btn-sm" disabled={pending} onClick={() => confirm(L(locale, "رفض الاسترداد؟", "Reject refund?")) && run(() => rejectRefundAction(id))}>{L(locale, "رفض", "Reject")}</button>
+      </div>{view}
+    </div>
+  );
+  if (status === "approved") return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <select className="input w-40" value={m} onChange={(e) => setM(e.target.value)}>{["instapay", "vodafone_cash", "cash", "bank_transfer", "other"].map((k) => <option key={k}>{k}</option>)}</select>
+        <input className="input w-40" placeholder={L(locale, "المرجع", "Reference")} value={ref} onChange={(e) => setRef(e.target.value)} />
+        <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(() => refundSentAction(id, m, ref || undefined))}>{L(locale, "تم إرسال المبلغ", "Mark as sent")}</button>
+      </div>{view}
+    </div>
+  );
+  return null;
+}

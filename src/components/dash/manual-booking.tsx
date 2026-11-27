@@ -1,0 +1,93 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { useLocale } from "next-intl";
+import { useRouter } from "@/i18n/navigation";
+import { SlotPicker } from "./booking-actions";
+import { useRun } from "./kit";
+import { findPatientsAction, manualBookingAction, staffUploadAction } from "@/app/actions/staff";
+import { Field, Alert } from "../ui/form";
+import { L, cn } from "@/lib/l";
+
+/** Designed to take under a minute on a phone: slot → type → patient by phone → payment → save. */
+export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean }) {
+  const locale = useLocale(); const router = useRouter();
+  const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent"; price: number } | null>(null);
+  const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string }[]>([]);
+  const [patientId, setPatientId] = useState<string | null>(null);
+  const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
+  const [method, setMethod] = useState("instapay"); const [amount, setAmount] = useState<number | null>(null); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
+  const [followUp, setFollowUp] = useState(false);
+  const { run, pending, view } = useRun();
+  const onPick = useCallback((s: { sessionId: string; visitType: "regular" | "urgent"; price: number }) => setSlot(s), []);
+  useEffect(() => {
+    if (q.replace(/\D/g, "").length < 4 && q.length < 3) { setFound([]); return; }
+    const t = setTimeout(() => findPatientsAction(q).then((r) => r.ok && setFound(r.data as typeof found)), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  useEffect(() => { if (slot) setAmount(slot.price); }, [slot]);
+  useEffect(() => { if (/^01\d{9}$/.test(q.trim()) && !np.phone) setNp((x) => ({ ...x, phone: q.trim() })); }, [q, np.phone]);
+
+  const save = (saveAs: "confirmed" | "awaiting_transfer") => run(async () => {
+    let receiptFileId: string | null = null;
+    if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
+    return manualBookingAction({
+      sessionId: slot!.sessionId, visitType: slot!.visitType, isFollowUp: followUp,
+      patient: patientId ? { id: patientId } : { fullName: np.fullName, age: np.age ? Number(np.age) : null, phone: np.phone },
+      payment: saveAs === "confirmed" ? { method: method as "cash", amount: amount ?? undefined, reference: ref || undefined, receiptFileId } : null,
+      saveAs,
+    });
+  }, (d) => router.push(`/dashboard/bookings/${(d as { id: string }).id}`));
+
+  const patientReady = !!patientId || (np.fullName.trim().length >= 3 && np.phone.length >= 8);
+  return (
+    <div className="space-y-4">
+      <section className="card space-y-3 p-4"><h2 className="font-bold">1. {L(locale, "الفرع واليوم والفترة", "Branch, day and period")}</h2><SlotPicker branches={branches} onPick={onPick} /></section>
+      {slot && (
+        <section className="card space-y-3 p-4">
+          <h2 className="font-bold">2. {L(locale, "المريض", "Patient")}</h2>
+          <input className="input" dir="ltr" inputMode="tel" placeholder={L(locale, "ابحث برقم الموبايل أو الاسم", "Search by mobile or name")} value={q} onChange={(e) => { setQ(e.target.value); setPatientId(null); }} />
+          {found.length > 0 && <div className="grid gap-1">{found.map((p) => (
+            <button key={p.id} type="button" onClick={() => setPatientId(p.id)} className={cn("rounded-lg border p-2 text-start text-sm", patientId === p.id ? "border-crimson bg-blush" : "border-line")}>{p.fullName} · <span dir="ltr">{p.phone}</span>{p.age != null && ` · ${p.age}`}</button>
+          ))}</div>}
+          {!patientId && canCreatePatient && (
+            <div className="grid gap-2 rounded-lg bg-paper p-3">
+              <p className="text-sm font-semibold">{L(locale, "أو مريض جديد", "Or a new patient")}</p>
+              <input className="input" placeholder={L(locale, "الاسم", "Name")} value={np.fullName} onChange={(e) => setNp({ ...np, fullName: e.target.value })} />
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input" type="number" placeholder={L(locale, "السن", "Age")} value={np.age} onChange={(e) => setNp({ ...np, age: e.target.value })} />
+                <input className="input" dir="ltr" placeholder="01xxxxxxxxx" value={np.phone} onChange={(e) => setNp({ ...np, phone: e.target.value })} />
+              </div>
+            </div>
+          )}
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#a32035]" checked={followUp} onChange={(e) => setFollowUp(e.target.checked)} />{L(locale, "متابعة", "Follow-up")}</label>
+        </section>
+      )}
+      {slot && patientReady && (
+        <section className="card space-y-3 p-4">
+          <h2 className="font-bold">3. {L(locale, "الدفع", "Payment")}</h2>
+          {canRecord ? (
+            <>
+              <div className="grid grid-cols-3 gap-1">
+                {[["instapay", L(locale, "إنستاباي", "InstaPay")], ["vodafone_cash", L(locale, "فودافون", "Vodafone")], ["cash", L(locale, "نقدي", "Cash")], ["bank_transfer", L(locale, "تحويل بنكي", "Bank")], ["other", L(locale, "أخرى", "Other")]].map(([k, l]) => (
+                  <button key={k} type="button" onClick={() => setMethod(k)} className={cn("btn btn-sm", method === k ? "btn-primary" : "btn-secondary")}>{l}</button>
+                ))}
+              </div>
+              <Field label={L(locale, "المبلغ", "Amount")} hint={!canOverride ? L(locale, "تغيير المبلغ يحتاج صلاحية.", "Changing the amount needs a permission.") : undefined}>
+                {(id) => <input id={id} type="number" className="input" value={amount ?? ""} disabled={!canOverride} onChange={(e) => setAmount(Number(e.target.value))} />}
+              </Field>
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input" placeholder={L(locale, "المرجع (اختياري)", "Reference (optional)")} value={ref} onChange={(e) => setRef(e.target.value)} />
+                <input type="file" accept="image/*,application/pdf" className="input py-2 text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label={L(locale, "صورة الإيصال", "Receipt")} />
+              </div>
+            </>
+          ) : <Alert kind="info">{L(locale, "لا تملك صلاحية تسجيل الدفع؛ سيُحفظ الحجز في انتظار التحويل.", "You cannot record payments; the booking will be saved as awaiting transfer.")}</Alert>}
+          {view}
+          <div className="grid gap-2 sm:grid-cols-2">
+            {canRecord && <button className="btn btn-primary" disabled={pending} onClick={() => save("confirmed")}>{L(locale, "حفظ كحجز مؤكد", "Save as confirmed")}</button>}
+            <button className="btn btn-secondary" disabled={pending} onClick={() => save("awaiting_transfer")}>{L(locale, "حفظ في انتظار التحويل", "Save as awaiting transfer")}</button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

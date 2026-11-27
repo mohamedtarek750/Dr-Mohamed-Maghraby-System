@@ -1,0 +1,92 @@
+import { and, eq, isNull, ne, or, ilike, sql, desc } from "drizzle-orm";
+import { db, schema } from "../db";
+import { fail } from "../lib/errors";
+import { normalizePhone } from "../auth/core";
+import { audit } from "../lib/audit";
+
+export async function myProfiles(accountId: string) {
+  return db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.accountId, accountId), eq(schema.patientProfiles.anonymized, false))).orderBy(schema.patientProfiles.createdAt);
+}
+
+export async function createProfile(input: { accountId: string | null; fullName: string; age?: number | null; phone: string; gender?: string | null; createdBy: string }) {
+  const phone = normalizePhone(input.phone);
+  if (!phone) fail("phone_invalid");
+  const name = input.fullName.trim().replace(/\s+/g, " ");
+  if (name.split(" ").length < (input.accountId ? 3 : 2)) fail("name_three_parts");
+  const [p] = await db.insert(schema.patientProfiles).values({
+    accountId: input.accountId, fullName: name, age: input.age ?? null, phone: phone!, gender: input.gender || null, createdBy: input.createdBy,
+  }).returning();
+  return p;
+}
+
+export async function updateProfile(accountId: string, id: string, input: { fullName: string; age?: number | null; phone: string; gender?: string | null }) {
+  const phone = normalizePhone(input.phone);
+  if (!phone) fail("phone_invalid");
+  const [p] = await db.update(schema.patientProfiles).set({ fullName: input.fullName.trim(), age: input.age ?? null, phone: phone!, gender: input.gender || null })
+    .where(and(eq(schema.patientProfiles.id, id), eq(schema.patientProfiles.accountId, accountId))).returning();
+  if (!p) fail("not_found", 404);
+  return p;
+}
+
+/** Staff-created records with no account that share a phone number with a signed-up patient (never linked automatically). */
+export async function possibleMatches(limit = 50) {
+  return db.execute(sql`select p.id as profile_id, p.full_name, p.phone, u.id as user_id, u.email, u.name as account_name
+    from patient_profiles p join users u on u.kind = 'patient' and u.phone = p.phone
+    where p.account_id is null and p.anonymized = false limit ${limit}`) as unknown as Promise<{ profile_id: string; full_name: string; phone: string; user_id: string; email: string; account_name: string }[]>;
+}
+
+export async function linkProfile(actor: { id: string; perms: Set<string> }, profileId: string, userId: string) {
+  if (!actor.perms.has("patients.link_account")) fail("forbidden", 403);
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "patient")));
+  if (!u) fail("not_found", 404);
+  await db.update(schema.patientProfiles).set({ accountId: userId }).where(and(eq(schema.patientProfiles.id, profileId), isNull(schema.patientProfiles.accountId)));
+  await db.update(schema.bookings).set({ accountId: userId }).where(and(eq(schema.bookings.patientId, profileId), isNull(schema.bookings.accountId)));
+  await audit(actor.id, "patient.linked", "patient", profileId, { userId });
+}
+
+export async function mergeProfiles(actor: { id: string; perms: Set<string> }, keepId: string, dropId: string) {
+  if (!actor.perms.has("patients.link_account")) fail("forbidden", 403);
+  if (keepId === dropId) fail("invalid_input");
+  await db.transaction(async (tx) => {
+    await tx.update(schema.bookings).set({ patientId: keepId }).where(eq(schema.bookings.patientId, dropId));
+    await tx.update(schema.documents).set({ patientId: keepId }).where(eq(schema.documents.patientId, dropId));
+    await tx.delete(schema.patientProfiles).where(eq(schema.patientProfiles.id, dropId));
+  });
+  await audit(actor.id, "patient.merged", "patient", keepId, { dropped: dropId });
+}
+
+export async function searchPatients(q: string, limit = 30) {
+  const term = q.trim();
+  const base = db.select().from(schema.patientProfiles);
+  if (!term) return base.where(eq(schema.patientProfiles.anonymized, false)).orderBy(desc(schema.patientProfiles.createdAt)).limit(limit);
+  const phone = term.replace(/\s/g, "");
+  return base.where(and(eq(schema.patientProfiles.anonymized, false), or(ilike(schema.patientProfiles.fullName, `%${term}%`), ilike(schema.patientProfiles.phone, `%${phone}%`)))).limit(limit);
+}
+
+/** Patient-requested deletion: delete personal and medical data, keep anonymised financial records. */
+export async function anonymizeAccount(actorId: string, userId: string) {
+  await db.transaction(async (tx) => {
+    const profiles = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.accountId, userId));
+    for (const p of profiles) {
+      const docs = await tx.select().from(schema.documents).where(eq(schema.documents.patientId, p.id));
+      for (const d of docs) { await tx.delete(schema.documents).where(eq(schema.documents.id, d.id)); await tx.delete(schema.files).where(eq(schema.files.id, d.fileId)); }
+      await tx.update(schema.patientProfiles).set({ fullName: "—", phone: "—", age: null, gender: null, notes: null, anonymized: true, accountId: null }).where(eq(schema.patientProfiles.id, p.id));
+    }
+    await tx.update(schema.bookings).set({ accountId: null, internalNotes: null, callNote: null }).where(eq(schema.bookings.accountId, userId));
+    await tx.update(schema.users).set({ email: `deleted-${userId}@deleted.invalid`, name: "", phone: null, passwordHash: null, active: false, totpSecret: null, backupCodes: [] }).where(eq(schema.users.id, userId));
+    await tx.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
+  });
+  await audit(actorId, "patient.account_deleted", "user", userId);
+}
+
+export async function exportAccount(userId: string) {
+  const [u] = await db.select({ email: schema.users.email, name: schema.users.name, phone: schema.users.phone, createdAt: schema.users.createdAt, consentAt: schema.users.consentAt, consentVersion: schema.users.consentVersion }).from(schema.users).where(eq(schema.users.id, userId));
+  const profiles = await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.accountId, userId));
+  const bookings = await db.select({ code: schema.bookings.code, status: schema.bookings.status, price: schema.bookings.price, amountPaid: schema.bookings.amountPaid, date: schema.sessions.date, start: schema.sessions.startTime, branch: schema.branches.nameEn, createdAt: schema.bookings.createdAt })
+    .from(schema.bookings).innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId)).innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .where(eq(schema.bookings.accountId, userId));
+  const docs = await db.select({ type: schema.documents.docType, title: schema.documents.title, createdAt: schema.documents.createdAt }).from(schema.documents)
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.documents.patientId)).where(eq(schema.patientProfiles.accountId, userId));
+  return { account: u, profiles: profiles.map(({ id, fullName, age, phone, gender, createdAt }) => ({ id, fullName, age, phone, gender, createdAt })), bookings, documents: docs };
+}
+void ne;
