@@ -2,6 +2,7 @@ import { setRequestLocale } from "next-intl/server";
 import { requireStaff } from "@/server/web/current";
 import { callList } from "@/server/services/staff-views";
 import { addDays, cairoDate, fmtDate, fmtTime12 } from "@/server/lib/time";
+import { AutoForm } from "@/components/dash/auto-form";
 import { CallRow } from "@/components/dash/booking-actions";
 import { L, money } from "@/lib/l";
 
@@ -23,7 +24,7 @@ export default async function Calls({ params, searchParams }: { params: Promise<
           <h1 className="text-2xl font-bold">{L(locale, "مكالمات التأكيد", "Confirmation calls")}</h1>
           <p className="text-ink-soft">{fmtDate(date, locale)}</p>
         </div>
-        <form className="flex gap-2"><input type="date" name="date" defaultValue={date} className="input" /><button className="btn btn-secondary">{L(locale, "عرض", "Show")}</button></form>
+        <AutoForm className="flex gap-2"><input type="date" name="date" defaultValue={date} className="input" aria-label={L(locale, "التاريخ", "Date")} /></AutoForm>
       </div>
       <div className="card p-4">
         <p className="font-semibold">{L(locale, `تم الاتصال بـ ${called} من ${rows.length}`, `${called} of ${rows.length} called`)}</p>

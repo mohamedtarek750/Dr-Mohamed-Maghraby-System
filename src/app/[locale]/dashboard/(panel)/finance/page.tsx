@@ -2,6 +2,7 @@ import { setRequestLocale } from "next-intl/server";
 import { requireStaff } from "@/server/web/current";
 import { financeReport } from "@/server/services/admin";
 import { addDays, cairoDate, fmtShortDate } from "@/server/lib/time";
+import { AutoForm } from "@/components/dash/auto-form";
 import { Section } from "@/components/dash/kit";
 import { methodName } from "@/lib/status";
 import { L, money } from "@/lib/l";
@@ -35,12 +36,11 @@ export default async function Finance({ params, searchParams }: { params: Promis
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <h1 className="text-2xl font-bold">{L(locale, "المالية", "Finance")}</h1>
-        <form className="flex flex-wrap gap-2">
+        <AutoForm className="flex flex-wrap gap-2">
           <input type="date" name="from" defaultValue={from} className="input" aria-label={L(locale, "من", "From")} />
           <input type="date" name="to" defaultValue={to} className="input" aria-label={L(locale, "إلى", "To")} />
-          <button className="btn btn-secondary">{L(locale, "عرض", "Show")}</button>
           {v.perms.has("reports.export") && <a className="btn btn-secondary" href={`/api/export/finance?from=${from}&to=${to}`}>CSV</a>}
-        </form>
+        </AutoForm>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="card p-4"><p className="text-sm text-muted">{L(locale, "الإجمالي", "Total")}</p><p className="text-2xl font-bold">{money(r.total, locale)}</p><p className="text-xs text-muted">{r.count} {L(locale, "دفعة", "payments")}</p></div>
