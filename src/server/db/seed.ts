@@ -122,9 +122,23 @@ export async function seed() {
   for (const [key, value] of Object.entries(DEFAULTS)) {
     await db.insert(schema.settings).values({ key, value }).onConflictDoNothing();
   }
+  // add social links to an existing identity row (keeps any value the doctor already edited)
+  {
+    const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "identity"));
+    if (row) {
+      const v = { ...(row.value as Record<string, string>) };
+      let changed = false;
+      if (v.facebook === "https://www.facebook.com/share/18CLRz2fji/") { v.facebook = DEFAULTS.identity.facebook; changed = true; }
+      for (const k of ["facebook2", "instagram", "youtube", "tiktok"] as const) if (!v[k]) { v[k] = DEFAULTS.identity[k]; changed = true; }
+      if (changed) await db.update(schema.settings).set({ value: v }).where(eq(schema.settings.key, "identity"));
+    }
+  }
   for (const [key, v] of Object.entries(CONTENT_DEFAULTS)) {
     await db.insert(schema.contentBlocks).values({ key, ar: v.ar, en: v.en }).onConflictDoNothing();
   }
+  // replace the untouched biography placeholder with the default text
+  await db.update(schema.contentBlocks).set({ ar: CONTENT_DEFAULTS["about.bio"].ar, en: CONTENT_DEFAULTS["about.bio"].en, updatedAt: new Date() })
+    .where(and(eq(schema.contentBlocks.key, "about.bio"), sql`${schema.contentBlocks.ar} like '[placeholder]%'`));
 
   // staff accounts (idempotent: never overwrites an existing user)
   const pw = process.env.SEED_INITIAL_PASSWORD;

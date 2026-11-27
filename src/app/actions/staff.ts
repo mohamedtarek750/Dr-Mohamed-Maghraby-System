@@ -276,7 +276,7 @@ export async function saveTransferAction(v: typeof DEFAULTS.transfer) {
   return act(async () => { const a = await staff("payment_methods.manage"); await A.saveSetting(a, "transfer", z.object({ number: z.string().min(5).max(30), accountName: z.string().min(2).max(100) }).parse(v)); });
 }
 export async function saveIdentityAction(v: typeof DEFAULTS.identity) {
-  return act(async () => { const a = await staff("content.manage"); await A.saveSetting(a, "identity", z.object({ nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), doctorAr: z.string().min(2).max(80), doctorEn: z.string().min(2).max(80), facebook: z.string().url() }).parse(v)); });
+  return act(async () => { const a = await staff("content.manage"); await A.saveSetting(a, "identity", z.object({ nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), doctorAr: z.string().min(2).max(80), doctorEn: z.string().min(2).max(80), facebook: z.string().url(), facebook2: z.string().url().or(z.literal("")), instagram: z.string().url().or(z.literal("")), youtube: z.string().url().or(z.literal("")), tiktok: z.string().url().or(z.literal("")) }).parse(v)); });
 }
 export async function saveContentAction(key: string, ar: string, en: string) {
   return act(async () => { const a = await staff("content.manage"); await A.saveContent(a, z.string().regex(/^[a-z.]+$/).parse(key), z.string().max(50000).parse(ar), z.string().max(50000).parse(en)); });

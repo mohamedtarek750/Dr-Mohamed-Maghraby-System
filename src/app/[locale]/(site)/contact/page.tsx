@@ -3,6 +3,7 @@ import { MessageCircle, Phone } from "lucide-react";
 import { getClinic } from "@/server/services/clinic";
 import { pageMeta } from "@/lib/seo";
 import { L } from "@/lib/l";
+import { SocialLinks } from "@/components/social-links";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -31,7 +32,8 @@ export default async function Contact({ params }: { params: Promise<{ locale: st
           </li>
         ))}
       </ul>
-      <p className="mt-6 text-sm text-muted">{L(locale, "صفحة فيسبوك الرسمية:", "Official Facebook page:")} <a href={c.identity.facebook} className="text-crimson underline" target="_blank" rel="noopener">Facebook</a></p>
+      <h2 className="mt-8 font-bold">{L(locale, "تابع الدكتور", "Follow the doctor")}</h2>
+      <SocialLinks identity={c.identity} className="mt-3" />
     </div>
   );
 }

@@ -168,7 +168,7 @@ export function PolicyForm({ p }: { p: Policy }) {
   );
 }
 
-export function ContactForm({ c, t, ident }: { c: { numbers: string[]; open: string; close: string; helpline: string; email: string }; t: { number: string; accountName: string } | null; ident: { nameAr: string; nameEn: string; doctorAr: string; doctorEn: string; facebook: string } | null }) {
+export function ContactForm({ c, t, ident }: { c: { numbers: string[]; open: string; close: string; helpline: string; email: string }; t: { number: string; accountName: string } | null; ident: { nameAr: string; nameEn: string; doctorAr: string; doctorEn: string; facebook: string; facebook2: string; instagram: string; youtube: string; tiktok: string } | null }) {
   const locale = useLocale(); const [f, setF] = useState({ ...c, numbersText: c.numbers.join("\n") }); const [tr, setTr] = useState(t); const [id, setId] = useState(ident);
   const a = useRun(); const b = useRun(); const d = useRun();
   return (
@@ -194,7 +194,7 @@ export function ContactForm({ c, t, ident }: { c: { numbers: string[]; open: str
           <div className="grid gap-2 sm:grid-cols-2">
             <input className="input" value={id.nameAr} onChange={(e) => setId({ ...id, nameAr: e.target.value })} /><input className="input" dir="ltr" value={id.nameEn} onChange={(e) => setId({ ...id, nameEn: e.target.value })} />
             <input className="input" value={id.doctorAr} onChange={(e) => setId({ ...id, doctorAr: e.target.value })} /><input className="input" dir="ltr" value={id.doctorEn} onChange={(e) => setId({ ...id, doctorEn: e.target.value })} />
-            <input className="input sm:col-span-2" dir="ltr" value={id.facebook} onChange={(e) => setId({ ...id, facebook: e.target.value })} />
+            <input className="input sm:col-span-2" dir="ltr" placeholder="facebook" value={id.facebook} onChange={(e) => setId({ ...id, facebook: e.target.value })} /><input className="input sm:col-span-2" dir="ltr" placeholder="facebook2" value={id.facebook2} onChange={(e) => setId({ ...id, facebook2: e.target.value })} /><input className="input sm:col-span-2" dir="ltr" placeholder="instagram" value={id.instagram} onChange={(e) => setId({ ...id, instagram: e.target.value })} /><input className="input sm:col-span-2" dir="ltr" placeholder="youtube" value={id.youtube} onChange={(e) => setId({ ...id, youtube: e.target.value })} /><input className="input sm:col-span-2" dir="ltr" placeholder="tiktok" value={id.tiktok} onChange={(e) => setId({ ...id, tiktok: e.target.value })} />
           </div>
           {d.view}{d.ok && <p className="text-xs text-ok">✓</p>}
           <button className="btn btn-secondary btn-sm" disabled={d.pending} onClick={() => d.run(() => S.saveIdentityAction(id))}>{L(locale, "حفظ", "Save")}</button>

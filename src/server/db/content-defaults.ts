@@ -9,8 +9,20 @@ export const CONTENT_DEFAULTS: Record<string, { ar: string; en: string }> = {
     en: "Book your appointment with Dr. Mohamed Maghraby at the Mohandessin and Fifth Settlement clinics, or book an online consultation from anywhere.",
   },
   "about.bio": {
-    ar: "[placeholder] نبذة عن الدكتور: يضيف الدكتور هنا نبذته المهنية ومؤهلاته من لوحة التحكم ← محتوى الموقع.",
-    en: "[placeholder] About the doctor: the doctor adds his professional biography and qualifications here from Dashboard → Website content.",
+    ar: `د. محمد مغربي طبيب أمراض نفسية وعصبية (Neuropsychiatrist)، يستقبل المرضى في عيادتيه بالمهندسين (جامعة الدول العربية) والتجمع الخامس (CMC)، ويقدّم استشارات أونلاين عبر زووم للمرضى داخل مصر وخارجها.
+
+## التوعية بالصحة النفسية والعصبية
+يحرص الدكتور على نشر محتوى توعوي مبسّط عن الصحة النفسية وأمراض المخ والأعصاب على فيسبوك وإنستجرام ويوتيوب وتيك توك، ليساعد الناس على فهم ما يمرّون به ومتى يحتاجون إلى استشارة طبيب.
+
+## كيف تحجز
+اختر العيادة الأقرب لك أو الاستشارة الأونلاين، ثم اختر اليوم والفترة المناسبين وادفع أونلاين أو بالتحويل. الدخول بأسبقية الحضور داخل الفترة المحجوزة.`,
+    en: `Dr. Mohamed Maghraby is a neuropsychiatrist. He sees patients at his clinics in Mohandessin (Gameat El Dowal) and the Fifth Settlement (CMC), and offers online consultations on Zoom for patients inside and outside Egypt.
+
+## Mental and neurological health awareness
+The doctor shares simple awareness content about mental health and neurological conditions on Facebook, Instagram, YouTube and TikTok, to help people understand what they are going through and when to see a doctor.
+
+## How to book
+Choose the clinic nearest to you or the online consultation, pick a day and period, then pay online or by transfer. Entry is in order of arrival within the booked period.`,
   },
   "faq": {
     ar: [

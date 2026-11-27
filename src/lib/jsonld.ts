@@ -12,8 +12,9 @@ export function clinicJsonLd(c: Clinic, locale: string) {
     "@id": `${base}/#physician`,
     name: en ? c.identity.doctorEn : c.identity.doctorAr,
     medicalSpecialty: ["Neurologic", "Psychiatric"],
+    jobTitle: "Neuropsychiatrist",
     url: base,
-    sameAs: [c.identity.facebook],
+    sameAs: [c.identity.facebook, c.identity.facebook2, c.identity.instagram, c.identity.youtube, c.identity.tiktok].filter(Boolean),
     telephone: c.contact.numbers[0],
   };
   const clinics = c.branches.filter((b) => !b.isOnline).map((b) => ({

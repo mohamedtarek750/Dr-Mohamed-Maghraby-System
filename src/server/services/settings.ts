@@ -14,7 +14,7 @@ export type Policy = {
   maxUnpaidHolds: number;
 };
 export type Contact = { numbers: string[]; open: string; close: string; helpline: string; email: string };
-export type Identity = { nameAr: string; nameEn: string; doctorAr: string; doctorEn: string; facebook: string };
+export type Identity = { nameAr: string; nameEn: string; doctorAr: string; doctorEn: string; facebook: string; facebook2: string; instagram: string; youtube: string; tiktok: string };
 export type Transfer = { number: string; accountName: string };
 
 export const DEFAULTS = {
@@ -32,7 +32,11 @@ export const DEFAULTS = {
     nameEn: "Dr. Mohamed Maghraby Clinics — Neurology and Psychiatry",
     doctorAr: "د. محمد مغربي",
     doctorEn: "Dr. Mohamed Maghraby",
-    facebook: "https://www.facebook.com/share/18CLRz2fji/",
+    facebook: "https://www.facebook.com/share/1AEA5mrvem/",
+    facebook2: "https://www.facebook.com/share/1GnGL9KNDW/",
+    instagram: "https://www.instagram.com/mohamed.maghrabyy",
+    youtube: "https://www.youtube.com/@dr.mohamedmaghraby",
+    tiktok: "https://www.tiktok.com/@mohamed.maghrabyy",
   } as Identity,
   transfer: { number: "01095042201", accountName: "يارا مصطفى" } as Transfer,
 };

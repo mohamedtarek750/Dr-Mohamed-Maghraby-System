@@ -6,6 +6,7 @@ import { currentViewer } from "@/server/web/current";
 import { isTestMode } from "@/server/providers/payment";
 import { LocaleSwitch, MobileMenu } from "./site-client";
 import { L } from "@/lib/l";
+import { SocialLinks } from "./social-links";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -78,7 +79,7 @@ export async function Footer({ locale }: { locale: string }) {
             {c.contact.numbers.map((n) => <li key={n} dir="ltr" className="text-start"><a href={`tel:${n}`} className="hover:text-crimson">{n}</a></li>)}
           </ul>
           <p className="mt-2 text-sm text-muted">{L(locale, "مواعيد التواصل", "Contact hours")}: <span dir="ltr">{c.contact.open}–{c.contact.close}</span></p>
-          <a href={c.identity.facebook} rel="noopener" target="_blank" className="mt-2 inline-block text-sm text-crimson underline">Facebook</a>
+          <SocialLinks identity={c.identity} size="sm" className="mt-3" />
         </div>
         <div>
           <p className="font-bold">{t("nav.branches")}</p>
