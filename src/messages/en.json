@@ -1,18 +1,49 @@
 {
   "nav": {
-    "home": "Home", "about": "About the doctor", "branches": "Clinics", "online": "Online consultation", "prices": "Prices",
-    "faq": "FAQ", "contact": "Contact", "book": "Book now", "signIn": "Sign in", "account": "My account",
-    "signOut": "Sign out", "language": "العربية", "dashboard": "Dashboard", "menu": "Menu"
+    "home": "Home",
+    "about": "About the doctor",
+    "branches": "Clinics",
+    "online": "Online consultation",
+    "prices": "Prices",
+    "faq": "FAQ",
+    "contact": "Contact",
+    "book": "Book now",
+    "signIn": "Sign in",
+    "account": "My account",
+    "signOut": "Sign out",
+    "language": "العربية",
+    "dashboard": "Dashboard",
+    "menu": "Menu"
   },
   "common": {
-    "egp": "EGP", "regular": "Regular visit", "urgent": "Urgent visit", "save": "Save", "cancel": "Cancel", "back": "Back",
-    "next": "Next", "confirm": "Confirm", "loading": "Loading…", "close": "Close", "edit": "Edit", "delete": "Delete",
-    "search": "Search", "yes": "Yes", "no": "No", "optional": "optional", "required": "required", "lastUpdated": "Last updated",
-    "testMode": "Test mode: no real money is charged", "skip": "Skip", "map": "Map", "days": "Working days", "address": "Address"
+    "egp": "EGP",
+    "regular": "Regular visit",
+    "urgent": "Urgent visit",
+    "save": "Save",
+    "cancel": "Cancel",
+    "back": "Back",
+    "next": "Next",
+    "confirm": "Confirm",
+    "loading": "Loading…",
+    "close": "Close",
+    "edit": "Edit",
+    "delete": "Delete",
+    "search": "Search",
+    "yes": "Yes",
+    "no": "No",
+    "optional": "optional",
+    "required": "required",
+    "lastUpdated": "Last updated",
+    "testMode": "Test mode: no real money is charged",
+    "skip": "Skip",
+    "map": "Map",
+    "days": "Working days",
+    "address": "Address"
   },
   "footer": {
     "emergency": "This site is for booking only and gives no medical advice. In an emergency go to the nearest hospital or call the ambulance on 123.",
-    "legal": "Legal", "rights": "All rights reserved"
+    "legal": "Legal",
+    "rights": "All rights reserved"
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -54,6 +85,10 @@
     "invite_invalid": "The invitation link is invalid or has expired.",
     "payment_required": "Record the payment, or save the booking as “awaiting transfer”.",
     "invalid_amount": "Invalid amount.",
-    "patient_not_found": "Patient not found."
+    "patient_not_found": "Patient not found.",
+    "name_three_parts": "Enter the patient's full name (at least three parts).",
+    "invalid_input": "Some details are not valid. Please check and try again.",
+    "role_in_use": "A role assigned to users cannot be deleted.",
+    "unauthorized": "Please sign in first."
   }
 }

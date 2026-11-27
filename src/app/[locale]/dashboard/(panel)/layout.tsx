@@ -2,6 +2,7 @@ import { setRequestLocale } from "next-intl/server";
 import { requireStaff } from "@/server/web/current";
 import { DashNav } from "@/components/dash/nav";
 import { TestBanner } from "@/components/site-chrome";
+import { isTestMode } from "@/server/providers/payment";
 import { L } from "@/lib/l";
 import type { Permission } from "@/server/lib/permissions";
 
@@ -32,9 +33,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
   const visible = items.filter((i) => !i.perm || i.perm.some((p) => v.perms.has(p)));
   return (
     <div className="min-h-dvh bg-paper">
-      <TestBanner locale={locale} />
-      <DashNav items={visible} name={v.user.name || v.user.email} />
-      <main id="main" className="mx-auto max-w-6xl px-3 py-5 sm:px-5 lg:ps-64">{children}</main>
+      <DashNav items={visible} name={v.user.name || v.user.email} banner={isTestMode() ? <TestBanner locale={locale} /> : undefined}>{children}</DashNav>
     </div>
   );
 }

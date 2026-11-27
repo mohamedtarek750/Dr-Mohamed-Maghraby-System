@@ -1,0 +1,51 @@
+# Decisions log
+
+Choices made during the build where the specification left room, or where a library did not fit. Each is reversible.
+
+## Stack
+
+| Topic | Decision | Why |
+| --- | --- | --- |
+| Next.js | 16 (App Router). The request interceptor is `src/proxy.ts` (Next 16 renamed `middleware` to `proxy`). | Current stable. |
+| Auth | **Own implementation** instead of Better Auth: scrypt password hashes, opaque session tokens (SHA-256 stored), httpOnly `SameSite=Lax` cookies, email OTP codes, TOTP via `otplib`, hashed backup codes. Code in `src/server/auth/core.ts`. | The spec needs two separate account kinds (patients and staff) with different password rules, idle timeouts (60 min for staff), forced first-password change, a `STAFF_2FA_REQUIRED` switch, one-time 2FA prompt at sign-up, and account lockout. Implementing these on top of Better Auth's plugin model was more code and more risk than a small, fully tested module. The spec allowed this fallback. |
+| DB driver | `postgres` (postgres.js) through Drizzle, `prepare: false`. | Works with Neon's pooled connection string and with plain Postgres locally, supports `SELECT … FOR UPDATE` transactions. |
+| UI kit | Tailwind CSS v4 with a small set of hand-written components in the shadcn/ui style (`.btn`, `.input`, `.card`, form `Field`, `Alert`). | Fewer dependencies; every component is RTL-safe and uses logical properties. |
+| i18n | `next-intl` handles locales and routing (Arabic at `/`, English at `/en`). Long, page-specific texts use an inline `L(locale, ar, en)` helper so both languages sit side by side and stay equivalent. Error messages and navigation live in `src/messages/*.json`. | Keeps Arabic and English edits in one place per screen. |
+| File storage | `StorageProvider` with two implementations: private **Vercel Blob** (used automatically when `BLOB_READ_WRITE_TOKEN` exists) and a **Postgres** fallback. Files are only ever served by `/api/files/[id]` with a 5-minute HMAC-signed token **and** a signed-in session. | The site works even before a Blob store is added. No public file URLs exist. |
+| Images | Uploaded images are validated by content (`file-type`), auto-rotated and re-encoded to JPEG with `sharp`, which drops EXIF/GPS metadata. PDFs are stored as-is after content-type sniffing. | Spec: strip metadata, check type by content. |
+| Rate limiting | Fixed-window counters in the `rate_limits` table. Account lock for 15 min after 5 failed sign-ins. | No extra service. |
+
+## Booking logic
+
+- **Seat counting** is computed at read time from timestamps (`hold_expires_at`, `pending_hold_expires_at`), so the system is correct with no background job. The daily cron only marks expired holds (for display) and sends emails.
+- **Sessions** (one row per branch / date / period) are materialised lazily from weekly templates and exceptions whenever availability is read (`ensureSessions`, idempotent with a unique index).
+- **Capacity race:** every seat-taking write locks the session row with `SELECT … FOR UPDATE` inside a transaction, then counts. Tested with 20 parallel requests for the last seat.
+- **Patient reschedule with a higher price:** the target seat is held via `pending_session_id` / `pending_hold_expires_at` on the same booking; a `difference` payment is created; only when the webhook confirms success is the booking moved, in one transaction. A failed or expired payment leaves the booking untouched.
+- **Payment succeeded after hold expired:** confirm if a seat is still free, otherwise status `needs_resolution`, a dashboard alert and an automatic refund request.
+- **Email verification** is required before a seat hold can be created (so before any booking can be confirmed). Browsing needs no account.
+- **Kiosk payment:** hold length defaults to 24 h (Paymob kiosk references usually last longer), always capped at the booking-close time.
+- **Staff reschedule** moves at no charge regardless of price difference (the difference, if any, is recorded in the booking timeline for the owner to settle). Patients always go through the difference payment.
+- **Manual transfer receipts uploaded by staff from "New booking"** are stored as files attached to the payment (`payments.receipt_file_id`).
+
+## Payments
+
+- Mock and Paymob share one code path: `startGatewayPayment` → provider checkout → signed server-to-server callback → `processGatewayResult` (idempotent, amount and currency checked).
+- The mock checkout calls our own `/api/webhooks/mock` with an HMAC signature, exactly like a gateway would. If the server cannot reach itself, it falls back to the same function directly.
+- Paymob integration uses the Unified Checkout / Intention API (`POST /v1/intention/`, redirect to `/unifiedcheckout/`), transaction-processed callback with SHA-512 HMAC over the documented field list, and the refund endpoint `POST /api/acceptance/void_refund/refund`. **The HMAC field order and endpoints were written from Paymob's documentation as known at build time and could not be checked against a live account.** Run the low-value live test in `docs/PAYMOB_SETUP.md` before launch.
+- Payment method list: cards (Visa, Mastercard, Meeza), mobile wallets (Vodafone Cash, Orange Cash, e& money, WE Pay — one integration), Apple Pay, Google Pay, valU, Sympl, Souhoola, Halan, Aman, Forsa, Contact, Premium, TRU, MOGO, bank installments, kiosk. Confirm availability on the clinic's Paymob account; each is hidden until its integration ID env var is set.
+
+## Assumptions to confirm with the owner (also in the README)
+
+| Item | Default used |
+| --- | --- |
+| Regular visit price, Fifth Settlement | 2,500 EGP |
+| Mohandessin periods | 13:00–15:00 and 18:00–20:00, Sat–Tue |
+| Online consultation days / periods | Thu & Fri, 13:00–15:00 and 18:00–20:00 |
+| Online capacity | 13 regular, no urgent |
+| Reschedule / cancel limits | 6 h, 24 h, 2 reschedules, 100 % refund |
+| Manual-transfer hold | 120 min inside contact hours |
+| Doctor's portrait, biography, qualifications | Placeholders (editable in Website content; portrait file `public/brand/doctor-portrait.jpg`) |
+| Mental-health helpline | Empty (Clinic settings → Contact) |
+| Cards issued outside Egypt | Not assumed — depends on the Paymob account |
+| Domain | Vercel URL for now (`APP_URL`) |
+| Staff 2FA | Off during the trial (`STAFF_2FA_REQUIRED=false`), on at handover |

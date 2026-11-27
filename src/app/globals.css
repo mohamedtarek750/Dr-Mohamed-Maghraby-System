@@ -27,8 +27,9 @@ html[lang="en"] h1, html[lang="en"] h2, html[lang="en"] h3 { font-family: var(--
 
 :focus-visible { outline: 3px solid var(--color-crimson); outline-offset: 2px; border-radius: 6px; }
 
+@layer components {
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 44px; padding: 0 1.25rem;
-  border-radius: .75rem; font-weight: 600; transition: background-color .2s, color .2s, box-shadow .2s, transform .15s; }
+  border-radius: .75rem; font-weight: 600; white-space: nowrap; transition: background-color .2s, color .2s, box-shadow .2s, transform .15s; }
 .btn:active { transform: scale(.98); }
 .btn-primary { background: var(--color-crimson); color: #fff; }
 .btn-primary:hover { background: var(--color-crimson-dark); }
@@ -55,6 +56,8 @@ textarea.input { min-height: 90px; }
 .table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .table th { text-align: start; font-weight: 600; color: var(--color-muted); padding: .6rem .75rem; border-bottom: 1px solid var(--color-line); white-space: nowrap; }
 .table td { padding: .6rem .75rem; border-bottom: 1px solid var(--color-line); vertical-align: top; }
+
+}
 
 .rtl-flip { transform: scaleX(1); }
 [dir="rtl"] .rtl-flip { transform: scaleX(-1); }

@@ -104,7 +104,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
         ))}
       </ol>
       <div className="mb-5 flex items-center gap-3">
-        {idx > 0 && <button type="button" onClick={() => go(STEPS[idx - 1])} className="btn btn-ghost btn-sm px-2" aria-label={L(locale, "رجوع", "Back")}><ChevronLeft size={20} className="rtl-flip" style={{ transform: en ? undefined : "scaleX(-1)" }} /></button>}
+        {idx > 0 && <button type="button" onClick={() => go(STEPS[idx - 1])} className="btn btn-ghost btn-sm px-2" aria-label={L(locale, "رجوع", "Back")}><ChevronLeft size={20} className="rtl-flip" /></button>}
         <div>
           <p className="text-xs font-semibold text-muted">{L(locale, `الخطوة ${idx + 1} من ${STEPS.length}`, `Step ${idx + 1} of ${STEPS.length}`)}</p>
           <h1 className="text-2xl font-bold">{stepTitle[step]}</h1>
