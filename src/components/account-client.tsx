@@ -114,7 +114,7 @@ export function RescheduleFlow({ bookingId, currentBranchId, branches, paid }: {
           ))}
         </div>
       )}
-      {period && br.urgentOffered && (
+      {false && (
         <div className="flex gap-2 text-sm">
           {(["regular", "urgent"] as const).map((t) => <label key={t} className="flex items-center gap-1"><input type="radio" checked={vt === t} onChange={() => setVt(t)} className="accent-[#a32035]" />{t === "regular" ? L(locale, "عادي", "Regular") : L(locale, "مستعجل", "Urgent")}</label>)}
         </div>

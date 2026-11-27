@@ -124,8 +124,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                   <span className="mt-1 block text-sm text-ink-soft">{en ? b.addressEn : b.addressAr}</span>
                   <span className="mt-1 block text-sm text-muted">{b.daysText}</span>
                   <span className="mt-2 flex flex-wrap gap-2 text-sm">
-                    <span className="chip bg-paper">{L(locale, "عادي", "Regular")}: {money(b.prices.regular, locale)}</span>
-                    {b.prices.urgentOffered && <span className="chip bg-paper">{L(locale, "مستعجل", "Urgent")}: {money(b.prices.urgent, locale)}</span>}
+                    <span className="chip bg-paper">{L(locale, "سعر الكشف", "Visit price")}: {money(b.prices.regular, locale)}</span>
                   </span>
                 </span>
               </button>
@@ -171,7 +170,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
               const label = p.state === "available" ? L(locale, "متاح", "Available") : p.state === "urgent_only" ? L(locale, "الكشف العادي مكتمل — المستعجل متاح", "Regular full — urgent available") : p.state === "closed" ? L(locale, "الحجز مغلق", "Booking closed") : L(locale, "مكتمل", "Full");
               return (
                 <button key={p.id} type="button" disabled={disabled}
-                  onClick={() => { setPeriod(p); if (p.state === "urgent_only") { setVisitType("urgent"); setFullHint(p); } else { setFullHint(null); } }}
+                  onClick={() => { setPeriod(p); if (p.state === "urgent_only") { setVisitType("urgent"); setFullHint(p); } else { setVisitType("regular"); setFullHint(null); } }}
                   className={cn("card flex w-full items-center justify-between gap-3 p-4 text-start", disabled ? "cursor-not-allowed bg-paper text-muted" : "hover:border-crimson", period?.id === p.id && "border-crimson ring-2 ring-crimson/20")}>
                   <span>
                     <span className="block font-bold">{fmtT(p.startTime, locale)} – {fmtT(p.endTime, locale)} <span className="text-xs font-normal text-muted">{L(locale, "(بتوقيت القاهرة)", "(Cairo time)")}</span></span>
@@ -192,20 +191,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                     </div>
                   </Alert>
                 )}
-                {!fullHint && (
-                  <fieldset>
-                    <legend className="label mb-2">{L(locale, "نوع الكشف", "Visit type")}</legend>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {(["regular", "urgent"] as const).filter((t) => t === "regular" || branch?.prices.urgentOffered).map((t) => (
-                        <label key={t} className={cn("card flex cursor-pointer items-center justify-between gap-2 p-3", visitType === t && "border-crimson ring-2 ring-crimson/20")}>
-                          <span className="flex items-center gap-2"><input type="radio" name="vt" className="h-4 w-4 accent-[#a32035]" checked={visitType === t} onChange={() => setVisitType(t)} />
-                            {t === "regular" ? L(locale, "كشف عادي", "Regular visit") : L(locale, "كشف مستعجل", "Urgent visit")}</span>
-                          <b>{money(t === "regular" ? branch!.prices.regular : branch!.prices.urgent, locale)}</b>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                )}
+                {!fullHint && <p className="text-sm">{L(locale, "كشف عادي", "Regular visit")} — <b>{money(branch!.prices.regular, locale)}</b></p>}
                 {!fullHint && <button type="button" className="btn btn-primary w-full" onClick={() => go("patient")}>{L(locale, "التالي", "Next")}</button>}
               </div>
             )}
