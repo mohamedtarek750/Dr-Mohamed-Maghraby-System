@@ -24,8 +24,23 @@ class ResendEmailProvider implements EmailProvider {
   }
 }
 
+/** Gmail SMTP with an App Password — works to any recipient without owning a domain. */
+class GmailEmailProvider implements EmailProvider {
+  name = "gmail";
+  async send(m: EmailMessage) {
+    const user = process.env.GMAIL_USER;
+    const pass = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s/g, "");
+    if (!user || !pass) throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD not configured");
+    const nodemailer = (await import("nodemailer")).default;
+    const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
+    await t.sendMail({ from: `"${process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby"}" <${user}>`, to: m.to, subject: m.subject, text: m.text });
+  }
+}
+
 export function emailProvider(): EmailProvider {
-  return env.emailProvider() === "resend" ? new ResendEmailProvider() : new LogEmailProvider();
+  const p = env.emailProvider() as string;
+  if (p === "gmail") return new GmailEmailProvider();
+  return p === "resend" ? new ResendEmailProvider() : new LogEmailProvider();
 }
 
 /** Sends an email and always records it in the outbox (without throwing on provider failure). */
