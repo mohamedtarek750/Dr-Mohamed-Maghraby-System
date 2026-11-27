@@ -48,7 +48,7 @@ export async function sendEmail(m: EmailMessage) {
   const p = emailProvider();
   let status = p.name === "log" ? "logged" : "sent";
   let error: string | null = null;
-  try { await p.send(m); } catch (e) { status = "failed"; error = String((e as Error).message); }
+  try { await p.send(m); console.log(`[email] ${p.name} sent`); } catch (e) { status = "failed"; error = String((e as Error).message); console.error(`[email] ${p.name} FAILED: ${error}`); }
   await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text, provider: p.name, status, error });
 }
 
