@@ -1,0 +1,273 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import { db, schema } from "@/server/db";
+import { resetDb, makePatient, makeSession, staffActor, CONSENTS, branch } from "./helpers";
+import { createPatientHold, rescheduleBooking, cancelByPatient, approveRefund, markRefundSent, confirmTransfer, createManualBooking } from "@/server/services/bookings";
+import { periodState, sessionsWithCounts, takenSeats } from "@/server/services/schedule";
+import { startGatewayPayment, processGatewayResult, mockCheckoutOutcome } from "@/server/services/payments";
+import { expiryWithinHours, cairoToUtc } from "@/server/lib/time";
+import { setSetting, DEFAULTS } from "@/server/services/settings";
+
+beforeEach(async () => { await resetDb(); });
+
+async function fill(sessionId: string, vt: "regular" | "urgent", count: number) {
+  const s = (await db.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId)))[0];
+  for (let i = 0; i < count; i++) {
+    const { patient } = await makePatient();
+    await db.insert(schema.bookings).values({ code: `F-${sessionId.slice(0, 4)}-${vt}-${i}-${Math.random()}`, sessionId: s.id, visitType: vt, patientId: patient.id, status: "confirmed", price: 2000, amountPaid: 2000, source: "staff" });
+  }
+}
+async function paidBooking(hours = 72, price = 2000) {
+  const s = await makeSession("mohandessin", hours);
+  const { user, patient } = await makePatient();
+  const b = await createPatientHold({ accountId: user.id, patientId: patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+  const { paymentId } = await startGatewayPayment(user.id, b.id, "paymob_card");
+  await mockCheckoutOutcome(user.id, paymentId, "succeed");
+  const [nb] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+  expect(nb.status).toBe("confirmed");
+  expect(nb.amountPaid).toBe(price);
+  return { session: s, user, patient, booking: nb };
+}
+
+describe("capacity", () => {
+  it("twenty parallel requests for the last regular seat: exactly one succeeds", async () => {
+    const s = await makeSession("mohandessin", 72, [13, 2]);
+    await fill(s.id, "regular", 12);
+    const patients = await Promise.all(Array.from({ length: 20 }, () => makePatient()));
+    const results = await Promise.allSettled(patients.map(({ user, patient }) =>
+      createPatientHold({ accountId: user.id, patientId: patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })));
+    expect(results.filter((r) => r.status === "fulfilled").length).toBe(1);
+    const rejected = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    expect(rejected.every((r) => (r.reason as Error).message === "period_full")).toBe(true);
+    expect(await takenSeats(db as never, s.id, "regular")).toBe(13);
+  });
+
+  it("period states: available, regular full with urgent available, both full", async () => {
+    const s = await makeSession("mohandessin", 72, [2, 1]);
+    const get = async () => (await sessionsWithCounts({ from: s.date, to: s.date })).find((x) => x.id === s.id)!;
+    expect(periodState(await get(), 60, true)).toBe("available");
+    await fill(s.id, "regular", 2);
+    expect(periodState(await get(), 60, true)).toBe("urgent_only");
+    await fill(s.id, "urgent", 1);
+    expect(periodState(await get(), 60, true)).toBe("full");
+  });
+
+  it("a hold expires and frees the seat", async () => {
+    const s = await makeSession("mohandessin", 72, [1, 0]);
+    const a = await makePatient();
+    const b = await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    const c = await makePatient();
+    await expect(createPatientHold({ accountId: c.user.id, patientId: c.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })).rejects.toThrow("period_full");
+    await db.update(schema.bookings).set({ holdExpiresAt: new Date(Date.now() - 1000) }).where(eq(schema.bookings.id, b.id));
+    const ok = await createPatientHold({ accountId: c.user.id, patientId: c.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    expect(ok.status).toBe("pending_payment");
+  });
+
+  it("manual-transfer hold counts only inside contact hours", () => {
+    const created = cairoToUtc("2026-12-01", "22:30");
+    const exp = expiryWithinHours(created, 120, "13:00", "23:00");
+    expect(exp.getTime()).toBe(cairoToUtc("2026-12-02", "14:30").getTime());
+    const cap = cairoToUtc("2026-12-02", "14:00");
+    expect(expiryWithinHours(created, 120, "13:00", "23:00", cap).getTime()).toBe(cap.getTime());
+    const morning = cairoToUtc("2026-12-01", "09:00");
+    expect(expiryWithinHours(morning, 120, "13:00", "23:00").getTime()).toBe(cairoToUtc("2026-12-01", "15:00").getTime());
+  });
+
+  it("one unpaid hold per account", async () => {
+    const s = await makeSession();
+    const a = await makePatient();
+    await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    await expect(createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })).rejects.toThrow("too_many_holds");
+  });
+});
+
+describe("reschedule", () => {
+  it("same price is free", async () => {
+    const { user, booking } = await paidBooking();
+    const t = await makeSession("mohandessin", 96);
+    const r = await rescheduleBooking({ id: user.id, isPatient: true, perms: new Set() }, booking.id, { sessionId: t.id, visitType: "regular" });
+    expect(r.kind).toBe("moved");
+    expect(r.booking.sessionId).toBe(t.id);
+    expect(r.booking.rescheduleCount).toBe(1);
+  });
+
+  it("a higher price charges only the difference; a failed payment leaves the original intact", async () => {
+    const { user, booking, session } = await paidBooking();
+    const t = await makeSession("fifth-settlement", 96); // 2,500
+    const r = await rescheduleBooking({ id: user.id, isPatient: true, perms: new Set() }, booking.id, { sessionId: t.id, visitType: "regular" });
+    expect(r.kind).toBe("needs_payment");
+    if (r.kind !== "needs_payment") return;
+    expect(r.difference).toBe(500);
+    const p1 = await startGatewayPayment(user.id, booking.id, "paymob_card");
+    const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.id, p1.paymentId));
+    expect(pay.amount).toBe(500);
+    await mockCheckoutOutcome(user.id, p1.paymentId, "fail");
+    let [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
+    expect(b.sessionId).toBe(session.id);
+    expect(b.status).toBe("confirmed");
+    expect(b.pendingSessionId).toBeNull();
+    // try again and succeed
+    await rescheduleBooking({ id: user.id, isPatient: true, perms: new Set() }, booking.id, { sessionId: t.id, visitType: "regular" });
+    const p2 = await startGatewayPayment(user.id, booking.id, "paymob_card");
+    await mockCheckoutOutcome(user.id, p2.paymentId, "succeed");
+    [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
+    expect(b.sessionId).toBe(t.id);
+    expect(b.amountPaid).toBe(2500);
+    expect(await takenSeats(db as never, session.id, "regular")).toBe(0);
+  });
+
+  it("a lower price gives no refund by default", async () => {
+    const s = await makeSession("fifth-settlement", 72);
+    const { user, patient } = await makePatient();
+    const b = await createPatientHold({ accountId: user.id, patientId: patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    const { paymentId } = await startGatewayPayment(user.id, b.id, "paymob_card");
+    await mockCheckoutOutcome(user.id, paymentId, "succeed");
+    const t = await makeSession("mohandessin", 96);
+    const r = await rescheduleBooking({ id: user.id, isPatient: true, perms: new Set() }, b.id, { sessionId: t.id, visitType: "regular" });
+    expect(r.kind).toBe("moved");
+    const refunds = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, b.id));
+    expect(refunds.length).toBe(0);
+  });
+
+  it("is locked once the period has started and refused beyond the maximum count", async () => {
+    const { user, booking, session } = await paidBooking();
+    const actor = { id: user.id, isPatient: true, perms: new Set<string>() };
+    const t1 = await makeSession("mohandessin", 80);
+    const t2 = await makeSession("mohandessin", 90);
+    const t3 = await makeSession("mohandessin", 100);
+    await rescheduleBooking(actor, booking.id, { sessionId: t1.id, visitType: "regular" });
+    await rescheduleBooking(actor, booking.id, { sessionId: t2.id, visitType: "regular" });
+    await expect(rescheduleBooking(actor, booking.id, { sessionId: t3.id, visitType: "regular" })).rejects.toThrow("reschedule_limit");
+    // started period
+    const past = await paidBooking(2);
+    await db.update(schema.sessions).set({ startsAt: new Date(Date.now() - 60_000) }).where(eq(schema.sessions.id, past.session.id));
+    await expect(rescheduleBooking({ id: past.user.id, isPatient: true, perms: new Set() }, past.booking.id, { sessionId: t3.id, visitType: "regular" })).rejects.toThrow("booking_locked");
+    const owner = await staffActor("owner");
+    const booking2 = await staffActor("booking_staff");
+    await expect(rescheduleBooking({ id: booking2.id, isPatient: false, perms: booking2.perms }, past.booking.id, { sessionId: t3.id, visitType: "regular", reason: "x" })).rejects.toThrow("forbidden");
+    await expect(rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, past.booking.id, { sessionId: t3.id, visitType: "regular" })).rejects.toThrow("reason_required");
+    const r = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, past.booking.id, { sessionId: t3.id, visitType: "regular", reason: "patient missed" });
+    expect(r.kind).toBe("moved");
+    const logs = await db.select().from(schema.auditLog).where(eq(schema.auditLog.action, "booking.reschedule_past"));
+    expect(logs.length).toBe(1);
+    void session;
+  });
+});
+
+describe("cancellation and refunds", () => {
+  it("cancel before the cutoff opens a refund that the owner approves; after the cutoff it is refused", async () => {
+    const { user, booking } = await paidBooking(72);
+    const r = await cancelByPatient(user.id, booking.id);
+    expect(r.refund).toBe(2000);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
+    expect(b.status).toBe("refund_pending");
+    const [ref] = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, booking.id));
+    const yara = await staffActor("booking_staff");
+    await expect(approveRefund(yara, ref.id)).rejects.toThrow("forbidden");
+    const owner = await staffActor("owner");
+    await approveRefund(owner, ref.id);
+    const [ref2] = await db.select().from(schema.refunds).where(eq(schema.refunds.id, ref.id));
+    expect(ref2.status).toBe("sent"); // gateway (mock) refunds immediately
+    const [b2] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
+    expect(b2.status).toBe("refunded");
+
+    const late = await paidBooking(10);
+    await expect(cancelByPatient(late.user.id, late.booking.id)).rejects.toThrow("cancel_cutoff_passed");
+  });
+
+  it("manual refunds are approved then recorded as sent", async () => {
+    const s = await makeSession();
+    const owner = await staffActor("owner");
+    const { patient } = await makePatient();
+    const b = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    const { cancelByStaff } = await import("@/server/services/bookings");
+    await cancelByStaff(owner, b.id, "patient request");
+    const [ref] = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, b.id));
+    await approveRefund(owner, ref.id, 1500);
+    await markRefundSent(owner, ref.id, { method: "instapay", reference: "TX1" });
+    const [r2] = await db.select().from(schema.refunds).where(eq(schema.refunds.id, ref.id));
+    expect(r2.status).toBe("sent");
+    expect(r2.amount).toBe(1500);
+  });
+});
+
+describe("webhook", () => {
+  async function pending() {
+    const s = await makeSession();
+    const { user, patient } = await makePatient();
+    const b = await createPatientHold({ accountId: user.id, patientId: patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    const { paymentId } = await startGatewayPayment(user.id, b.id, "paymob_card");
+    return { s, user, b, paymentId };
+  }
+  it("rejects a bad signature", async () => {
+    const { PaymobPaymentProvider } = await import("@/server/providers/payment");
+    const p = new PaymobPaymentProvider();
+    expect(p.parseWebhook({ type: "TRANSACTION", obj: { id: 1, amount_cents: 200000, success: true } }, new URLSearchParams("hmac=bad"), new Headers())).toBeNull();
+  });
+  it("accepts a correctly signed Paymob callback, ignores a duplicate, rejects an amount mismatch", async () => {
+    const { PaymobPaymentProvider, paymobHmac } = await import("@/server/providers/payment");
+    const { paymentId, b } = await pending();
+    const obj = { id: 991, amount_cents: 200000, created_at: "2026-11-27T10:00:00", currency: "EGP", error_occured: false, has_parent_transaction: false,
+      integration_id: 1, is_3d_secure: true, is_auth: false, is_capture: false, is_refunded: false, is_standalone_payment: true, is_voided: false,
+      order: { id: 5, merchant_order_id: paymentId }, owner: 1, pending: false, source_data: { pan: "2346", sub_type: "MasterCard", type: "card" }, success: true };
+    const q = new URLSearchParams({ hmac: paymobHmac(obj, "hmac-test") });
+    const parsed = new PaymobPaymentProvider().parseWebhook({ type: "TRANSACTION", obj }, q, new Headers());
+    expect(parsed).not.toBeNull();
+    expect(await processGatewayResult(parsed!)).toBe("confirmed");
+    expect(await processGatewayResult(parsed!)).toBe("ignored_duplicate");
+    const [bb] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(bb.amountPaid).toBe(2000);
+
+    const second = await pending();
+    const bad = { paymentId: second.paymentId, txnId: "x1", amountCents: 100, currency: "EGP", success: true, pending: false, raw: {} };
+    expect(await processGatewayResult(bad)).toBe("rejected_amount");
+  });
+  it("a success after the hold expired: confirm if a seat is free, else needs resolution", async () => {
+    const a = await pending();
+    await db.update(schema.bookings).set({ holdExpiresAt: new Date(Date.now() - 1000) }).where(eq(schema.bookings.id, a.b.id));
+    expect(await processGatewayResult({ paymentId: a.paymentId, txnId: "t-a", amountCents: 200000, currency: "EGP", success: true, pending: false, raw: {} })).toBe("confirmed");
+
+    const s = await makeSession("mohandessin", 72, [1, 0]);
+    const p1 = await makePatient();
+    const h = await createPatientHold({ accountId: p1.user.id, patientId: p1.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    const pay = await startGatewayPayment(p1.user.id, h.id, "paymob_card");
+    await db.update(schema.bookings).set({ holdExpiresAt: new Date(Date.now() - 1000) }).where(eq(schema.bookings.id, h.id));
+    await fill(s.id, "regular", 1);
+    expect(await processGatewayResult({ paymentId: pay.paymentId, txnId: "t-b", amountCents: 200000, currency: "EGP", success: true, pending: false, raw: {} })).toBe("needs_resolution");
+    const alerts = await db.select().from(schema.staffAlerts).where(eq(schema.staffAlerts.bookingId, h.id));
+    expect(alerts.length).toBe(1);
+    const refunds = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, h.id));
+    expect(refunds[0].amount).toBe(2000);
+  });
+});
+
+describe("manual transfer and staff bookings", () => {
+  it("booking staff confirms a transfer; overbooking requires the permission", async () => {
+    const s = await makeSession("mohandessin", 72, [1, 0]);
+    const p = await makePatient();
+    const b = await createPatientHold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "regular", holdKind: "transfer", isFollowUp: false, consents: CONSENTS });
+    expect(b.status).toBe("awaiting_transfer");
+    const yara = await staffActor("booking_staff");
+    await confirmTransfer(yara.id, b.id, { method: "instapay", reference: "IP-1" });
+    const [bb] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(bb.status).toBe("confirmed");
+    const q = await makePatient();
+    await expect(createManualBooking(yara, { sessionId: s.id, visitType: "regular", patientId: q.patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("period_full");
+    const owner = await staffActor("owner");
+    const ob = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: q.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    expect(ob.overbooked).toBe(true);
+    await expect(createManualBooking(yara, { sessionId: (await makeSession()).id, visitType: "regular", patientId: q.patient.id, payment: { method: "cash", amount: 100 }, saveAs: "confirmed" })).rejects.toThrow("forbidden_override_amount");
+  });
+});
+
+describe("prices", () => {
+  it("a price change leaves existing bookings unchanged", async () => {
+    const { booking } = await paidBooking();
+    const br = await branch("mohandessin");
+    await db.update(schema.branchPrices).set({ price: 2600 }).where(and(eq(schema.branchPrices.branchId, br.id), eq(schema.branchPrices.visitType, "regular")));
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
+    expect(b.price).toBe(2000);
+    await setSetting("policy", { ...DEFAULTS.policy });
+    void sql;
+  });
+});

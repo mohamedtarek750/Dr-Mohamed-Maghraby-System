@@ -1,0 +1,56 @@
+import { eq } from "drizzle-orm";
+import { db, schema } from "../db";
+import { sendEmail } from "../providers/email";
+import { env } from "../lib/env";
+import { fmtDate, fmtTime12 } from "../lib/time";
+
+type Kind = "confirmed" | "awaiting_transfer" | "hold_expired" | "cancelled" | "refund_approved" | "refund_sent" | "rescheduled" | "schedule_changed" | "meeting_link" | "reminder";
+
+const SUBJECTS: Record<Kind, [string, string]> = {
+  confirmed: ["تم تأكيد موعدك", "Your appointment is confirmed"],
+  awaiting_transfer: ["حجزك في انتظار التحويل", "Your booking is waiting for your transfer"],
+  hold_expired: ["انتهت مهلة حجزك", "Your booking hold has expired"],
+  cancelled: ["تم إلغاء موعدك", "Your appointment was cancelled"],
+  refund_approved: ["تمت الموافقة على الاسترداد", "Your refund was approved"],
+  refund_sent: ["تم إرسال المبلغ المسترد", "Your refund was sent"],
+  rescheduled: ["تم تغيير موعدك", "Your appointment was changed"],
+  schedule_changed: ["تغيير في موعدك", "A change to your appointment"],
+  meeting_link: ["رابط موعدك الأونلاين", "Your online appointment link"],
+  reminder: ["تذكير بموعدك", "Appointment reminder"],
+};
+
+/** Neutral emails: never mention the specialty, a diagnosis or documents. */
+export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amount?: number; note?: string }) {
+  const [row] = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles, u: schema.users })
+    .from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .leftJoin(schema.users, eq(schema.users.id, schema.bookings.accountId))
+    .where(eq(schema.bookings.id, bookingId));
+  if (!row?.u?.email) return;
+  const { b, s, br, u } = row;
+  const [sa, se] = SUBJECTS[kind];
+  const lines = (l: "ar" | "en") => {
+    const name = l === "ar" ? br.nameAr : br.nameEn;
+    const when = `${fmtDate(s.date, l)} — ${fmtTime12(s.startTime, l)} – ${fmtTime12(s.endTime, l)}`;
+    const out = [
+      l === "ar" ? `رقم الحجز: ${b.code}` : `Booking code: ${b.code}`,
+      l === "ar" ? `المكان: ${name}` : `Place: ${name}`,
+      l === "ar" ? `الموعد: ${when}` : `Time: ${when}`,
+    ];
+    if (extra?.amount != null) out.push(l === "ar" ? `المبلغ: ${extra.amount} جنيه` : `Amount: ${extra.amount} EGP`);
+    if (kind === "confirmed" || kind === "rescheduled" || kind === "reminder") {
+      out.push(l === "ar" ? "الدخول بأسبقية الحضور داخل الفترة." : "Entry is in order of arrival within the period.");
+      if (br.mapUrl) out.push((l === "ar" ? "الخريطة: " : "Map: ") + br.mapUrl);
+    }
+    if ((kind === "confirmed" || kind === "meeting_link" || kind === "reminder") && br.isOnline && b.status === "confirmed") {
+      const link = b.meetingLink || s.meetingLink;
+      if (link) out.push((l === "ar" ? "رابط الجلسة: " : "Session link: ") + link);
+    }
+    if (extra?.note) out.push(extra.note);
+    out.push((l === "ar" ? "تفاصيل الحجز: " : "Booking details: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/account/bookings/${b.id}`);
+    return out.join("\n");
+  };
+  await sendEmail({ to: u.email, subject: `${sa} / ${se}`, text: `${sa}\n\n${lines("ar")}\n\n— — —\n\n${se}\n\n${lines("en")}` });
+}

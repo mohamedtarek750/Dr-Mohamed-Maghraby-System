@@ -1,0 +1,123 @@
+import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { db, schema, type DbOrTx } from "../db";
+import { addDays, cairoDate, cairoToUtc, weekdayOf } from "../lib/time";
+import { getSetting } from "./settings";
+
+export type Session = typeof schema.sessions.$inferSelect;
+export type PeriodState = "available" | "urgent_only" | "full" | "closed";
+
+/** SQL fragment: seats taken in a session for a visit type, computed from timestamps at read time. */
+export const takenSeatsSql = (sessionId: unknown, visitType: unknown) => sql<number>`(
+  (select count(*) from bookings b where b.session_id = ${sessionId} and b.visit_type = ${visitType}
+     and (b.status = 'confirmed' or (b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now())))
+  + (select count(*) from bookings b where b.pending_session_id = ${sessionId} and b.pending_visit_type = ${visitType}
+     and b.pending_hold_expires_at > now())
+)::int`;
+
+export async function takenSeats(tx: DbOrTx, sessionId: string, visitType: string, excludeBookingId?: string) {
+  const rows = (await tx.execute(sql`select (
+    (select count(*) from bookings b where b.session_id = ${sessionId} and b.visit_type = ${visitType}
+       and (b.status = 'confirmed' or (b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now()))
+       and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"})
+    + (select count(*) from bookings b where b.pending_session_id = ${sessionId} and b.pending_visit_type = ${visitType}
+       and b.pending_hold_expires_at > now() and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"})
+  )::int as n`)) as unknown as { n: number }[];
+  return Number(rows[0].n);
+}
+
+/** Make sure session rows exist for every planned period in [from, to] (Cairo dates). Idempotent. */
+export async function ensureSessions(from: string, to: string, branchIds?: string[], tx: DbOrTx = db) {
+  const branches = await tx.select().from(schema.branches).where(and(eq(schema.branches.active, true), branchIds ? inArray(schema.branches.id, branchIds) : undefined));
+  if (!branches.length) return;
+  const ids = branches.map((b) => b.id);
+  const templates = await tx.select().from(schema.scheduleTemplates).where(and(inArray(schema.scheduleTemplates.branchId, ids), eq(schema.scheduleTemplates.active, true)));
+  const exceptions = await tx.select().from(schema.scheduleExceptions).where(and(inArray(schema.scheduleExceptions.branchId, ids), gte(schema.scheduleExceptions.date, from), lte(schema.scheduleExceptions.date, to)));
+  const values: (typeof schema.sessions.$inferInsert)[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const wd = weekdayOf(d);
+    for (const b of branches) {
+      const exs = exceptions.filter((e) => e.branchId === b.id && e.date === d);
+      if (exs.some((e) => e.kind === "closed")) continue;
+      for (const t of templates.filter((t) => t.branchId === b.id && t.weekday === wd)) {
+        const ov = exs.find((e) => e.kind === "capacity" && e.startTime === t.startTime);
+        values.push({
+          branchId: b.id, date: d, startTime: t.startTime, endTime: t.endTime,
+          startsAt: cairoToUtc(d, t.startTime), endsAt: cairoToUtc(d, t.endTime),
+          capacityRegular: ov?.capacityRegular ?? t.capacityRegular, capacityUrgent: ov?.capacityUrgent ?? t.capacityUrgent,
+          templateId: t.id, meetingLink: t.defaultMeetingLink,
+        });
+      }
+      for (const e of exs.filter((e) => e.kind === "extra" && e.startTime && e.endTime)) {
+        values.push({
+          branchId: b.id, date: d, startTime: e.startTime!, endTime: e.endTime!,
+          startsAt: cairoToUtc(d, e.startTime!), endsAt: cairoToUtc(d, e.endTime!),
+          capacityRegular: e.capacityRegular ?? 0, capacityUrgent: e.capacityUrgent ?? 0, exceptionId: e.id,
+        });
+      }
+    }
+  }
+  for (let i = 0; i < values.length; i += 200) {
+    await tx.insert(schema.sessions).values(values.slice(i, i + 200)).onConflictDoNothing();
+  }
+}
+
+export type SessionWithCounts = Session & { takenRegular: number; takenUrgent: number };
+
+export async function sessionsWithCounts(where: { from: string; to: string; branchId?: string }, tx: DbOrTx = db): Promise<SessionWithCounts[]> {
+  return tx.select({
+    s: schema.sessions,
+    takenRegular: takenSeatsSql(sql.raw(`"sessions"."id"`), "regular"),
+    takenUrgent: takenSeatsSql(sql.raw(`"sessions"."id"`), "urgent"),
+  }).from(schema.sessions)
+    .where(and(gte(schema.sessions.date, where.from), lte(schema.sessions.date, where.to), eq(schema.sessions.status, "open"), where.branchId ? eq(schema.sessions.branchId, where.branchId) : undefined))
+    .orderBy(asc(schema.sessions.startsAt))
+    .then((rows) => rows.map((r) => ({ ...r.s, takenRegular: Number(r.takenRegular), takenUrgent: Number(r.takenUrgent) })));
+}
+
+export function periodState(s: SessionWithCounts, closeBeforeMin: number, urgentOffered: boolean, now = new Date()): PeriodState {
+  if (s.startsAt.getTime() - closeBeforeMin * 60_000 <= now.getTime()) return "closed";
+  const reg = s.takenRegular < s.capacityRegular;
+  const urg = urgentOffered && s.takenUrgent < s.capacityUrgent;
+  if (reg) return "available";
+  if (urg) return "urgent_only";
+  return "full";
+}
+
+/** Public availability for a branch: never exposes counts. */
+export async function branchAvailability(branchId: string, now = new Date()) {
+  const policy = await getSetting("policy");
+  const from = cairoDate(now);
+  const to = addDays(from, policy.bookingWindowDays);
+  await ensureSessions(from, to, [branchId]);
+  const [urgent] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
+  const urgentOffered = !!urgent?.offered;
+  const list = await sessionsWithCounts({ from, to, branchId });
+  const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
+  for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
+  for (const s of list) {
+    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now);
+    days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
+  }
+  for (const d of Object.values(days)) {
+    if (!d.periods.length) continue;
+    d.state = d.periods.some((p) => p.state === "available" || p.state === "urgent_only") ? "available" : "full";
+  }
+  return { from, to, urgentOffered, days };
+}
+
+/* ---------------- Schedule management with affected-booking checks ---------------- */
+const ACTIVE = ["confirmed", "pending_payment", "awaiting_transfer"] as const;
+
+export async function affectedBookings(sessionIds: string[]) {
+  if (!sessionIds.length) return [];
+  return db.select({ booking: schema.bookings, patient: schema.patientProfiles, session: schema.sessions })
+    .from(schema.bookings)
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .where(and(inArray(schema.bookings.sessionId, sessionIds), sql`(${schema.bookings.status} = 'confirmed' or (${schema.bookings.status} in ('pending_payment','awaiting_transfer') and ${schema.bookings.holdExpiresAt} > now()))`));
+}
+void ACTIVE;
+
+export async function futureSessionsOfTemplate(templateId: string) {
+  return db.select().from(schema.sessions).where(and(eq(schema.sessions.templateId, templateId), gte(schema.sessions.startsAt, new Date()), eq(schema.sessions.status, "open")));
+}
