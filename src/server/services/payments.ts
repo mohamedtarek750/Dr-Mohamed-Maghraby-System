@@ -4,7 +4,7 @@ import { fail } from "../lib/errors";
 import { env } from "../lib/env";
 import { paymentProvider, mockSignature, type GatewayResult } from "../providers/payment";
 import { completeRescheduleAfterPayment, confirmPaidBooking, holdActive, logEvent } from "./bookings";
-import { notifyBooking } from "./notify";
+import { notifyBooking, notifyStaff } from "./notify";
 import { audit } from "../lib/audit";
 
 export type Method = typeof schema.paymentMethods.$inferSelect;
@@ -84,7 +84,7 @@ export async function processGatewayResult(r: GatewayResult): Promise<WebhookOut
     if (pay.purpose === "difference") return completeRescheduleAfterPayment(tx, pay.bookingId, pay.amount, pay.id);
     return confirmPaidBooking(tx, pay.bookingId, pay.amount, null, pay.id);
   });
-  if (outcome === "confirmed") await notifyBooking(pay.bookingId, "confirmed");
+  if (outcome === "confirmed") { await notifyBooking(pay.bookingId, "confirmed"); if (pay.purpose === "booking") await notifyStaff(pay.bookingId, "paid"); }
   if (outcome === "moved") await notifyBooking(pay.bookingId, "rescheduled");
   return outcome;
 }

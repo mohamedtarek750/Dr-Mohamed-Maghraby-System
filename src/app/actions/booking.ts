@@ -9,6 +9,7 @@ import { createProfile, myProfiles, updateProfile } from "@/server/services/pati
 import { createPatientHold, cancelByPatient, rescheduleBooking, cancelPendingReschedule } from "@/server/services/bookings";
 import { availableMethods, startGatewayPayment, mockCheckoutOutcome } from "@/server/services/payments";
 import { storeUpload, addDocument } from "@/server/services/documents";
+import { notifyStaff } from "@/server/services/notify";
 
 async function patient() {
   const v = await currentViewer();
@@ -81,7 +82,7 @@ export async function createHoldAction(input: z.infer<typeof HoldInput>) {
       holdKind: manual ? "transfer" : kiosk ? "kiosk" : "online", ip: await clientIp(),
       kioskExpiry: kiosk ? new Date(Date.now() + 24 * 3600_000) : undefined,
     });
-    if (manual) return { bookingId: b.id, redirectUrl: null as string | null };
+    if (manual) { await notifyStaff(b.id, "awaiting_transfer").catch(() => {}); return { bookingId: b.id, redirectUrl: null as string | null }; }
     const p = await startGatewayPayment(v.user.id, b.id, m!.key);
     return { bookingId: b.id, redirectUrl: p.redirectUrl };
   });
@@ -117,6 +118,7 @@ export async function uploadPatientDocumentAction(form: FormData) {
       if (!b) fail("forbidden", 403);
     }
     const fileId = await storeUpload(Buffer.from(await (file as File).arrayBuffer()), v.user.id);
+    if (bookingId && docType === "receipt") await notifyStaff(bookingId, "receipt_uploaded").catch(() => {});
     await addDocument({ patientId, bookingId, fileId, docType, title: String(form.get("title") || "").slice(0, 120) || undefined, uploadedBy: v.user.id });
   });
 }

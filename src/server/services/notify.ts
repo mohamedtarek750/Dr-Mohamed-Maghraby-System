@@ -54,3 +54,32 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
   };
   await sendEmail({ to: u.email, subject: `${sa} / ${se}`, text: `${sa}\n\n${lines("ar")}\n\n— — —\n\n${se}\n\n${lines("en")}` });
 }
+
+/** Emails the booking staff (everyone allowed to confirm transfers) about new online bookings. */
+export async function notifyStaff(bookingId: string, kind: "paid" | "awaiting_transfer" | "receipt_uploaded") {
+  const { inArray } = await import("drizzle-orm");
+  const { permissionsOf } = await import("../auth/core");
+  const [row] = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles })
+    .from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(eq(schema.bookings.id, bookingId));
+  if (!row) return;
+  const staff = await db.select().from(schema.users).where(inArray(schema.users.kind, ["staff"]));
+  const to: string[] = [];
+  for (const u of staff) if (u.active && (await permissionsOf(u)).has("bookings.confirm_transfer")) to.push(u.email);
+  if (!to.length) return;
+  const { b, s, br, p } = row;
+  const when = `${fmtDate(s.date, "ar")} — ${fmtTime12(s.startTime, "ar")} – ${fmtTime12(s.endTime, "ar")}`;
+  const subj = kind === "paid" ? `حجز جديد مدفوع — ${b.code}` : kind === "awaiting_transfer" ? `حجز جديد ينتظر تأكيد التحويل — ${b.code}` : `تم رفع إيصال تحويل — ${b.code}`;
+  const status = kind === "paid" ? `تم الدفع أونلاين (${b.amountPaid} جنيه).` : `لم يُدفع بعد — المريض اختار التحويل (إنستاباي / فودافون كاش) بمبلغ ${b.price - b.amountPaid} جنيه.`;
+  const lines = [
+    subj, "",
+    `رقم الحجز: ${b.code}`, `المريض: ${p.fullName}${p.age != null ? ` (${p.age} سنة)` : ""}`, `الهاتف: ${p.phone}`,
+    `الفرع: ${br.nameAr}`, `الموعد: ${when}`, `نوع الكشف: ${b.visitType === "urgent" ? "مستعجل" : "عادي"}`, `حالة الدفع: ${status}`,
+  ];
+  if (kind !== "paid" && b.holdExpiresAt) lines.push("", `⚠️ يجب تأكيد التحويل أو رفضه قبل: ${new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "long", hour: "2-digit", minute: "2-digit" }).format(b.holdExpiresAt)} — بعدها يتحرر المكان تلقائيًا.`);
+  lines.push("", `فتح الحجز: ${env.appUrl()}/dashboard/bookings/${b.id}`, kind !== "paid" ? `قائمة انتظار التحويل: ${env.appUrl()}/dashboard/transfers` : "");
+  for (const email of to) await sendEmail({ to: email, subject: subj, text: lines.join("\n") });
+}

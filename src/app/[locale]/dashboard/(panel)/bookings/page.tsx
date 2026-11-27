@@ -23,6 +23,7 @@ export default async function Bookings({ params, searchParams }: { params: Promi
     method: clean("method", /^[a-z_]+$/), callStatus: clean("call", /^[a-z_]+$/), q: sp.q?.slice(0, 80), sessionId: clean("session", /^[0-9a-f-]{36}$/),
   };
   const rows = await listBookings(f);
+  const activeCount = ["branch", "status", "from", "to", "vt", "source", "method", "call"].filter((k) => sp[k]).length;
   const contact = v.perms.has("patients.view_contact");
   const qs = new URLSearchParams(Object.entries(sp).filter(([, x]) => x) as [string, string][]).toString();
   const sel = (name: string, opts: [string, string][], label: string) => (
@@ -34,19 +35,29 @@ export default async function Bookings({ params, searchParams }: { params: Promi
         <h1 className="text-2xl font-bold">{L(locale, "الحجوزات", "Bookings")}</h1>
         {v.perms.has("bookings.export") && <a href={`/api/export/bookings?${qs}`} className="btn btn-secondary btn-sm">CSV</a>}
       </div>
-      <form className="card grid gap-2 p-3 sm:grid-cols-4">
-        <input name="q" defaultValue={sp.q} className="input sm:col-span-2" placeholder={L(locale, "الاسم أو الهاتف أو رقم الحجز", "Name, phone or booking code")} />
+      <form className="flex gap-2">
+        <input name="q" defaultValue={sp.q} className="input min-w-0 flex-1" placeholder={L(locale, "الاسم أو الهاتف أو رقم الحجز", "Name, phone or booking code")} />
+        <button className="btn btn-secondary">{L(locale, "بحث", "Search")}</button>
+      </form>
+      <details className="card" open={false}>
+        <summary className="flex cursor-pointer list-none items-center justify-between p-3 font-semibold">
+          <span>{L(locale, "الفلاتر", "Filters")}{activeCount > 0 && <span className="chip ms-2 bg-blush text-crimson">{activeCount}</span>}</span>
+          <span className="text-sm text-muted">▾</span>
+        </summary>
+      <form className="grid gap-2 border-t border-line p-3 sm:grid-cols-4">
+        <input type="hidden" name="q" defaultValue={sp.q} />
         {sel("branch", c.branches.map((b) => [b.id, locale === "en" ? b.nameEn : b.nameAr]), L(locale, "كل الفروع", "All branches"))}
         {sel("status", [["active", L(locale, "نشط", "Active")], ...Object.entries(STATUS).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string])], L(locale, "كل الحالات", "All statuses"))}
-        <input type="date" name="from" defaultValue={sp.from} className="input" aria-label={L(locale, "من", "From")} />
-        <input type="date" name="to" defaultValue={sp.to} className="input" aria-label={L(locale, "إلى", "To")} />
+        <input type="date" name="from" defaultValue={sp.from} className="input min-w-0" aria-label={L(locale, "من", "From")} />
+        <input type="date" name="to" defaultValue={sp.to} className="input min-w-0" aria-label={L(locale, "إلى", "To")} />
         {sel("vt", [["regular", L(locale, "عادي", "Regular")], ["urgent", L(locale, "مستعجل", "Urgent")]], L(locale, "نوع الكشف", "Visit type"))}
         {sel("source", [["online", L(locale, "أونلاين", "Online")], ["staff", L(locale, "موظف", "Staff")]], L(locale, "المصدر", "Source"))}
         {v.perms.has("payments.view") && sel("method", Object.entries(METHOD_NAMES).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string]), L(locale, "طريقة الدفع", "Payment method"))}
         {sel("call", Object.entries(CALL_STATUS).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string]), L(locale, "حالة المكالمة", "Call status"))}
-        <button className="btn btn-primary">{L(locale, "تصفية", "Filter")}</button>
+        <button className="btn btn-primary">{L(locale, "تطبيق", "Apply")}</button>
         <Link href="/dashboard/bookings" className="btn btn-ghost">{L(locale, "مسح", "Clear")}</Link>
       </form>
+      </details>
       <div className="card overflow-x-auto">
         <table className="table">
           <thead><tr><th>{L(locale, "الرقم", "Code")}</th><th>{L(locale, "المريض", "Patient")}</th><th>{L(locale, "الموعد", "When")}</th><th>{L(locale, "النوع", "Type")}</th><th>{L(locale, "الحالة", "Status")}</th>{v.perms.has("payments.view") && <th>{L(locale, "المدفوع", "Paid")}</th>}</tr></thead>
