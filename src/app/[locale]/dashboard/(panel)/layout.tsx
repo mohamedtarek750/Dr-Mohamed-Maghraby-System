@@ -1,10 +1,11 @@
 import { setRequestLocale } from "next-intl/server";
 import { requireStaff } from "@/server/web/current";
 import { DashNav } from "@/components/dash/nav";
+import { ToastHost } from "@/components/dash/ui";
 import { TestBanner } from "@/components/site-chrome";
 import { isTestMode } from "@/server/providers/payment";
 import { L } from "@/lib/l";
-import type { Permission } from "@/server/lib/permissions";
+import { ALL_PERMISSIONS, type Permission } from "@/server/lib/permissions";
 
 export const metadata = { robots: { index: false, follow: false }, title: "Dashboard" };
 
@@ -12,28 +13,33 @@ export default async function PanelLayout({ children, params }: { children: Reac
   const { locale } = await params;
   setRequestLocale(locale);
   const v = await requireStaff(locale);
-  const items: { href: string; label: string; perm?: Permission[] }[] = [
-    { href: "/dashboard", label: L(locale, "نظرة عامة", "Overview") },
-    { href: "/dashboard/calendar", label: L(locale, "التقويم", "Calendar"), perm: ["schedule.view", "bookings.view_occupancy"] },
-    { href: "/dashboard/bookings", label: L(locale, "الحجوزات", "Bookings"), perm: ["bookings.view"] },
-    { href: "/dashboard/new-booking", label: L(locale, "حجز جديد", "New booking"), perm: ["bookings.create_manual"] },
-    { href: "/dashboard/transfers", label: L(locale, "في انتظار التحويل", "Waiting for transfer"), perm: ["bookings.confirm_transfer"] },
-    { href: "/dashboard/calls", label: L(locale, "مكالمات التأكيد", "Confirmation calls"), perm: ["bookings.set_call_status"] },
-    { href: "/dashboard/patients", label: L(locale, "المرضى", "Patients"), perm: ["patients.view"] },
-    { href: "/dashboard/refunds", label: L(locale, "الاسترداد", "Refunds"), perm: ["payments.refund"] },
-    { href: "/dashboard/finance", label: L(locale, "المالية", "Finance"), perm: ["reports.financial"] },
-    { href: "/dashboard/schedule", label: L(locale, "المواعيد", "Schedule"), perm: ["schedule.manage", "schedule.manage_exceptions"] },
-    { href: "/dashboard/clinic", label: L(locale, "إعدادات العيادة", "Clinic settings"), perm: ["branches.manage", "prices.manage", "payment_methods.manage", "policies.manage", "contact.manage"] },
-    { href: "/dashboard/content", label: L(locale, "محتوى الموقع", "Website content"), perm: ["content.manage"] },
-    { href: "/dashboard/users", label: L(locale, "المستخدمون والأدوار", "Users and roles"), perm: ["users.view", "users.manage", "roles.manage"] },
-    { href: "/dashboard/audit", label: L(locale, "سجل العمليات", "Audit log"), perm: ["audit.view"] },
-    { href: "/dashboard/outbox", label: L(locale, "الرسائل المرسلة", "Email outbox"), perm: ["email_outbox.view"] },
-    { href: "/dashboard/me", label: L(locale, "حسابي", "My account") },
+  const items: { href: string; label: string; icon: string; group: string; perm?: Permission[] }[] = [
+    { group: "today", icon: "home", href: "/dashboard", label: L(locale, "الرئيسية", "Home") },
+    { group: "today", icon: "plus", href: "/dashboard/new-booking", label: L(locale, "حجز جديد", "New booking"), perm: ["bookings.create_manual"] },
+    { group: "today", icon: "wallet", href: "/dashboard/transfers", label: L(locale, "تحويلات تنتظر التأكيد", "Transfers to confirm"), perm: ["bookings.confirm_transfer"] },
+    { group: "today", icon: "phone", href: "/dashboard/calls", label: L(locale, "مكالمات التأكيد", "Confirmation calls"), perm: ["bookings.set_call_status"] },
+    { group: "records", icon: "list", href: "/dashboard/bookings", label: L(locale, "كل الحجوزات", "All bookings"), perm: ["bookings.view"] },
+    { group: "records", icon: "calendar", href: "/dashboard/calendar", label: L(locale, "التقويم", "Calendar"), perm: ["schedule.view", "bookings.view_occupancy"] },
+    { group: "records", icon: "users", href: "/dashboard/patients", label: L(locale, "المرضى", "Patients"), perm: ["patients.view"] },
+    { group: "money", icon: "chart", href: "/dashboard/finance", label: L(locale, "الإيرادات", "Revenue"), perm: ["reports.financial"] },
+    { group: "money", icon: "undo", href: "/dashboard/refunds", label: L(locale, "طلبات الاسترداد", "Refund requests"), perm: ["payments.refund"] },
+    { group: "settings", icon: "clock", href: "/dashboard/schedule", label: L(locale, "المواعيد", "Schedule"), perm: ["schedule.manage", "schedule.manage_exceptions"] },
+    { group: "settings", icon: "settings", href: "/dashboard/clinic", label: L(locale, "الأسعار وإعدادات العيادة", "Prices & clinic settings"), perm: ["branches.manage", "prices.manage", "payment_methods.manage", "policies.manage", "contact.manage"] },
+    { group: "settings", icon: "file", href: "/dashboard/content", label: L(locale, "نصوص الموقع", "Website text"), perm: ["content.manage"] },
+    { group: "settings", icon: "shield", href: "/dashboard/users", label: L(locale, "الموظفون والصلاحيات", "Staff & permissions"), perm: ["users.view", "users.manage", "roles.manage"] },
+    { group: "more", icon: "history", href: "/dashboard/audit", label: L(locale, "سجل العمليات", "Activity log"), perm: ["audit.view"] },
+    { group: "more", icon: "mail", href: "/dashboard/outbox", label: L(locale, "الرسائل المرسلة", "Sent emails"), perm: ["email_outbox.view"] },
+    { group: "more", icon: "user", href: "/dashboard/me", label: L(locale, "حسابي وكلمة المرور", "My account & password") },
   ];
+  const groups = { today: L(locale, "شغل اليوم", "Today"), records: L(locale, "الحجوزات والمرضى", "Bookings & patients"), money: L(locale, "الفلوس", "Money"), settings: L(locale, "الإعدادات", "Settings"), more: L(locale, "المزيد", "More") };
+  // The doctor (Owner) sees a calm menu: daily front-desk screens live in a collapsed "More" section.
+  const isOwner = ALL_PERMISSIONS.every((p) => v.perms.has(p));
+  const hiddenForOwner = ["/dashboard/new-booking", "/dashboard/transfers", "/dashboard/calls", "/dashboard/refunds", "/dashboard/audit", "/dashboard/outbox"];
+  if (isOwner) for (const i of items) if (hiddenForOwner.includes(i.href)) i.group = "more";
   const visible = items.filter((i) => !i.perm || i.perm.some((p) => v.perms.has(p)));
   return (
     <div className="min-h-dvh bg-paper">
-      <DashNav items={visible} name={v.user.name || v.user.email} banner={isTestMode() ? <TestBanner locale={locale} /> : undefined}>{children}</DashNav>
+      <ToastHost><DashNav groups={groups} items={visible} name={v.user.name || v.user.email} banner={isTestMode() ? <TestBanner locale={locale} /> : undefined}>{children}</DashNav></ToastHost>
     </div>
   );
 }

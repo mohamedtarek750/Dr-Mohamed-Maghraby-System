@@ -1,0 +1,192 @@
+"use client";
+import { useState } from "react";
+import { useLocale } from "next-intl";
+import { UserRound, ShieldCheck } from "lucide-react";
+import { Sheet, SaveBar, Toggle, Tabs, useSave, useDirty } from "./ui";
+import * as S from "@/app/actions/staff";
+import { L, cn } from "@/lib/l";
+
+type Perm = { area: string; key: string; ar: string; en: string };
+type Role = { id: string; nameAr: string; nameEn: string; isOwner: boolean; isSystem: boolean; perms: string[] };
+type U = { id: string; name: string; email: string; roleId: string | null; active: boolean; totp: boolean; mustChange: boolean; overrides: { permission: string; granted: boolean }[] };
+
+export function UsersManager({ users, roles, perms, areas, canUsers, canRoles }: { users: U[]; roles: Role[]; perms: Perm[]; areas: Record<string, [string, string]>; canUsers: boolean; canRoles: boolean }) {
+  const locale = useLocale();
+  const tabs = [{ key: "staff", label: L(locale, "الموظفون", "Staff") }, ...(canRoles ? [{ key: "roles", label: L(locale, "صلاحيات كل وظيفة", "Role permissions") }] : [])];
+  const [tab, setTab] = useState("staff");
+  const [open, setOpen] = useState<U | "new" | null>(null);
+  const roleName = (id: string | null) => { const r = roles.find((x) => x.id === id); return r ? (locale === "en" ? r.nameEn : r.nameAr) : "—"; };
+  return (
+    <div className="space-y-4">
+      {tabs.length > 1 && <Tabs tabs={tabs} active={tab} onChange={setTab} />}
+      {tab === "staff" && (
+        <section className="space-y-2">
+          {canUsers && <button type="button" className="btn btn-primary w-full sm:w-auto" onClick={() => setOpen("new")}>+ {L(locale, "إضافة موظف جديد", "Add a staff member")}</button>}
+          {users.map((u) => (
+            <button key={u.id} type="button" disabled={!canUsers} onClick={() => setOpen(u)} className="card flex w-full items-center gap-3 p-4 text-start hover:border-crimson disabled:hover:border-line">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-blush text-crimson"><UserRound size={20} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold">{u.name || u.email}</span>
+                <span className="block truncate text-sm text-muted" dir="ltr">{u.email}</span>
+              </span>
+              <span className="text-end text-sm">
+                <span className="block font-semibold">{roleName(u.roleId)}</span>
+                <span className={cn("chip mt-1", u.active ? "bg-ok-soft text-ok" : "bg-line text-ink-soft")}>{u.active ? L(locale, "نشط", "Active") : L(locale, "موقوف", "Inactive")}</span>
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
+      {tab === "roles" && canRoles && <RolePerms roles={roles} perms={perms} areas={areas} />}
+      {open === "new" && <InviteSheet roles={roles} onClose={() => setOpen(null)} />}
+      {open && open !== "new" && <UserSheet u={open} roles={roles} perms={perms} areas={areas} canRoles={canRoles} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+function RolePicker({ roles, value, onChange }: { roles: Role[]; value: string; onChange: (v: string) => void }) {
+  const locale = useLocale();
+  return (
+    <fieldset className="space-y-2">
+      <legend className="label mb-1">{L(locale, "الوظيفة", "Role")}</legend>
+      {roles.map((r) => (
+        <label key={r.id} className={cn("flex cursor-pointer items-center gap-3 rounded-2xl border p-3", value === r.id ? "border-crimson bg-blush" : "border-line")}>
+          <input type="radio" className="h-5 w-5 accent-[#a32035]" checked={value === r.id} onChange={() => onChange(r.id)} />
+          <span className="font-semibold">{locale === "en" ? r.nameEn : r.nameAr}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function InviteSheet({ roles, onClose }: { roles: Role[]; onClose: () => void }) {
+  const locale = useLocale();
+  const { v, setV, dirty } = useDirty({ name: "", email: "", roleId: roles.find((r) => !r.isOwner)?.id ?? roles[0]?.id ?? "" });
+  const { save, pending, view } = useSave();
+  const [link, setLink] = useState<string | null>(null);
+  if (link !== null) return (
+    <Sheet open title={L(locale, "تم إرسال الدعوة", "Invitation sent")} onClose={onClose} footer={<button className="btn btn-primary w-full" onClick={onClose}>{L(locale, "تم", "Done")}</button>}>
+      <p>{L(locale, "أرسلنا للموظف رسالة على بريده فيها رابط لاختيار كلمة المرور (صالح 7 أيام).", "We emailed the staff member a link to choose a password (valid 7 days).")}</p>
+      {link && <p className="break-all rounded-xl bg-warn-soft p-3 text-xs text-warn" dir="ltr">{link}</p>}
+    </Sheet>
+  );
+  return (
+    <Sheet open title={L(locale, "موظف جديد", "New staff member")} onClose={onClose} dirty={dirty}
+      footer={<SaveBar pending={pending} disabled={!v.name || !v.email} saveLabel={L(locale, "إرسال الدعوة", "Send invitation")} onCancel={onClose} onSave={() => save(() => S.inviteStaffAction(v), (d) => setLink((d as { link: string | null }).link ?? ""), L(locale, "تم إرسال الدعوة", "Invitation sent"))} />}>
+      <label className="block"><span className="label">{L(locale, "الاسم", "Name")}</span><input className="input mt-1" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></label>
+      <label className="block"><span className="label">{L(locale, "البريد الإلكتروني", "Email")}</span><input type="email" className="input mt-1" dir="ltr" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></label>
+      <RolePicker roles={roles} value={v.roleId} onChange={(x) => setV({ ...v, roleId: x })} />
+      {view}
+    </Sheet>
+  );
+}
+
+function UserSheet({ u, roles, perms, areas, canRoles, onClose }: { u: U; roles: Role[]; perms: Perm[]; areas: Record<string, [string, string]>; canRoles: boolean; onClose: () => void }) {
+  const locale = useLocale();
+  const { v, setV, dirty } = useDirty({ name: u.name, email: u.email, roleId: u.roleId ?? "" });
+  const { save, pending, view } = useSave();
+  const act = useSave();
+  const [temp, setTemp] = useState<string | null>(null);
+  const [permsOpen, setPermsOpen] = useState(false);
+  if (permsOpen) return <OverridesSheet u={u} role={roles.find((r) => r.id === u.roleId)} perms={perms} areas={areas} onClose={() => setPermsOpen(false)} />;
+  return (
+    <Sheet open title={u.name || u.email} onClose={onClose} dirty={dirty}
+      footer={<SaveBar pending={pending} disabled={!dirty} onCancel={onClose} onSave={() => save(() => S.updateStaffAction(u.id, v), onClose)} />}>
+      <label className="block"><span className="label">{L(locale, "الاسم", "Name")}</span><input className="input mt-1" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></label>
+      <label className="block"><span className="label">{L(locale, "البريد الإلكتروني (يُستخدم لتسجيل الدخول)", "Email (used to sign in)")}</span><input type="email" className="input mt-1" dir="ltr" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></label>
+      <RolePicker roles={roles} value={v.roleId} onChange={(x) => setV({ ...v, roleId: x })} />
+      {view}
+      <div className="space-y-2 border-t border-line pt-4">
+        <p className="label">{L(locale, "إجراءات أخرى", "Other actions")}</p>
+        {act.view}
+        {temp && <p className="rounded-xl bg-warn-soft p-3 text-sm text-warn">{L(locale, "كلمة المرور المؤقتة (أعطها للموظف، وسيُطلب منه تغييرها عند الدخول):", "Temporary password (give it to the staff member; they must change it):")} <b dir="ltr" className="font-mono">{temp}</b></p>}
+        {canRoles && <button type="button" className="btn btn-secondary w-full" onClick={() => setPermsOpen(true)}><ShieldCheck size={16} />{L(locale, "صلاحيات خاصة لهذا الموظف", "Permissions for this person")}{u.overrides.length > 0 && ` (${u.overrides.length})`}</button>}
+        <button type="button" className="btn btn-secondary w-full" disabled={act.pending} onClick={() => confirm(L(locale, "إنشاء كلمة مرور مؤقتة جديدة لهذا الموظف؟", "Create a new temporary password?")) && act.save(() => S.resetStaffPasswordAction(u.id), (d) => setTemp((d as { temp: string }).temp), L(locale, "تم إنشاء كلمة مرور مؤقتة", "Temporary password created"))}>{L(locale, "نسي كلمة المرور؟ أنشئ كلمة مؤقتة", "Forgot password? Create a temporary one")}</button>
+        {u.totp && <button type="button" className="btn btn-secondary w-full" disabled={act.pending} onClick={() => act.save(() => S.resetStaff2faAction(u.id))}>{L(locale, "إعادة ضبط التحقق بخطوتين", "Reset two-step verification")}</button>}
+        <button type="button" className={cn("btn w-full", u.active ? "btn-ghost text-err" : "btn-secondary")} disabled={act.pending}
+          onClick={() => (!u.active || confirm(L(locale, "إيقاف هذا الموظف؟ لن يستطيع الدخول للوحة التحكم.", "Deactivate? They will not be able to sign in."))) && act.save(() => S.updateStaffAction(u.id, { active: !u.active }), onClose)}>
+          {u.active ? L(locale, "إيقاف الموظف", "Deactivate") : L(locale, "إعادة تفعيل الموظف", "Reactivate")}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Switches show what this person can do; changing one makes it an individual exception to the role. */
+function OverridesSheet({ u, role, perms, areas, onClose }: { u: U; role?: Role; perms: Perm[]; areas: Record<string, [string, string]>; onClose: () => void }) {
+  const locale = useLocale();
+  const { save, pending, view } = useSave();
+  const [ov, setOv] = useState(u.overrides);
+  const fromRole = (k: string) => !!role && (role.isOwner || role.perms.includes(k));
+  const effective = (k: string) => { const o = ov.find((x) => x.permission === k); return o ? o.granted : fromRole(k); };
+  const change = (k: string, on: boolean) => {
+    const mode = on === fromRole(k) ? "inherit" : on ? "grant" : "revoke";
+    setOv(mode === "inherit" ? ov.filter((x) => x.permission !== k) : [...ov.filter((x) => x.permission !== k), { permission: k, granted: on }]);
+    save(() => S.setOverrideAction(u.id, k, mode));
+  };
+  return (
+    <Sheet open title={`${L(locale, "صلاحيات", "Permissions")}: ${u.name || u.email}`} onClose={onClose}
+      footer={<button type="button" className="btn btn-primary w-full" onClick={onClose}>{L(locale, "تم", "Done")}</button>}>
+      <p className="text-sm text-muted">{role?.isOwner ? L(locale, "هذا الموظف مالك ولديه كل الصلاحيات دائمًا.", "This person is an Owner and always has every permission.")
+        : L(locale, "المفعّل باللون الأخضر مسموح. أي تغيير هنا يخص هذا الموظف فقط ولا يغيّر باقي من لهم نفس الوظيفة. كل تغيير يُحفظ فورًا.", "Green means allowed. Changes here apply to this person only and save immediately.")}</p>
+      {view}
+      {!role?.isOwner && Object.keys(areas).map((area) => (
+        <div key={area} className="space-y-2">
+          <p className="font-bold">{areas[area][locale === "en" ? 1 : 0]}</p>
+          {perms.filter((p) => p.area === area).map((p) => (
+            <Toggle key={p.key} label={locale === "en" ? p.en : p.ar} checked={effective(p.key)} disabled={pending}
+              hint={ov.some((x) => x.permission === p.key) ? L(locale, "مختلف عن الوظيفة — خاص بهذا الموظف", "Differs from the role — this person only") : undefined}
+              onChange={(on) => change(p.key, on)} />
+          ))}
+        </div>
+      ))}
+    </Sheet>
+  );
+}
+
+function RolePerms({ roles, perms, areas }: { roles: Role[]; perms: Perm[]; areas: Record<string, [string, string]> }) {
+  const locale = useLocale();
+  const editable = roles.filter((r) => !r.isOwner);
+  const [rid, setRid] = useState(editable[0]?.id ?? "");
+  const role = roles.find((r) => r.id === rid);
+  const [state, setState] = useState<Record<string, string[]>>(Object.fromEntries(roles.map((r) => [r.id, r.perms])));
+  const { save, pending, view } = useSave();
+  const [newOpen, setNewOpen] = useState(false);
+  const del = useSave();
+  return (
+    <section className="space-y-3">
+      <p className="text-sm text-muted">{L(locale, "اختر الوظيفة، ثم فعّل أو أوقف ما تستطيع فعله. كل تغيير يُحفظ فورًا ويطبق على كل الموظفين في هذه الوظيفة. المالك (الدكتور) لديه كل الصلاحيات دائمًا.", "Pick a role, then switch what it can do. Changes save immediately for everyone with that role. The Owner always has everything.")}</p>
+      <div className="flex flex-wrap gap-2">
+        {editable.map((r) => <button key={r.id} type="button" onClick={() => setRid(r.id)} className={cn("btn btn-sm", rid === r.id ? "btn-primary" : "btn-secondary")}>{locale === "en" ? r.nameEn : r.nameAr}</button>)}
+        <button type="button" className="btn btn-ghost btn-sm text-crimson" onClick={() => setNewOpen(true)}>+ {L(locale, "وظيفة جديدة", "New role")}</button>
+      </div>
+      {view}{del.view}
+      {role && (
+        <div className="card space-y-4 p-4">
+          {Object.keys(areas).map((area) => (
+            <div key={area} className="space-y-2">
+              <p className="font-bold">{areas[area][locale === "en" ? 1 : 0]}</p>
+              {perms.filter((p) => p.area === area).map((p) => (
+                <Toggle key={p.key} label={locale === "en" ? p.en : p.ar} checked={(state[role.id] ?? []).includes(p.key)} disabled={pending}
+                  onChange={(on) => { setState({ ...state, [role.id]: on ? [...(state[role.id] ?? []), p.key] : (state[role.id] ?? []).filter((x) => x !== p.key) }); save(() => S.setRolePermAction(role.id, p.key, on)); }} />
+              ))}
+            </div>
+          ))}
+          {!role.isSystem && <button type="button" className="btn btn-ghost w-full text-err" onClick={() => confirm(L(locale, "حذف هذه الوظيفة؟", "Delete this role?")) && del.save(() => S.deleteRoleAction(role.id))}>{L(locale, "حذف الوظيفة", "Delete role")}</button>}
+        </div>
+      )}
+      {newOpen && <NewRoleSheet onClose={() => setNewOpen(false)} />}
+    </section>
+  );
+}
+function NewRoleSheet({ onClose }: { onClose: () => void }) {
+  const locale = useLocale(); const { v, setV, dirty } = useDirty({ ar: "", en: "" }); const { save, pending, view } = useSave();
+  return (
+    <Sheet open title={L(locale, "وظيفة جديدة", "New role")} onClose={onClose} dirty={dirty} footer={<SaveBar pending={pending} disabled={!v.ar} onCancel={onClose} onSave={() => save(() => S.createRoleAction(v.ar, v.en || v.ar), onClose)} />}>
+      <label className="block"><span className="label">الاسم بالعربية</span><input className="input mt-1" placeholder="مثلًا: محاسب" value={v.ar} onChange={(e) => setV({ ...v, ar: e.target.value })} /></label>
+      <label className="block"><span className="label">Name in English</span><input className="input mt-1" dir="ltr" value={v.en} onChange={(e) => setV({ ...v, en: e.target.value })} /></label>
+      <p className="text-xs text-muted">{L(locale, "بعد الحفظ اختر الوظيفة الجديدة وفعّل صلاحياتها.", "After saving, pick the new role and switch on its permissions.")}</p>
+      {view}
+    </Sheet>
+  );
+}

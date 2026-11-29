@@ -8,6 +8,18 @@ import { cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
 import { Occ, Section, ActionButton } from "@/components/dash/kit";
 import { resolveAlertAction } from "@/app/actions/staff";
 import { L } from "@/lib/l";
+import { ALL_PERMISSIONS } from "@/server/lib/permissions";
+import { Plus, Wallet, Phone } from "lucide-react";
+
+function Tile({ href, icon, title, hint, count }: { href: string; icon: React.ReactNode; title: string; hint: string; count?: number }) {
+  return (
+    <Link href={href} className="card flex items-center gap-4 p-5 hover:border-crimson">
+      <span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-crimson text-white">{icon}</span>
+      <span className="flex-1"><span className="block text-lg font-bold">{title}</span><span className="block text-sm text-muted">{hint}</span></span>
+      {count != null && count > 0 && <span className="grid h-9 min-w-9 place-items-center rounded-full bg-warn px-2 font-bold text-white">{count}</span>}
+    </Link>
+  );
+}
 import { Alert } from "@/components/ui/form";
 
 export default async function Overview({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ denied?: string }> }) {
@@ -17,18 +29,27 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const sp = await searchParams;
   const c = await getClinic();
   const o = await overview(cairoDate());
+  const isOwner = ALL_PERMISSIONS.every((p) => v.perms.has(p));
   const occ = v.perms.has("bookings.view_occupancy");
   const byDay = new Map<string, typeof o.sessions>();
   for (const s of o.sessions) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
   return (
     <div className="space-y-4">
       {sp.denied && <Alert>{L(locale, "ليست لديك صلاحية لفتح هذه الصفحة.", "You do not have permission to open that page.")}</Alert>}
-      <h1 className="text-2xl font-bold">{L(locale, "نظرة عامة", "Overview")}</h1>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {v.perms.has("bookings.confirm_transfer") && <Link href="/dashboard/transfers" className="card p-4 hover:border-crimson"><p className="text-sm text-muted">{L(locale, "في انتظار التحويل", "Waiting for transfer")}</p><p className="text-3xl font-bold">{o.awaiting}</p></Link>}
-        {v.perms.has("payments.refund") && <Link href="/dashboard/refunds" className="card p-4 hover:border-crimson"><p className="text-sm text-muted">{L(locale, "استرداد ينتظر الموافقة", "Refunds waiting")}</p><p className="text-3xl font-bold">{o.refundsPending}</p></Link>}
-      </div>
-      {v.perms.has("bookings.set_meeting_link") && o.onlineToSchedule.length > 0 && (
+      <h1 className="text-2xl font-bold">{L(locale, `أهلًا ${v.user.name || ""}`, `Hello ${v.user.name || ""}`)}</h1>
+      {!isOwner && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {v.perms.has("bookings.create_manual") && <Tile href="/dashboard/new-booking" icon={<Plus size={26} />} title={L(locale, "حجز جديد", "New booking")} hint={L(locale, "لمريض كلّمك على واتساب أو تليفون", "For a WhatsApp or phone patient")} />}
+          {v.perms.has("bookings.confirm_transfer") && <Tile href="/dashboard/transfers" icon={<Wallet size={26} />} title={L(locale, "تحويلات تنتظر التأكيد", "Transfers to confirm")} hint={L(locale, "راجع التحويل وأكّد الحجز", "Check and confirm")} count={o.awaiting} />}
+          {v.perms.has("bookings.set_call_status") && <Tile href="/dashboard/calls" icon={<Phone size={26} />} title={L(locale, "مكالمات تأكيد الغد", "Tomorrow's calls")} hint={L(locale, "اتصل بالمرضى وسجّل النتيجة", "Call patients and record the result")} />}
+        </div>
+      )}
+      {isOwner && o.refundsPending > 0 && (
+        <Link href="/dashboard/refunds" className="flex items-center justify-between rounded-2xl border border-warn/30 bg-warn-soft p-4 font-semibold text-warn">
+          <span>{L(locale, `يوجد ${o.refundsPending} طلب استرداد ينتظر موافقتك`, `${o.refundsPending} refund request(s) waiting for your approval`)}</span><span>←</span>
+        </Link>
+      )}
+      {!isOwner && v.perms.has("bookings.set_meeting_link") && o.onlineToSchedule.length > 0 && (
         <Section title={L(locale, `استشارات أونلاين تحتاج تحديد موعد (${o.onlineToSchedule.length})`, `Online consultations waiting for a time (${o.onlineToSchedule.length})`)}>
           <ul className="space-y-1 text-sm">
             {o.onlineToSchedule.map((x) => (
@@ -50,7 +71,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
         </Section>
       )}
       {(occ || v.perms.has("schedule.view")) && [...byDay.entries()].map(([d, list]) => (
-        <Section key={d} title={`${d === cairoDate() ? L(locale, "اليوم", "Today") : L(locale, "غدًا", "Tomorrow")} — ${fmtShortDate(d, locale)}`}>
+        <Section key={d} title={`${d === cairoDate() ? L(locale, "مواعيد اليوم", "Today") : L(locale, "مواعيد الغد", "Tomorrow")} — ${fmtShortDate(d, locale)}`}>
           <ul className="divide-y divide-line">
             {list.map((s) => {
               const br = c.branches.find((b) => b.id === s.branchId);

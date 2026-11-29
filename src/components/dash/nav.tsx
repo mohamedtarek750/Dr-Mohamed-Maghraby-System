@@ -1,21 +1,44 @@
 "use client";
 import { useState } from "react";
 import { useLocale } from "next-intl";
-import { Menu, X, LogOut } from "lucide-react";
+import { Menu, X, LogOut, Home, Plus, Wallet, Phone, List, CalendarDays, Users, BarChart3, Undo2, Clock, Settings, FileText, ShieldCheck, History, Mail, UserRound } from "lucide-react";
+
+const ICONS: Record<string, typeof Home> = { home: Home, plus: Plus, wallet: Wallet, phone: Phone, list: List, calendar: CalendarDays, users: Users, chart: BarChart3, undo: Undo2, clock: Clock, settings: Settings, file: FileText, shield: ShieldCheck, history: History, mail: Mail, user: UserRound };
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { signOutAction } from "@/app/actions/auth";
 import { L, cn } from "@/lib/l";
 
-export function DashNav({ items, name, banner, children }: { items: { href: string; label: string }[]; name: string; banner?: React.ReactNode; children: React.ReactNode }) {
+export function DashNav({ items, groups, name, banner, children }: { items: { href: string; label: string; icon: string; group: string }[]; groups: Record<string, string>; name: string; banner?: React.ReactNode; children: React.ReactNode }) {
   const locale = useLocale(); const path = usePathname(); const router = useRouter();
   const [open, setOpen] = useState(false);
   const active = (h: string) => (h === "/dashboard" ? path === h : path.startsWith(h));
   const list = (
-    <nav className="flex flex-col gap-0.5 p-3" aria-label="dashboard">
-      {items.map((i) => (
-        <Link key={i.href} href={i.href} onClick={() => setOpen(false)} aria-current={active(i.href) ? "page" : undefined}
-          className={cn("rounded-lg px-3 py-2.5 text-sm", active(i.href) ? "bg-blush font-semibold text-crimson" : "text-ink-soft hover:bg-paper")}>{i.label}</Link>
-      ))}
+    <nav className="flex flex-col gap-4 p-3" aria-label="dashboard">
+      {Object.entries(groups).map(([g, title]) => {
+        const its = items.filter((i) => i.group === g);
+        if (!its.length) return null;
+        const links = its.map((i) => {
+              const Icon = ICONS[i.icon] ?? Home;
+              return (
+                <Link key={i.href} href={i.href} onClick={() => setOpen(false)} aria-current={active(i.href) ? "page" : undefined}
+                  className={cn("flex items-center gap-3 rounded-xl px-3 py-3 text-[15px]", active(i.href) ? "bg-blush font-semibold text-crimson" : "text-ink hover:bg-paper")}>
+                  <Icon size={19} aria-hidden />{i.label}
+                </Link>
+              );
+            });
+        if (g === "more") return (
+          <details key={g} open={its.some((i) => active(i.href))} className="group">
+            <summary className="flex cursor-pointer list-none items-center justify-between rounded-xl px-3 py-2 text-xs font-bold text-muted hover:bg-paper">{title}<span className="transition group-open:rotate-180">▾</span></summary>
+            {links}
+          </details>
+        );
+        return (
+          <div key={g}>
+            <p className="px-3 pb-1 text-xs font-bold text-muted">{title}</p>
+            {links}
+          </div>
+        );
+      })}
     </nav>
   );
   return (
@@ -24,7 +47,7 @@ export function DashNav({ items, name, banner, children }: { items: { href: stri
       {banner}
       <header className="flex h-14 items-center justify-between border-b border-line bg-white px-3">
         <div className="flex items-center gap-2">
-          <button className="btn btn-ghost btn-sm px-2 lg:hidden" aria-label={L(locale, "القائمة", "Menu")} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X size={20} /> : <Menu size={20} />}</button>
+          <button className="btn btn-ghost btn-sm px-2 lg:hidden" aria-label={L(locale, "القائمة", "Menu")} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X size={22} /> : <Menu size={22} />}<span className="text-sm">{L(locale, "القائمة", "Menu")}</span></button>
           <span className="text-sm font-semibold">{name}</span>
         </div>
         <div className="flex items-center gap-1">
@@ -35,7 +58,7 @@ export function DashNav({ items, name, banner, children }: { items: { href: stri
       {open && <div className="absolute inset-x-0 top-full z-40 h-[calc(100dvh-3.5rem)] overflow-y-auto bg-white lg:hidden">{list}</div>}
       </div>
       <div className="flex">
-        <aside className={cn("sticky hidden w-60 shrink-0 overflow-y-auto border-e border-line bg-white lg:block", banner ? "top-[5.25rem] h-[calc(100dvh-5.25rem)]" : "top-14 h-[calc(100dvh-3.5rem)]")}>{list}</aside>
+        <aside className={cn("sticky hidden w-64 shrink-0 overflow-y-auto border-e border-line bg-white lg:block", banner ? "top-[5.25rem] h-[calc(100dvh-5.25rem)]" : "top-14 h-[calc(100dvh-3.5rem)]")}>{list}</aside>
         <main id="main" className="min-w-0 flex-1 px-3 py-5 sm:px-5"><div className="mx-auto max-w-5xl">{children}</div></main>
       </div>
     </>
