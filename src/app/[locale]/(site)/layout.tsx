@@ -3,6 +3,7 @@ import { Header, Footer } from "@/components/site-chrome";
 import { Intro } from "@/components/motion";
 import { getClinic } from "@/server/services/clinic";
 import { L } from "@/lib/l";
+import { WhatsAppFab } from "@/components/whatsapp-fab";
 
 export default async function SiteLayout({ children, params }: { children: React.ReactNode; params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -16,6 +17,7 @@ export default async function SiteLayout({ children, params }: { children: React
       <Header locale={locale} />
       <main id="main">{children}</main>
       <Footer locale={locale} />
+      <WhatsAppFab locale={locale} />
     </>
   );
 }
