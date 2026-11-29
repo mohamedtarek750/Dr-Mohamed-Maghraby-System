@@ -29,7 +29,6 @@ export async function Header({ locale }: { locale: string }) {
     { href: "/about", label: t("about") },
     { href: "/branches", label: t("branches") },
     { href: "/online", label: t("online") },
-    { href: "/prices", label: t("prices") },
     { href: "/faq", label: t("faq") },
     { href: "/contact", label: t("contact") },
   ];
@@ -65,7 +64,7 @@ export async function Footer({ locale }: { locale: string }) {
     ["/legal/privacy", L(locale, "سياسة الخصوصية", "Privacy policy")],
     ["/legal/terms", L(locale, "شروط الاستخدام", "Terms of use")],
     ["/legal/booking-policy", L(locale, "سياسة الحجز والإلغاء والاسترداد", "Booking, cancellation and refund policy")],
-    ["/prices", L(locale, "الأسعار وطرق الدفع", "Prices and payment methods")],
+    ["/prices", L(locale, "طرق الدفع", "Payment methods")],
     ["/legal/disclaimer", L(locale, "إخلاء المسؤولية الطبية والطوارئ", "Medical disclaimer and emergencies")],
     ["/legal/telemedicine", L(locale, "الموافقة على الاستشارة عن بُعد", "Telemedicine consent")],
     ["/legal/cookies", L(locale, "ملفات تعريف الارتباط", "Cookies")],

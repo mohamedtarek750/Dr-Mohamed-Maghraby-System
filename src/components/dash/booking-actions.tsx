@@ -5,7 +5,7 @@ import { Phone, MessageCircle, FileText, X } from "lucide-react";
 import { useRun, ActionButton, Occ } from "./kit";
 import {
   confirmTransferAction, rejectTransferAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
-  staffCancelAction, staffRescheduleAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
+  staffCancelAction, staffRescheduleAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
 } from "@/app/actions/staff";
 import { CALL_STATUS } from "@/lib/status";
 import { L, cn } from "@/lib/l";
@@ -100,6 +100,20 @@ export function MeetingLinkEditor({ bookingId, link }: { bookingId: string; link
       <input className="input" dir="ltr" placeholder="https://zoom.us/j/…" value={v} onChange={(e) => setV(e.target.value)} />
       <button className="btn btn-secondary btn-sm" disabled={pending} onClick={() => run(() => setMeetingLinkAction(bookingId, v))}>{L(locale, "حفظ وإرسال للمريض", "Save and send")}</button>
       {view}{ok && <p className="text-xs text-ok">✓</p>}
+    </div>
+  );
+}
+
+export function OnlineAppointmentEditor({ bookingId, time, link }: { bookingId: string; time: string; link: string }) {
+  const locale = useLocale(); const [t, setT] = useState(time); const [v, setV] = useState(link); const { run, pending, view, ok } = useRun();
+  return (
+    <div className="space-y-2">
+      <label className="block text-sm">{L(locale, "ساعة الاستشارة (بتوقيت القاهرة)", "Consultation time (Cairo time)")}
+        <input type="time" className="input mt-1" value={t} onChange={(e) => setT(e.target.value)} /></label>
+      <label className="block text-sm">{L(locale, "رابط زووم", "Zoom link")}
+        <input className="input mt-1" dir="ltr" placeholder="https://zoom.us/j/…" value={v} onChange={(e) => setV(e.target.value)} /></label>
+      {view}{ok && <p className="text-xs text-ok">{L(locale, "تم الحفظ وإرسال الموعد للمريض بالبريد.", "Saved and emailed to the patient.")}</p>}
+      <button className="btn btn-primary btn-sm" disabled={pending || !t} onClick={() => run(() => setOnlineAppointmentAction(bookingId, t, v))}>{L(locale, "حفظ وإرسال للمريض", "Save and send to patient")}</button>
     </div>
   );
 }

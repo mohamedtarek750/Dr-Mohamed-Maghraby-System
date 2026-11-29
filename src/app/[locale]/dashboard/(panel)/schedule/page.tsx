@@ -54,7 +54,7 @@ export default async function Schedule({ params, searchParams }: { params: Promi
           <ul className="divide-y divide-line text-sm">
             {upcoming.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <span>{fmtShortDate(s.date, locale)} · {fmtTime12(s.startTime, locale)} {occ && <span className="text-muted">({s.takenRegular}/{s.capacityRegular} · {s.takenUrgent}/{s.capacityUrgent})</span>}</span>
+                <span>{fmtShortDate(s.date, locale)} · {branch.isOnline ? L(locale, "مرن", "flexible") : fmtTime12(s.startTime, locale)} {occ && <span className="text-muted">({s.takenRegular}/{s.capacityRegular} · {s.takenUrgent}/{s.capacityUrgent})</span>}</span>
                 <CapacityOverride sessionId={s.id} r={s.capacityRegular} u={s.capacityUrgent} />
               </li>
             ))}

@@ -32,7 +32,7 @@ export default async function Transfers({ params, searchParams }: { params: Prom
                 <div>
                   <Link href={`/dashboard/bookings/${b.id}`} className="font-mono font-bold text-crimson" dir="ltr">{b.code}</Link>
                   <p className="font-semibold">{p.fullName} {p.age != null && <span className="text-sm text-muted">· {p.age}</span>}</p>
-                  <p className="text-sm text-ink-soft">{locale === "en" ? br.nameEn : br.nameAr} · {fmtShortDate(s.date, locale)} · {fmtTime12(s.startTime, locale)} · {b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</p>
+                  <p className="text-sm text-ink-soft">{locale === "en" ? br.nameEn : br.nameAr} · {fmtShortDate(s.date, locale)} · {br.isOnline ? L(locale, "أونلاين", "online") + (b.appointmentTime ? ` ${fmtTime12(b.appointmentTime, locale)}` : "") : fmtTime12(s.startTime, locale)} · {b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</p>
                   {v.perms.has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}</p>}
                 </div>
                 <p className="text-xl font-bold">{money(b.price - b.amountPaid, locale)}</p>

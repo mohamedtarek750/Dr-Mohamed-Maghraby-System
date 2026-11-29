@@ -27,7 +27,6 @@ export function clinicJsonLd(c: Clinic, locale: string) {
     url: `${base}${en ? "/en" : ""}/branches/${b.slug}`,
     medicalSpecialty: ["Neurologic", "Psychiatric"],
     openingHoursSpecification: b.periods.map((p) => ({ "@type": "OpeningHoursSpecification", dayOfWeek: DAY[p.weekday], opens: p.startTime, closes: p.endTime })),
-    priceRange: `${Math.min(...[b.prices.regular, b.prices.urgent].filter(Boolean))}-${Math.max(b.prices.regular, b.prices.urgent)} EGP`,
     employee: { "@id": `${base}/#physician` },
   }));
   return {

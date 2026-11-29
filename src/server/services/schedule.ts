@@ -59,6 +59,17 @@ export async function ensureSessions(from: string, to: string, branchIds?: strin
   for (let i = 0; i < values.length; i += 200) {
     await tx.insert(schema.sessions).values(values.slice(i, i + 200)).onConflictDoNothing();
   }
+  // Reconcile: upcoming periods that no longer match the weekly schedule or a one-off period are removed
+  // (only when nobody booked them; booked ones stay visible to staff so they can be moved or cancelled).
+  const wanted = new Set(values.map((v) => `${v.branchId}|${v.date}|${v.startTime}`));
+  const existing = await tx.select({ id: schema.sessions.id, branchId: schema.sessions.branchId, date: schema.sessions.date, startTime: schema.sessions.startTime })
+    .from(schema.sessions)
+    .where(and(inArray(schema.sessions.branchId, ids), gte(schema.sessions.date, from), lte(schema.sessions.date, to), eq(schema.sessions.status, "open"), gte(schema.sessions.startsAt, new Date())));
+  const stale = existing.filter((x) => !wanted.has(`${x.branchId}|${x.date}|${x.startTime}`)).map((x) => x.id);
+  if (stale.length) {
+    await tx.execute(sql`delete from sessions s where s.id in (${sql.join(stale.map((x) => sql`${x}`), sql`, `)})
+      and not exists (select 1 from bookings b where b.session_id = s.id or b.pending_session_id = s.id)`);
+  }
 }
 
 export type SessionWithCounts = Session & { takenRegular: number; takenUrgent: number };

@@ -1,3 +1,4 @@
+import { whenLabel } from "@/lib/when";
 import { notFound } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
@@ -8,7 +9,7 @@ import { getClinic } from "@/server/services/clinic";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
 import { Section } from "@/components/dash/kit";
-import { NotesEditor, MeetingLinkEditor, StaffCancel, StaffReschedule, RecordPayment, TransferActions, CallRow, DocViewerButton, RefundControls } from "@/components/dash/booking-actions";
+import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, StaffReschedule, RecordPayment, TransferActions, CallRow, DocViewerButton, RefundControls } from "@/components/dash/booking-actions";
 import { L, money } from "@/lib/l";
 import { audit } from "@/server/lib/audit";
 
@@ -31,7 +32,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="font-mono text-2xl font-bold" dir="ltr">{b.code}</p>
-          <p className="text-ink-soft">{locale === "en" ? br.nameEn : br.nameAr} · {fmtDate(s.date, locale)} · {fmtTime12(s.startTime, locale)} – {fmtTime12(s.endTime, locale)}</p>
+          <p className="text-ink-soft">{locale === "en" ? br.nameEn : br.nameAr} · {fmtDate(s.date, locale)} · {whenLabel(locale, br, s, b)}</p>
         </div>
         <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
       </div>
@@ -66,9 +67,9 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
           </Section>
         )}
         {br.isOnline && has("bookings.set_meeting_link") && (
-          <Section title={L(locale, "رابط زووم", "Zoom link")}>
-            <MeetingLinkEditor bookingId={b.id} link={b.meetingLink ?? s.meetingLink ?? ""} />
-            <p className="mt-1 text-xs text-muted">{L(locale, "يظهر للمريض فقط بعد تأكيد الحجز.", "Shown to the patient only once the booking is confirmed.")}</p>
+          <Section title={L(locale, "موعد الاستشارة الأونلاين", "Online consultation time")}>
+            <p className="mb-2 text-xs text-muted">{L(locale, "الاستشارة الأونلاين بدون مواعيد ثابتة: حدّد الساعة بالتنسيق مع الدكتور والمريض. يظهر الرابط للمريض فقط بعد تأكيد الحجز.", "Online consultations have no fixed hours: set the time with the doctor and the patient. The link is shown to the patient only once the booking is confirmed.")}</p>
+            <OnlineAppointmentEditor bookingId={b.id} time={b.appointmentTime ?? ""} link={b.meetingLink ?? s.meetingLink ?? ""} />
           </Section>
         )}
         {has("bookings.edit_notes") && <Section title={L(locale, "ملاحظات داخلية", "Internal notes")}><NotesEditor bookingId={b.id} notes={b.internalNotes ?? ""} /></Section>}

@@ -287,5 +287,11 @@ export async function overview(today: string) {
   const [{ n: awaiting }] = (await db.execute(sql`select count(*)::int as n from bookings where status = 'awaiting_transfer' and hold_expires_at > now()`)) as unknown as { n: number }[];
   const [{ n: refundsPending }] = (await db.execute(sql`select count(*)::int as n from refunds where status in ('requested','approved')`)) as unknown as { n: number }[];
   const alerts = await db.select().from(schema.staffAlerts).where(sql`${schema.staffAlerts.resolvedAt} is null`).orderBy(desc(schema.staffAlerts.createdAt)).limit(20);
-  return { sessions, awaiting, refundsPending, alerts };
+  const onlineToSchedule = await db.select({ id: schema.bookings.id, code: schema.bookings.code, date: schema.sessions.date, name: schema.patientProfiles.fullName })
+    .from(schema.bookings).innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(and(eq(schema.branches.isOnline, true), eq(schema.bookings.status, "confirmed"), sql`${schema.bookings.appointmentTime} is null`, gte(schema.sessions.endsAt, new Date())))
+    .orderBy(asc(schema.sessions.date)).limit(50);
+  return { sessions, awaiting, refundsPending, alerts, onlineToSchedule };
 }

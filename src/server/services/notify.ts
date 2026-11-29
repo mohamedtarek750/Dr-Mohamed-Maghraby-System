@@ -1,3 +1,4 @@
+import { whenLabel } from "@/lib/when";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db";
 import { sendEmail } from "../providers/email";
@@ -33,7 +34,7 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
   const [sa, se] = SUBJECTS[kind];
   const lines = (l: "ar" | "en") => {
     const name = l === "ar" ? br.nameAr : br.nameEn;
-    const when = `${fmtDate(s.date, l)} — ${fmtTime12(s.startTime, l)} – ${fmtTime12(s.endTime, l)}`;
+    const when = `${fmtDate(s.date, l)} — ${whenLabel(l, br, s, b)}`;
     const out = [
       l === "ar" ? `رقم الحجز: ${b.code}` : `Booking code: ${b.code}`,
       l === "ar" ? `المكان: ${name}` : `Place: ${name}`,
@@ -71,7 +72,7 @@ export async function notifyStaff(bookingId: string, kind: "paid" | "awaiting_tr
   for (const u of staff) if (u.active && (await permissionsOf(u)).has("bookings.confirm_transfer")) to.push(u.email);
   if (!to.length) return;
   const { b, s, br, p } = row;
-  const when = `${fmtDate(s.date, "ar")} — ${fmtTime12(s.startTime, "ar")} – ${fmtTime12(s.endTime, "ar")}`;
+  const when = `${fmtDate(s.date, "ar")} — ${whenLabel("ar", br, s, b)}`;
   const subj = kind === "paid" ? `حجز جديد مدفوع — ${b.code}` : kind === "awaiting_transfer" ? `حجز جديد ينتظر تأكيد التحويل — ${b.code}` : `تم رفع إيصال تحويل — ${b.code}`;
   const status = kind === "paid" ? `تم الدفع أونلاين (${b.amountPaid} جنيه).` : `لم يُدفع بعد — المريض اختار التحويل (إنستاباي / فودافون كاش) بمبلغ ${b.price - b.amountPaid} جنيه.`;
   const lines = [

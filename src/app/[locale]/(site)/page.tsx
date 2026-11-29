@@ -8,7 +8,7 @@ import { BranchCard, daysText } from "@/components/branch-card";
 import { Reveal, Stagger } from "@/components/motion";
 import { JsonLd, pageMeta } from "@/lib/seo";
 import { clinicJsonLd } from "@/lib/jsonld";
-import { L, money } from "@/lib/l";
+import { L } from "@/lib/l";
 import { fmtDate } from "@/server/lib/time";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
@@ -28,13 +28,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
   const content = await getContent(["home.hero"]);
   const en = locale === "en";
   const hero = content["home.hero"];
-  const glance = c.branches.map((b) => {
-    const name = en ? b.nameEn : b.nameAr;
-    const prices = b.prices.urgentOffered
-      ? L(locale, `${money(b.prices.regular, locale)} للكشف العادي و${money(b.prices.urgent, locale)} للمستعجل`, `${money(b.prices.regular, locale)} regular, ${money(b.prices.urgent, locale)} urgent`)
-      : money(b.prices.regular, locale);
-    return `${name}: ${daysText(b, locale)} — ${prices}.`;
-  });
+  const glance = c.branches.map((b) => `${en ? b.nameEn : b.nameAr}: ${daysText(b, locale)}.`);
   return (
     <>
       <JsonLd data={clinicJsonLd(c, locale)} />
@@ -70,7 +64,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
               `${c.identity.doctorEn} is a doctor specialising in neurology and psychiatry. He sees patients at two clinics in Cairo and Giza and offers online consultations on Zoom inside and outside Egypt.`)}</p>
             {glance.map((g) => <p key={g}>{g}</p>)}
             <p>{L(locale,
-              `للحجز: اضغط «احجز الآن» واختر العيادة واليوم والفترة ثم ادفع أونلاين أو بتحويل إنستاباي أو فودافون كاش. للاستفسار: ${c.contact.numbers.join("، ")} (واتساب)، يوميًا من ${c.contact.open} إلى ${c.contact.close}.`,
+              `للحجز: اضغط «احجز الآن» واختر العيادة واليوم ثم أكمل الحجز وادفع أونلاين أو بتحويل إنستاباي أو فودافون كاش. للاستفسار: ${c.contact.numbers.join("، ")} (واتساب)، يوميًا من ${c.contact.open} إلى ${c.contact.close}.`,
               `To book: tap “Book now”, choose the clinic, day and period, then pay online or by InstaPay or Vodafone Cash transfer. Enquiries: ${c.contact.numbers.join(", ")} (WhatsApp), every day ${c.contact.open}–${c.contact.close}.`)}</p>
           </div>
           <p className="mt-2 text-xs text-muted">{L(locale, "آخر تحديث", "Last updated")}: {fmtDate(new Date(), locale)}</p>
@@ -78,7 +72,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
       </section>
 
       <section className="mx-auto max-w-6xl px-4 pb-6" aria-labelledby="br">
-        <h2 id="br" className="text-2xl font-bold">{L(locale, "العيادات والأسعار", "Clinics and prices")}</h2>
+        <h2 id="br" className="text-2xl font-bold">{L(locale, "العيادات", "Clinics")}</h2>
         <Stagger className="mt-5 grid gap-4 md:grid-cols-3">
           {c.branches.map((b) => <BranchCard key={b.id} b={b} locale={locale} />)}
         </Stagger>

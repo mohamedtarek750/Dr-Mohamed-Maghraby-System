@@ -1,4 +1,5 @@
 import { setRequestLocale } from "next-intl/server";
+import { whenLabel } from "@/lib/when";
 import { Link } from "@/i18n/navigation";
 import { requirePatient } from "@/server/web/current";
 import { patientBookings } from "@/server/services/views";
@@ -21,7 +22,7 @@ export default async function MyBookings({ params }: { params: Promise<{ locale:
       <Link href={`/account/bookings/${r.b.id}`} className="card flex items-center justify-between gap-3 p-4 hover:border-crimson">
         <div>
           <p className="font-bold">{fmtDate(r.s.date, locale)}</p>
-          <p className="text-sm text-ink-soft">{fmtTime12(r.s.startTime, locale)} – {fmtTime12(r.s.endTime, locale)} · {locale === "en" ? r.br.nameEn : r.br.nameAr}</p>
+          <p className="text-sm text-ink-soft">{whenLabel(locale, r.br, r.s, r.b)} · {locale === "en" ? r.br.nameEn : r.br.nameAr}</p>
           <p className="mt-1 text-xs text-muted">{r.p.fullName} · {r.b.code} · {money(r.b.price, locale)}</p>
         </div>
         <span className={`chip ${STATUS[st]?.[2] ?? ""}`}>{STATUS[st]?.[locale === "en" ? 1 : 0] ?? st}</span>

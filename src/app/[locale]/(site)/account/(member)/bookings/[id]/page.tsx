@@ -1,3 +1,4 @@
+import { whenLabel } from "@/lib/when";
 import { notFound } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
 import { CalendarPlus, MapPin } from "lucide-react";
@@ -37,7 +38,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   const waMsg = [
     `السلام عليكم، أرغب في تأكيد حجز بالتحويل.`,
     `رقم الحجز: ${b.code}`, `اسم المريض: ${p.fullName}`, `السن: ${p.age ?? "-"}`, `الفرع: ${br.nameAr}`,
-    `اليوم: ${fmtDate(s.date, "ar")}`, `الفترة: ${fmtTime12(s.startTime, "ar")} – ${fmtTime12(s.endTime, "ar")}`,
+    `اليوم: ${fmtDate(s.date, "ar")}`, `الموعد: ${whenLabel("ar", br, s, b)}`,
     `نوع الكشف: ${b.visitType === "urgent" ? "كشف مستعجل" : "كشف عادي"}`, `المبلغ: ${b.price - b.amountPaid} جنيه`, `مرفق صورة التحويل.`,
   ].join("\n");
   const link = b.meetingLink || s.meetingLink;
@@ -60,7 +61,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         </div>
         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
           <div><dt className="text-muted">{L(locale, "المكان", "Place")}</dt><dd className="font-semibold">{en ? br.nameEn : br.nameAr}</dd><dd className="text-ink-soft">{en ? br.addressEn : br.addressAr}</dd></div>
-          <div><dt className="text-muted">{L(locale, "الموعد", "When")}</dt><dd className="font-semibold">{fmtDate(s.date, locale)}</dd><dd className="text-ink-soft">{fmtTime12(s.startTime, locale)} – {fmtTime12(s.endTime, locale)} {br.isOnline && L(locale, "(بتوقيت القاهرة)", "(Cairo time)")}</dd></div>
+          <div><dt className="text-muted">{L(locale, "الموعد", "When")}</dt><dd className="font-semibold">{fmtDate(s.date, locale)}</dd><dd className="text-ink-soft">{whenLabel(locale, br, s, b)}</dd></div>
           <div><dt className="text-muted">{L(locale, "المريض", "Patient")}</dt><dd className="font-semibold">{p.fullName}</dd></div>
           <div><dt className="text-muted">{L(locale, "نوع الكشف", "Visit type")}</dt><dd className="font-semibold">{visit} · {money(b.price, locale)}</dd></div>
         </dl>

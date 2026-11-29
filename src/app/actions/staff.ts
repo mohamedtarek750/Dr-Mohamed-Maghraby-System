@@ -122,6 +122,18 @@ export async function setMeetingLinkAction(bookingId: string, link: string) {
     if (url) await notifyBooking(bookingId, "meeting_link");
   });
 }
+/** Online consultations have no fixed hours: booking staff set the exact time (and the Zoom link) per booking. */
+export async function setOnlineAppointmentAction(bookingId: string, time: string, link: string) {
+  return act(async () => {
+    const a = await staff("bookings.set_meeting_link");
+    const t = time ? z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).parse(time) : null;
+    const url = link ? z.string().url().max(500).parse(link) : null;
+    await db.update(schema.bookings).set({ appointmentTime: t, meetingLink: url }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
+    await db.insert(schema.bookingEvents).values({ bookingId, type: "online_appointment_set", data: { time: t, link: !!url }, actorId: a.id });
+    await audit(a.id, "booking.online_appointment", "booking", bookingId, { time: t });
+    if (t) await notifyBooking(bookingId, "meeting_link");
+  });
+}
 export async function setSessionLinkAction(sessionId: string, link: string) {
   return act(async () => {
     const a = await staff("bookings.set_meeting_link");

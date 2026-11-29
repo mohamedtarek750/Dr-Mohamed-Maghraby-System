@@ -7,8 +7,8 @@ import { fmtDate } from "@/server/lib/time";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
-  return pageMeta(locale, "/prices", L(locale, "أسعار الكشف وطرق الدفع – د. محمد مغربي", "Visit prices and payment methods – Dr. Mohamed Maghraby"),
-    L(locale, "أسعار الكشف العادي والمستعجل في كل فرع، وطرق الدفع المتاحة وخطوات التحويل بإنستاباي وفودافون كاش.", "Regular and urgent visit prices at each clinic, accepted payment methods and InstaPay / Vodafone Cash transfer steps."));
+  return pageMeta(locale, "/prices", L(locale, "طرق الدفع – د. محمد مغربي", "Payment methods – Dr. Mohamed Maghraby"),
+    L(locale, "طرق الدفع المتاحة وخطوات التحويل بإنستاباي وفودافون كاش.", "Accepted payment methods and InstaPay / Vodafone Cash transfer steps."));
 }
 
 export default async function Prices({ params }: { params: Promise<{ locale: string }> }) {
@@ -19,20 +19,8 @@ export default async function Prices({ params }: { params: Promise<{ locale: str
   const en = locale === "en";
   return (
     <div className="mx-auto max-w-4xl px-4 py-12">
-      <h1 className="text-3xl font-bold">{L(locale, "الأسعار وطرق الدفع", "Prices and payment methods")}</h1>
-      <p className="mt-2 text-xs text-muted">{L(locale, "آخر تحديث", "Last updated")}: {fmtDate(new Date(), locale)} — {L(locale, "تُعرض من النظام مباشرة.", "Shown directly from the system.")}</p>
-      <div className="card mt-6 overflow-x-auto">
-        <table className="table">
-          <thead><tr><th>{L(locale, "الفرع", "Clinic")}</th><th>{L(locale, "كشف عادي", "Regular")}</th><th>{L(locale, "كشف مستعجل", "Urgent")}</th></tr></thead>
-          <tbody>
-            {c.branches.map((b) => (
-              <tr key={b.id}><td className="font-semibold">{en ? b.nameEn : b.nameAr}</td><td>{money(b.prices.regular, locale)}</td><td>{b.prices.urgentOffered ? money(b.prices.urgent, locale) : L(locale, "غير متاح", "Not offered")}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="mt-3 text-sm text-ink-soft">{L(locale, "سعر المتابعة مثل سعر الكشف الأول. السعر المطبق هو السعر وقت الحجز. جميع الأسعار بالجنيه المصري.", "A follow-up costs the same as a first visit. The price applied is the price at the time of booking. All prices are in Egyptian pounds.")}</p>
-
+      <h1 className="text-3xl font-bold">{L(locale, "طرق الدفع", "Payment methods")}</h1>
+            <p className="mt-4 text-ink-soft">{L(locale, "يظهر سعر الكشف أثناء خطوات الحجز بعد اختيار العيادة ونوع الكشف، قبل الدفع.", "The visit price is shown during booking, after you choose the clinic and visit type, before you pay.")}</p>
       <h2 className="mt-10 text-xl font-bold">{L(locale, "طرق الدفع المتاحة", "Accepted payment methods")}</h2>
       <ul className="mt-3 grid gap-2 sm:grid-cols-2">
         {methods.map((m) => <li key={m.key} className="card px-4 py-3 text-sm">{en ? m.nameEn : m.nameAr}{m.onlineOnly && <span className="text-muted"> — {L(locale, "للاستشارات الأونلاين فقط", "online consultations only")}</span>}</li>)}

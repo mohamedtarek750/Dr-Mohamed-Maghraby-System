@@ -5,6 +5,9 @@ import { DEFAULTS } from "../services/settings";
 import { CONTENT_DEFAULTS } from "./content-defaults";
 import { hashPassword } from "../lib/crypto";
 
+export const ONLINE_START = "23:00";
+export const ONLINE_END = "23:59";
+
 const BRANCHES = [
   {
     slug: "mohandessin",
@@ -38,7 +41,8 @@ const BRANCHES = [
     addressAr: "متاحة داخل مصر وخارجها", addressEn: "Available inside and outside Egypt",
     landmarksAr: "", landmarksEn: "", mapUrl: null,
     isOnline: true, sort: 3,
-    days: [4, 5], periods: [["13:00", "15:00"], ["18:00", "20:00"]],
+    // online: no fixed hours — one flexible slot per day; booking staff set the exact time afterwards
+    days: [6, 0, 1, 2, 3], periods: [[ONLINE_START, ONLINE_END]],
     prices: { regular: 5000, urgent: 0 }, urgentOffered: false, cap: [13, 0],
   },
 ];
@@ -121,6 +125,48 @@ export async function seed() {
 
   for (const [key, value] of Object.entries(DEFAULTS)) {
     await db.insert(schema.settings).values({ key, value }).onConflictDoNothing();
+  }
+  // migrate the online consultation from fixed Thu/Fri periods to a flexible daily slot (Sat–Wed)
+  {
+    const [online] = await db.select().from(schema.branches).where(eq(schema.branches.slug, "online"));
+    if (online) {
+      const tpls = await db.select().from(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.branchId, online.id));
+      const isOldDefault = tpls.length > 0 && tpls.every((t) => (t.weekday === 4 || t.weekday === 5) && ["13:00", "18:00"].includes(t.startTime));
+      if (isOldDefault) {
+        for (const t of tpls) {
+          const sess = await db.select().from(schema.sessions).where(eq(schema.sessions.templateId, t.id));
+          for (const x of sess) {
+            const [has] = await db.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, x.id)).limit(1);
+            if (!has) await db.delete(schema.sessions).where(eq(schema.sessions.id, x.id));
+          }
+          const [left] = await db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.templateId, t.id)).limit(1);
+          if (left) await db.update(schema.scheduleTemplates).set({ active: false }).where(eq(schema.scheduleTemplates.id, t.id));
+          else await db.delete(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, t.id));
+        }
+        for (const d of [6, 0, 1, 2, 3]) {
+          await db.insert(schema.scheduleTemplates).values({ branchId: online.id, weekday: d, startTime: ONLINE_START, endTime: ONLINE_END, capacityRegular: 13, capacityUrgent: 0 });
+        }
+        console.log("online consultation moved to a flexible daily slot (Sat–Wed)");
+      }
+    }
+  }
+  // remove the reference to the (now removed) public price list from the default FAQ text
+  {
+    const [faq] = await db.select().from(schema.contentBlocks).where(eq(schema.contentBlocks.key, "faq"));
+    const oldOnlineAr = "ج: نعم، الاستشارة الأونلاين عبر زووم متاحة داخل مصر وخارجها، وتُعرض المواعيد بتوقيت القاهرة وبتوقيت جهازك.";
+    const oldOnlineEn = "A: Yes. Online consultations are held on Zoom inside and outside Egypt. Times are shown in Cairo time and in your device's time.";
+    if (faq && (faq.ar.includes(oldOnlineAr) || faq.en.includes(oldOnlineEn))) {
+      faq.ar = faq.ar.replace(oldOnlineAr, "ج: نعم، الاستشارة الأونلاين عبر زووم متاحة داخل مصر وخارجها من السبت إلى الأربعاء. تختار اليوم المناسب، ثم يتواصل معك فريق العيادة لتحديد الساعة بالتنسيق مع الدكتور.");
+      faq.en = faq.en.replace(oldOnlineEn, "A: Yes. Online consultations are held on Zoom inside and outside Egypt, Saturday to Wednesday. You choose the day, then the clinic team contacts you to set the exact time with the doctor.");
+      await db.update(schema.contentBlocks).set({ ar: faq.ar, en: faq.en, updatedAt: new Date() }).where(eq(schema.contentBlocks.key, "faq"));
+    }
+    if (faq && faq.ar.includes("معروضة دائمًا في صفحة الأسعار")) {
+      await db.update(schema.contentBlocks).set({
+        ar: faq.ar.replace(/س: ما سعر الكشف[?؟]\nج: [^\n]*\n\n/, ""),
+        en: faq.en.replace(/Q: How much is a visit\?\nA: [^\n]*\n\n/, ""),
+        updatedAt: new Date(),
+      }).where(eq(schema.contentBlocks.key, "faq"));
+    }
   }
   // add social links to an existing identity row (keeps any value the doctor already edited)
   {

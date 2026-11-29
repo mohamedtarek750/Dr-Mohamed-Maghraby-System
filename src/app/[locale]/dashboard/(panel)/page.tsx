@@ -1,3 +1,4 @@
+import { whenLabel } from "@/lib/when";
 import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
@@ -27,6 +28,15 @@ export default async function Overview({ params, searchParams }: { params: Promi
         {v.perms.has("bookings.confirm_transfer") && <Link href="/dashboard/transfers" className="card p-4 hover:border-crimson"><p className="text-sm text-muted">{L(locale, "في انتظار التحويل", "Waiting for transfer")}</p><p className="text-3xl font-bold">{o.awaiting}</p></Link>}
         {v.perms.has("payments.refund") && <Link href="/dashboard/refunds" className="card p-4 hover:border-crimson"><p className="text-sm text-muted">{L(locale, "استرداد ينتظر الموافقة", "Refunds waiting")}</p><p className="text-3xl font-bold">{o.refundsPending}</p></Link>}
       </div>
+      {v.perms.has("bookings.set_meeting_link") && o.onlineToSchedule.length > 0 && (
+        <Section title={L(locale, `استشارات أونلاين تحتاج تحديد موعد (${o.onlineToSchedule.length})`, `Online consultations waiting for a time (${o.onlineToSchedule.length})`)}>
+          <ul className="space-y-1 text-sm">
+            {o.onlineToSchedule.map((x) => (
+              <li key={x.id}><Link href={`/dashboard/bookings/${x.id}`} className="flex justify-between gap-2 rounded-lg bg-warn-soft p-2 text-warn hover:underline"><span>{x.name} · <span dir="ltr">{x.code}</span></span><span>{fmtShortDate(x.date, locale)}</span></Link></li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {v.perms.has("bookings.view") && o.alerts.length > 0 && (
         <Section title={L(locale, "تنبيهات تحتاج متابعة", "Alerts needing attention")}>
           <ul className="space-y-2 text-sm">
@@ -46,7 +56,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
               const br = c.branches.find((b) => b.id === s.branchId);
               return (
                 <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
-                  <span><b>{locale === "en" ? br?.nameEn : br?.nameAr}</b> · {fmtTime12(s.startTime, locale)} – {fmtTime12(s.endTime, locale)}</span>
+                  <span><b>{locale === "en" ? br?.nameEn : br?.nameAr}</b> · {br?.isOnline ? L(locale, "أونلاين — مواعيد مرنة", "Online — flexible") : whenLabel(locale, { isOnline: false }, s)}</span>
                   <span className="flex gap-2">
                     <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "عادي", "Regular")} />
                     {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "مستعجل", "Urgent")} />}

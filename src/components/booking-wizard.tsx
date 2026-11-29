@@ -104,7 +104,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
         ))}
       </ol>
       <div className="mb-5 flex items-center gap-3">
-        {idx > 0 && <button type="button" onClick={() => go(STEPS[idx - 1])} className="btn btn-ghost btn-sm px-2" aria-label={L(locale, "رجوع", "Back")}><ChevronLeft size={20} className="rtl-flip" /></button>}
+        {idx > 0 && <button type="button" onClick={() => go(step === "patient" && branch?.isOnline ? "date" : STEPS[idx - 1])} className="btn btn-ghost btn-sm px-2" aria-label={L(locale, "رجوع", "Back")}><ChevronLeft size={20} className="rtl-flip" /></button>}
         <div>
           <p className="text-xs font-semibold text-muted">{L(locale, `الخطوة ${idx + 1} من ${STEPS.length}`, `Step ${idx + 1} of ${STEPS.length}`)}</p>
           <h1 className="text-2xl font-bold">{stepTitle[step]}</h1>
@@ -124,7 +124,6 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                   <span className="mt-1 block text-sm text-ink-soft">{en ? b.addressEn : b.addressAr}</span>
                   <span className="mt-1 block text-sm text-muted">{b.daysText}</span>
                   <span className="mt-2 flex flex-wrap gap-2 text-sm">
-                    <span className="chip bg-paper">{L(locale, "سعر الكشف", "Visit price")}: {money(b.prices.regular, locale)}</span>
                   </span>
                 </span>
               </button>
@@ -146,7 +145,11 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                     const full = info.state === "full" || info.periods.every((p) => p.state === "closed" || p.state === "full");
                     return (
                       <motion.button key={d} type="button" whileTap={{ scale: 0.96 }} disabled={full} aria-disabled={full}
-                        onClick={() => { setDate(d); setPeriod(null); go("period"); }}
+                        onClick={() => {
+                          setDate(d); setPeriod(null);
+                          const only = info.periods.filter((p) => p.state === "available");
+                          if (branch?.isOnline && only.length) { setPeriod(only[0]); setVisitType("regular"); setFullHint(null); go("patient"); } else go("period");
+                        }}
                         className={cn("rounded-xl border p-3 text-center", full ? "cursor-not-allowed border-line bg-line/60 text-muted line-through" : "border-ok/30 bg-ok-soft text-ink hover:border-ok", date === d && "ring-2 ring-crimson")}>
                         <span className="block text-xs">{dayLabel(d, locale, { weekday: "long" })}</span>
                         <span className="block text-lg font-bold">{dayLabel(d, locale, { day: "numeric" })}</span>
@@ -191,7 +194,6 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                     </div>
                   </Alert>
                 )}
-                {!fullHint && <p className="text-sm">{L(locale, "كشف عادي", "Regular visit")} — <b>{money(branch!.prices.regular, locale)}</b></p>}
                 {!fullHint && <button type="button" className="btn btn-primary w-full" onClick={() => go("patient")}>{L(locale, "التالي", "Next")}</button>}
               </div>
             )}
@@ -209,7 +211,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
               {[
                 [L(locale, "العيادة", "Clinic"), en ? branch.nameEn : branch.nameAr],
                 [L(locale, "اليوم", "Day"), dayLabel(date!, locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
-                [L(locale, "الفترة", "Period"), `${fmtT(period.startTime, locale)} – ${fmtT(period.endTime, locale)}`],
+                [L(locale, "الفترة", "Period"), branch.isOnline ? L(locale, "يحدد فريق العيادة الساعة بالتنسيق معك بعد الحجز", "The clinic team will arrange the time with you after booking") : `${fmtT(period.startTime, locale)} – ${fmtT(period.endTime, locale)}`],
                 [L(locale, "نوع الكشف", "Visit type"), visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")],
                 [L(locale, "المريض", "Patient"), patient.fullName],
                 [L(locale, "السعر", "Price"), money(price, locale)],

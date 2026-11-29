@@ -206,6 +206,7 @@ export const bookings = pgTable("bookings", {
   callNote: text("call_note"),
   internalNotes: text("internal_notes"),
   meetingLink: text("meeting_link"),
+  appointmentTime: text("appointment_time"), // HH:MM Cairo, set by staff for online consultations
   overbooked: boolean("overbooked").notNull().default(false),
   // pending reschedule with a price difference
   pendingSessionId: uuid("pending_session_id"),
