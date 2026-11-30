@@ -89,6 +89,7 @@
     "name_three_parts": "Enter the patient's full name (at least three parts).",
     "invalid_input": "Some details are not valid. Please check and try again.",
     "role_in_use": "A role assigned to users cannot be deleted.",
-    "unauthorized": "Please sign in first."
+    "unauthorized": "Please sign in first.",
+    "move_capacity_short": "The new time does not have enough places for everyone booked. Move the extra patients to another time first, or increase the places."
   }
 }

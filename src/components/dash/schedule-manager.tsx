@@ -1,8 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { useRouter } from "@/i18n/navigation";
+import { useErr } from "../ui/form";
 import { useLocale } from "next-intl";
 import { CalendarX, CalendarPlus, Users, Pencil, Trash2, Plus } from "lucide-react";
-import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, useSave, useDirty, fmt12 } from "./ui";
+import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, useSave, useDirty, useToast, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
 import { L, cn } from "@/lib/l";
 
@@ -78,22 +80,68 @@ function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branc
   const locale = useLocale();
   const init = { startTime: tpl?.startTime ?? "13:00", endTime: tpl?.endTime ?? "15:00", capacityRegular: tpl?.capacityRegular ?? 13, capacityUrgent: tpl?.capacityUrgent ?? (urgentOffered ? 2 : 0) };
   const { v, setV, dirty } = useDirty(init);
-  const { save, pending, view } = useSave();
+  const router = useRouter(); const toast = useToast();
+  const [pending, start] = useTransition();
+  const [ask, setAsk] = useState<{ count: number; bookings: { id: string; code: string; name: string; date: string }[] } | null>(null);
+  const [short, setShort] = useState<{ date: string; regular: number; urgent: number }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const err = useErr();
   const bad = v.endTime <= v.startTime;
+  const submit = (move: boolean) => start(async () => {
+    setError(null); setShort(null);
+    const r = tpl ? await S.updateTemplateAction(tpl.id, { ...v, active: true }, move) : await S.addTemplateAction({ branchId, weekday, ...v });
+    if (r.ok) {
+      const moved = (r.data as { moved?: number } | undefined)?.moved;
+      toast(moved ? L(locale, `تم تغيير الموعد ونقل ${moved} مريض، ووصلهم بريد بالموعد الجديد`, `Changed; ${moved} patients moved and emailed`) : L(locale, "تم الحفظ", "Saved"));
+      router.refresh(); onClose(); return;
+    }
+    const d = (r as { details?: Record<string, unknown> }).details;
+    if (r.error === "affected_bookings" && d?.canMove) { setAsk({ count: Number(d.count), bookings: (d.bookings as { id: string; code: string; name: string; date: string }[]) }); return; }
+    if (r.error === "move_capacity_short") { setShort(d?.short as { date: string; regular: number; urgent: number }[]); return; }
+    setError(r.error);
+  });
   return (
     <Sheet open title={`${tpl ? L(locale, "تعديل فترة", "Edit period") : L(locale, "إضافة فترة", "Add period")} — ${dayName(weekday, locale)}`} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} disabled={bad} onCancel={onClose} onSave={() => save(() => tpl
-        ? S.updateTemplateAction(tpl.id, { ...v, active: true })
-        : S.addTemplateAction({ branchId, weekday, ...v }), onClose)} />}>
-      <div className="grid grid-cols-2 gap-3">
-        <TimeSelect label={L(locale, "تبدأ الساعة", "Starts at")} value={v.startTime} onChange={(x) => setV({ ...v, startTime: x })} />
-        <TimeSelect label={L(locale, "تنتهي الساعة", "Ends at")} value={v.endTime} onChange={(x) => setV({ ...v, endTime: x })} />
-      </div>
-      {bad && <p className="text-sm font-semibold text-err">{L(locale, "وقت النهاية يجب أن يكون بعد وقت البداية.", "The end time must be after the start time.")}</p>}
-      <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.capacityRegular} onChange={(x) => setV({ ...v, capacityRegular: x })} />
-      {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.capacityUrgent} onChange={(x) => setV({ ...v, capacityUrgent: x })} />}
-      {tpl && <p className="text-xs text-muted">{L(locale, "يطبق التغيير على كل الأسابيع القادمة. إذا كان هناك مرضى محجوزون في هذه الفترة وغيّرت الوقت، سيطلب منك النظام نقلهم أو إلغاء حجزهم أولًا.", "Applies to all coming weeks. If patients are booked and you change the time, you will be asked to move or cancel them first.")}</p>}
-      {view}
+      footer={ask ? (
+        <div className="space-y-2">
+          <button type="button" className="btn btn-primary w-full" disabled={pending} onClick={() => submit(true)}>
+            {pending && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+            {L(locale, `نعم، انقل الـ ${ask.count} مريض للموعد الجديد`, `Yes, move all ${ask.count} patients`)}
+          </button>
+          <button type="button" className="btn btn-secondary w-full" onClick={() => { setAsk(null); setShort(null); }}>{L(locale, "رجوع لتعديل الموعد", "Back to editing")}</button>
+        </div>
+      ) : <SaveBar pending={pending} disabled={bad} onCancel={onClose} onSave={() => submit(false)} />}>
+      {!ask && <>
+        <div className="grid grid-cols-2 gap-3">
+          <TimeSelect label={L(locale, "تبدأ الساعة", "Starts at")} value={v.startTime} onChange={(x) => setV({ ...v, startTime: x })} />
+          <TimeSelect label={L(locale, "تنتهي الساعة", "Ends at")} value={v.endTime} onChange={(x) => setV({ ...v, endTime: x })} />
+        </div>
+        {bad && <p className="text-sm font-semibold text-err">{L(locale, "وقت النهاية يجب أن يكون بعد وقت البداية.", "The end time must be after the start time.")}</p>}
+        <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.capacityRegular} onChange={(x) => setV({ ...v, capacityRegular: x })} />
+        {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.capacityUrgent} onChange={(x) => setV({ ...v, capacityUrgent: x })} />}
+        {tpl && <p className="text-xs text-muted">{L(locale, "يطبق التغيير على كل الأسابيع القادمة.", "Applies to all coming weeks.")}</p>}
+      </>}
+      {ask && (
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-warn/30 bg-warn-soft p-4 text-warn">
+            <p className="font-bold">{L(locale, `يوجد ${ask.count} مريض محجوز في هذه الفترة`, `${ask.count} patients are booked in this period`)}</p>
+            <p className="mt-1 text-sm">{L(locale, `هل تريد نقلهم كلهم إلى الموعد الجديد (${fmt12(v.startTime, locale)} – ${fmt12(v.endTime, locale)}) في نفس أيامهم؟ سيصل لكل مريض بريد بالموعد الجديد، وتنبيه ليارا وجنى في النظام وعلى البريد.`, `Move all of them to the new time (${fmt12(v.startTime, locale)} – ${fmt12(v.endTime, locale)}) on the same days? Each patient gets an email, and Yara and Jana get an alert.`)}</p>
+          </div>
+          <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
+            {ask.bookings.map((b) => <li key={b.id} className="flex justify-between gap-2 rounded-lg bg-paper px-3 py-2"><span>{b.name}</span><span className="text-muted">{dateLabel(b.date, locale)}</span></li>)}
+          </ul>
+        </div>
+      )}
+      {short && (
+        <div className="rounded-2xl border border-err/30 bg-err-soft p-4 text-sm text-err">
+          <p className="font-bold">{L(locale, "الموعد الجديد لا يتسع لكل المرضى المحجوزين:", "The new time is too small for everyone booked:")}</p>
+          <ul className="mt-2 list-disc space-y-1 ps-5">
+            {short.map((x) => <li key={x.date}>{dateLabel(x.date, locale)}: {L(locale, `${x.regular + x.urgent} مريض زيادة`, `${x.regular + x.urgent} extra`)}{x.urgent > 0 && L(locale, ` (منهم ${x.urgent} مستعجل)`, ` (${x.urgent} urgent)`)}</li>)}
+          </ul>
+          <p className="mt-2">{L(locale, "انقل المرضى الزيادة لموعد آخر من صفحة الحجوزات أولًا، أو ارجع وزوّد عدد الأماكن.", "Move the extra patients to another time first, or go back and add places.")}</p>
+        </div>
+      )}
+      {error && <p className="text-sm font-semibold text-err">{err(error)}</p>}
     </Sheet>
   );
 }

@@ -7,7 +7,7 @@ import { normalizeEmail } from "../auth/core";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
-import { affectedBookings, futureSessionsOfTemplate, ensureSessions } from "./schedule";
+import { affectedBookings, futureSessionsOfTemplate, ensureSessions, takenSeats } from "./schedule";
 import { cairoDate, cairoToUtc, addDays } from "../lib/time";
 import { getSetting, setSetting, type SettingKey, DEFAULTS } from "./settings";
 import { notifyBooking } from "./notify";
@@ -122,13 +122,20 @@ export async function addTemplate(a: Actor, input: { branchId: string; weekday: 
 }
 
 /** Changing times or removing a period that has bookings requires resolving each booking first. */
-export async function updateTemplate(a: Actor, id: string, input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean }) {
+export async function updateTemplate(a: Actor, id: string, input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean }, opts: { moveBookings?: boolean } = {}) {
   need(a, "schedule.manage");
   const [t] = await db.select().from(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
   if (!t) fail("not_found", 404);
   const timeChanged = t!.startTime !== input.startTime || t!.endTime !== input.endTime;
   const future = await futureSessionsOfTemplate(id);
-  if (timeChanged || !input.active) await guardAffected(future.map((s) => s.id));
+  if (timeChanged && input.active && opts.moveBookings) {
+    const affected = await affectedBookings(future.map((s) => s.id));
+    if (affected.length) return moveTemplateWithBookings(a, t!, input, future, affected);
+  }
+  if (timeChanged || !input.active) {
+    const list = await affectedBookings(future.map((s) => s.id));
+    if (list.length) fail("affected_bookings", 409, { canMove: timeChanged && input.active, count: list.length, bookings: list.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, date: x.session.date, startTime: x.session.startTime })) });
+  }
   await db.transaction(async (tx) => {
     await tx.update(schema.scheduleTemplates).set(input).where(eq(schema.scheduleTemplates.id, id));
     if (timeChanged || !input.active) {
@@ -148,6 +155,88 @@ export async function updateTemplate(a: Actor, id: string, input: { startTime: s
   await audit(a.id, "schedule.template_updated", "template", id, { before: t, after: input });
   const p = await getSetting("policy"); const today = cairoDate();
   await ensureSessions(today, addDays(today, p.bookingWindowDays), [t!.branchId]);
+}
+
+/**
+ * The doctor changes a weekly period's time while patients are booked: everyone moves to the new time on the same date.
+ * Refused (nothing changes) if, on any date, the new period has fewer places than the patients who would move there.
+ */
+async function moveTemplateWithBookings(
+  a: Actor, t: typeof schema.scheduleTemplates.$inferSelect,
+  input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean },
+  future: (typeof schema.sessions.$inferSelect)[],
+  affected: Awaited<ReturnType<typeof affectedBookings>>,
+) {
+  // capacity check per date (including anyone already booked in a period that starts at the new time)
+  const short: { date: string; regular: number; urgent: number }[] = [];
+  for (const s of future) {
+    const here = affected.filter((x) => x.session.id === s.id);
+    if (!here.length) continue;
+    const [existing] = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, s.branchId), eq(schema.sessions.date, s.date), eq(schema.sessions.startTime, input.startTime)));
+    const alreadyR = existing && existing.id !== s.id ? await takenSeats(db, existing.id, "regular") : 0;
+    const alreadyU = existing && existing.id !== s.id ? await takenSeats(db, existing.id, "urgent") : 0;
+    const r = here.filter((x) => x.booking.visitType === "regular").length + alreadyR - input.capacityRegular;
+    const u = here.filter((x) => x.booking.visitType === "urgent").length + alreadyU - input.capacityUrgent;
+    if (r > 0 || u > 0) short.push({ date: s.date, regular: Math.max(0, r), urgent: Math.max(0, u) });
+  }
+  if (short.length) fail("move_capacity_short", 409, { short });
+
+  const moved: { bookingId: string; date: string }[] = [];
+  await db.transaction(async (tx) => {
+    await tx.update(schema.scheduleTemplates).set(input).where(eq(schema.scheduleTemplates.id, t.id));
+    for (const s of future) {
+      const here = affected.filter((x) => x.session.id === s.id);
+      let [target] = await tx.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, s.branchId), eq(schema.sessions.date, s.date), eq(schema.sessions.startTime, input.startTime)));
+      if (target && target.id === s.id) target = undefined as never;
+      if (!target) {
+        [target] = await tx.insert(schema.sessions).values({
+          branchId: s.branchId, date: s.date, startTime: input.startTime, endTime: input.endTime,
+          startsAt: cairoToUtc(s.date, input.startTime), endsAt: cairoToUtc(s.date, input.endTime),
+          capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, templateId: t.id, meetingLink: s.meetingLink,
+        }).returning();
+      }
+      for (const x of here) {
+        await tx.update(schema.bookings).set({ sessionId: target.id, callStatus: "not_called" }).where(eq(schema.bookings.id, x.booking.id));
+        await tx.insert(schema.bookingEvents).values({ bookingId: x.booking.id, type: "moved_by_schedule_change", data: { from: `${s.startTime}-${s.endTime}`, to: `${input.startTime}-${input.endTime}`, date: s.date }, actorId: a.id });
+        moved.push({ bookingId: x.booking.id, date: s.date });
+      }
+      await tx.update(schema.bookings).set({ pendingSessionId: target.id }).where(eq(schema.bookings.pendingSessionId, s.id));
+      const [left] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, s.id)).limit(1);
+      if (left) await tx.update(schema.sessions).set({ status: "cancelled" }).where(eq(schema.sessions.id, s.id));
+      else await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
+    }
+    // future sessions of this period without bookings: drop, they will be recreated at the new time
+    for (const s of future.filter((s) => !affected.some((x) => x.session.id === s.id))) {
+      const [has] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, s.id)).limit(1);
+      if (!has) await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
+    }
+    const [br] = await tx.select().from(schema.branches).where(eq(schema.branches.id, t.branchId));
+    await tx.insert(schema.staffAlerts).values({
+      kind: "schedule_moved",
+      message: `تم تغيير موعد فترة ${br?.nameAr ?? ""} (${t.startTime}–${t.endTime} ← ${input.startTime}–${input.endTime}) ونقل ${moved.length} مريض للموعد الجديد. تم إرسال بريد لكل مريض؛ يُفضّل إبلاغهم على واتساب أيضًا.`,
+    });
+  });
+  await audit(a.id, "schedule.template_moved_with_bookings", "template", t.id, { before: t, after: input, moved: moved.length });
+  for (const m of moved) await notifyBooking(m.bookingId, "schedule_changed", { note: "تم تغيير موعد الفترة بواسطة العيادة، وتم نقل حجزك تلقائيًا للموعد الجديد في نفس اليوم دون أي تكلفة. / The clinic changed this period's time and your booking was moved to the new time on the same day at no cost." });
+  await notifyStaffScheduleMove(moved.map((m) => m.bookingId), `${t.startTime}–${t.endTime}`, `${input.startTime}–${input.endTime}`);
+  const p = await getSetting("policy"); const today = cairoDate();
+  await ensureSessions(today, addDays(today, p.bookingWindowDays), [t.branchId]);
+  return { moved: moved.length };
+}
+
+/** Email to booking & confirmation staff listing the patients whose time changed. */
+async function notifyStaffScheduleMove(bookingIds: string[], from: string, to: string) {
+  if (!bookingIds.length) return;
+  const { permissionsOf } = await import("../auth/core");
+  const rows = await db.select({ code: schema.bookings.code, name: schema.patientProfiles.fullName, phone: schema.patientProfiles.phone, date: schema.sessions.date })
+    .from(schema.bookings).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId)).where(inArray(schema.bookings.id, bookingIds));
+  const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
+  const lines = [`تم تغيير موعد فترة من ${from} إلى ${to}، ونُقل ${rows.length} مريض تلقائيًا:`, "", ...rows.map((r) => `- ${r.date} · ${r.name} · ${r.phone} · ${r.code}`), "", "وصل لكل مريض بريد بالموعد الجديد. يُفضّل التواصل معهم على واتساب للتأكيد.", `${env.appUrl()}/dashboard/calls`];
+  for (const u of staff) {
+    const p = await permissionsOf(u);
+    if (p.has("bookings.confirm_transfer") || p.has("bookings.set_call_status")) await sendEmail({ to: u.email, subject: `تنبيه: تغيير موعد ${rows.length} مريض`, text: lines.join("\n") });
+  }
 }
 
 export async function deleteTemplate(a: Actor, id: string) {
