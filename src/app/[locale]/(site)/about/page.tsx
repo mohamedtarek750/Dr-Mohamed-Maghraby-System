@@ -30,7 +30,7 @@ export default async function About({ params }: { params: Promise<{ locale: stri
         <p className="mt-2 text-ink-soft">{L(locale, "أمراض المخ والأعصاب والطب النفسي", "Neurology and Psychiatry")}</p>
       </Reveal>
       <div className="mt-8 grid gap-8 md:grid-cols-[240px_1fr]">
-        {portrait() ? <Image src="/brand/doctor-portrait.jpg" alt={name} width={240} height={300} className="rounded-2xl object-cover" />
+        {portrait() ? <Image src="/brand/doctor-portrait-v2.jpg" alt={name} width={240} height={300} className="rounded-2xl object-cover" />
           : <div aria-hidden className="h-[280px] rounded-2xl border border-line bg-paper" />}
         <div>
           {bio && <Prose text={locale === "en" ? bio.en : bio.ar} />}

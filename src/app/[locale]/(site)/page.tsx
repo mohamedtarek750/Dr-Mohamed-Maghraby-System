@@ -20,7 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
       "Book with Dr. Mohamed Maghraby, neurology and psychiatry, at the Mohandessin (Gameat El Dowal) and Fifth Settlement (CMC) clinics, or online."));
 }
 
-export const portrait = () => { try { return fs.existsSync(path.join(process.cwd(), "public/brand/doctor-portrait.jpg")); } catch { return false; } };
+export const portrait = () => { try { return fs.existsSync(path.join(process.cwd(), "public/brand/doctor-portrait-v2.jpg")); } catch { return false; } };
 
 export default async function Home({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -46,7 +46,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
           </Reveal>
           <Reveal delay={0.1} className="justify-self-center">
             {portrait() ? (
-              <Image src="/brand/doctor-portrait.jpg" alt={en ? c.identity.doctorEn : c.identity.doctorAr} width={360} height={440} priority className="rounded-3xl object-cover shadow-sm" />
+              <Image src="/brand/doctor-portrait-v2.jpg" alt={en ? c.identity.doctorEn : c.identity.doctorAr} width={360} height={440} priority className="rounded-3xl object-cover shadow-sm" />
             ) : (
               <div aria-hidden className="grid h-[300px] w-[260px] place-items-center rounded-3xl border border-line bg-white text-center text-sm text-muted sm:h-[380px] sm:w-[320px]">
                 <span><span className="mx-auto mb-3 block h-20 w-20 rounded-full bg-blush" />{L(locale, "صورة الدكتور", "Doctor's photo")}</span>
