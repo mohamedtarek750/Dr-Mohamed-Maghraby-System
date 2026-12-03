@@ -8,7 +8,8 @@ import { displayStatus, holdActive } from "@/server/services/bookings";
 import { getClinic } from "@/server/services/clinic";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
-import { Section } from "@/components/dash/kit";
+import { Section, ActionButton } from "@/components/dash/kit";
+import { setNoShowAction } from "@/app/actions/staff";
 import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, StaffReschedule, RecordPayment, TransferActions, CallRow, DocViewerButton, RefundControls } from "@/components/dash/booking-actions";
 import { L, money } from "@/lib/l";
 import { countryName } from "@/lib/countries";
@@ -57,6 +58,9 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
         <Section title={L(locale, "الإجراءات", "Actions")}>
           <div className="flex flex-wrap gap-2">
             {(b.status === "confirmed") && has("bookings.reschedule") && (!started || has("bookings.reschedule_past")) && <StaffReschedule bookingId={b.id} branches={branches} past={started} defaultBranch={br.id} />}
+            {b.status === "confirmed" && started && has("bookings.reschedule") && (b.noShowAt
+              ? <ActionButton action={setNoShowAction.bind(null, b.id, false)}>{L(locale, "إلغاء علامة «لم يحضر»", "Undo “did not come”")}</ActionButton>
+              : <ActionButton action={setNoShowAction.bind(null, b.id, true)} confirmText={L(locale, "تسجيل أن المريض لم يحضر؟", "Mark that the patient did not come?")}>{L(locale, "لم يحضر", "Did not come")}</ActionButton>)}
             {["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status) && !started && has("bookings.cancel") && <StaffCancel bookingId={b.id} />}
           </div>
           {started && b.status === "confirmed" && <p className="mt-2 text-xs text-muted">{L(locale, "الموعد مرّ، لذلك لا يمكن إلغاؤه. لو المريض لم يحضر يمكنك تغيير موعده إلى يوم آخر وسيصله بريد بالموعد الجديد.", "This appointment has passed, so it cannot be cancelled. If the patient did not come, you can move it to another day and they will get an email with the new time.")}</p>}

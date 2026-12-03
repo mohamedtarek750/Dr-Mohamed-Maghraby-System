@@ -149,7 +149,8 @@ export function holdActive(b: Pick<Booking, "status" | "holdExpiresAt">, now = n
   return (b.status === "pending_payment" || b.status === "awaiting_transfer") && !!b.holdExpiresAt && b.holdExpiresAt > now;
 }
 /** Derived (not stored): confirmed bookings whose period has started are "completed". */
-export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt">, startsAt: Date, now = new Date()) {
+export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt"> & { noShowAt?: Date | null }, startsAt: Date, now = new Date()) {
+  if (b.status === "confirmed" && b.noShowAt) return "no_show";
   if (b.status === "confirmed" && startsAt <= now) return "completed";
   if ((b.status === "pending_payment" || b.status === "awaiting_transfer") && b.holdExpiresAt && b.holdExpiresAt <= now) return "expired";
   return b.status;
@@ -330,7 +331,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     }
     const [u] = await tx.update(schema.bookings).set({
       sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient ? 1 : 0),
-      pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null, meetingLink: null, callStatus: "not_called",
+      pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null, meetingLink: null, callStatus: "not_called", noShowAt: null,
     }).where(eq(schema.bookings.id, b.id)).returning();
     await logEvent(tx, b.id, "rescheduled", b.status, b.status, actor.id, { from: b.sessionId, to: tgt.id, reason: target.reason, staffDifference: !actor.isPatient ? diff : undefined });
     if (diff < 0 && policy.refundDifference && actor.isPatient) {
@@ -495,3 +496,17 @@ export async function sweepExpiredHolds() {
 }
 
 export { ServiceError, gt };
+
+/** Mark (or unmark) a confirmed booking whose period has started as "did not come". */
+export async function setNoShow(actor: { id: string; perms: Set<string> }, bookingId: string, noShow: boolean) {
+  if (!actor.perms.has("bookings.reschedule")) fail("forbidden", 403);
+  await db.transaction(async (tx) => {
+    const b = await lockBooking(tx, bookingId);
+    if (b.status !== "confirmed") fail("invalid_status");
+    const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
+    if (s.startsAt > new Date()) fail("not_started_yet");
+    await tx.update(schema.bookings).set({ noShowAt: noShow ? new Date() : null }).where(eq(schema.bookings.id, b.id));
+    await logEvent(tx, b.id, noShow ? "no_show" : "no_show_undone", b.status, b.status, actor.id, {});
+    await audit(actor.id, noShow ? "booking.no_show" : "booking.no_show_undone", "booking", b.id, {}, tx);
+  });
+}

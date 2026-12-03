@@ -94,6 +94,7 @@
     "residence_required": "Choose where you live and your nationality.",
     "passport_required": "Upload your passport photo before paying.",
     "transfer_closed_now": "Transfers are available from 12 PM to 12 AM only. Please pay by card or wallet.",
-    "urgent_only_when_full": "Urgent visits are only available once regular places in this period are full."
+    "urgent_only_when_full": "Urgent visits are only available once regular places in this period are full.",
+    "not_started_yet": "This appointment has not started yet."
   }
 }

@@ -203,6 +203,7 @@ export const bookings = pgTable("bookings", {
   isFollowUp: boolean("is_follow_up").notNull().default(false),
   rescheduleCount: integer("reschedule_count").notNull().default(0),
   callStatus: text("call_status").notNull().default("not_called"),
+  noShowAt: timestamp("no_show_at", { withTimezone: true }),
   callNote: text("call_note"),
   internalNotes: text("internal_notes"),
   meetingLink: text("meeting_link"),

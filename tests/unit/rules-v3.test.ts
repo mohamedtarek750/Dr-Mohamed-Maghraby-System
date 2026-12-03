@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor } from "./helpers";
-import { createManualBooking, cancelByStaff, rescheduleBooking } from "@/server/services/bookings";
+import { createManualBooking, cancelByStaff, rescheduleBooking, setNoShow, displayStatus } from "@/server/services/bookings";
 import { possibleMatches, mergeIntoAccount } from "@/server/services/patients";
 
 describe("rules v3", () => {
@@ -46,5 +46,27 @@ describe("no bookings in the past", () => {
     await expect(createManualBooking(owner, { sessionId: old.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("period_closed");
     const b = await createManualBooking(owner, { sessionId: next.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
     await expect(rescheduleBooking({ ...owner, isPatient: false }, b.id, { sessionId: old.id, visitType: "regular", reason: "x" })).rejects.toThrow("period_closed");
+  });
+});
+
+describe("did not come", () => {
+  beforeEach(resetDb);
+  it("marks a started booking, shows it and clears it when moved", async () => {
+    const yara = await staffActor("booking_staff");
+    const jana = await staffActor("confirmation_staff");
+    const now = await makeSession("mohandessin", -1);
+    const later = await makeSession("mohandessin", 2);
+    const next = await makeSession("mohandessin", 72);
+    const { patient } = await makePatient();
+    const f = await createManualBooking(yara, { sessionId: later.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await expect(setNoShow(yara, f.id, true)).rejects.toThrow("not_started_yet");
+    const b = await createManualBooking(yara, { sessionId: now.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await expect(setNoShow(jana, b.id, true)).rejects.toThrow("forbidden");
+    await setNoShow(yara, b.id, true);
+    let [row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(displayStatus(row, now.startsAt)).toBe("no_show");
+    await rescheduleBooking({ ...yara, isPatient: false }, b.id, { sessionId: next.id, visitType: "regular", reason: "did not come" });
+    [row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(row.noShowAt).toBeNull();
   });
 });

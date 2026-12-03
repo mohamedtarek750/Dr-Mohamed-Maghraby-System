@@ -17,7 +17,7 @@ export async function followUpLists() {
       max(s.date) filter (where s.starts_at <= now()) as last_visit,
       bool_or(s.starts_at > now()) as has_upcoming
     from patient_profiles p
-    join bookings b on b.patient_id = p.id and b.status = 'confirmed'
+    join bookings b on b.patient_id = p.id and b.status = 'confirmed' and b.no_show_at is null
     join sessions s on s.id = b.session_id
     where p.anonymized = false
     group by p.id, p.full_name, p.phone

@@ -369,10 +369,13 @@ export async function financeReport(from: string, to: string) {
 }
 
 export async function overview(today: string) {
-  const tomorrow = addDays(today, 1);
-  await ensureSessions(today, tomorrow);
+  // today plus the next working day(s): look a week ahead and keep the first two days that have periods
+  const until = addDays(today, 7);
+  await ensureSessions(today, until);
   const { sessionsWithCounts } = await import("./schedule");
-  const sessions = await sessionsWithCounts({ from: today, to: tomorrow });
+  const all = await sessionsWithCounts({ from: today, to: until });
+  const days = [...new Set(all.map((x) => x.date))].sort().slice(0, 2);
+  const sessions = all.filter((x) => days.includes(x.date));
   const [{ n: awaiting }] = (await db.execute(sql`select count(*)::int as n from bookings where status = 'awaiting_transfer' and hold_expires_at > now()`)) as unknown as { n: number }[];
   const [{ n: refundsPending }] = (await db.execute(sql`select count(*)::int as n from refunds where status in ('requested','approved')`)) as unknown as { n: number }[];
   const alerts = await db.select().from(schema.staffAlerts).where(sql`${schema.staffAlerts.resolvedAt} is null`).orderBy(desc(schema.staffAlerts.createdAt)).limit(20);

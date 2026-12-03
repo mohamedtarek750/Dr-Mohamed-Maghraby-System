@@ -24,6 +24,22 @@ export default async function Countries({ params }: { params: Promise<{ locale: 
         <div className="card p-4"><p className="text-sm text-muted">{L(locale, "داخل مصر", "In Egypt")}</p><p className="text-3xl font-bold">{egypt}</p><p className="text-xs text-muted">{Math.round((egypt / total) * 100)}%</p></div>
         <div className="card p-4"><p className="text-sm text-muted">{L(locale, "خارج مصر", "Outside Egypt")}</p><p className="text-3xl font-bold">{abroad}</p><p className="text-xs text-muted">{Math.round((abroad / total) * 100)}%</p></div>
       </div>
+      {rows.length > 0 && (
+        <div className="card p-4">
+          <p className="font-bold">{L(locale, "أعلى الدول من حيث عدد المرضى", "Top countries by number of patients")}</p>
+          <div className="mt-4 flex h-56 items-end gap-2 border-b border-line" role="img" aria-label={L(locale, "رسم بياني لأعلى الدول", "Bar chart of top countries")}>
+            {rows.slice(0, 10).map((r) => (
+              <div key={r.country} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+                <b className="text-xs">{r.patients}</b>
+                <span className="w-full max-w-12 rounded-t bg-crimson" style={{ height: `${Math.max(2, (r.patients / max) * 85)}%` }} title={`${countryName(r.country, locale)}: ${r.patients}`} />
+              </div>
+            ))}
+          </div>
+          <div className="mt-1 flex gap-2">
+            {rows.slice(0, 10).map((r) => <span key={r.country} className="min-w-0 flex-1 truncate text-center text-[11px] text-muted" title={countryName(r.country, locale)}>{countryName(r.country, locale)}</span>)}
+          </div>
+        </div>
+      )}
       <CountryPicker rows={rows.map((r) => ({ code: r.country, name: countryName(r.country, locale), patients: r.patients }))} />
       <div className="card space-y-2 p-4">
         <p className="font-bold">{L(locale, "كل الدول", "All countries")}</p>

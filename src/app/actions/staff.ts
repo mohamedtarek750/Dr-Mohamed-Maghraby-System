@@ -107,6 +107,9 @@ export async function setCallStatusAction(bookingId: string, status: string, not
     await db.insert(schema.bookingEvents).values({ bookingId, type: "call_status", data: { status: st, note }, actorId: a.id });
   });
 }
+export async function setNoShowAction(bookingId: string, noShow: boolean) {
+  return act(async () => { const a = await staff("bookings.reschedule"); await B.setNoShow(a, uuid.parse(bookingId), noShow); });
+}
 export async function editNotesAction(bookingId: string, notes: string) {
   return act(async () => {
     const a = await staff("bookings.edit_notes");

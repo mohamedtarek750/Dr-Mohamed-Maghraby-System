@@ -4,12 +4,12 @@ import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { overview } from "@/server/services/admin";
 import { getClinic } from "@/server/services/clinic";
-import { cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
+import { addDays, cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
 import { Occ, Section, ActionButton } from "@/components/dash/kit";
 import { resolveAlertAction } from "@/app/actions/staff";
 import { L } from "@/lib/l";
 import { ALL_PERMISSIONS } from "@/server/lib/permissions";
-import { Plus, Wallet, Phone } from "lucide-react";
+import { Plus, Wallet, Phone, CalendarDays, ListChecks, TrendingUp, UserRoundSearch } from "lucide-react";
 
 function Tile({ href, icon, title, hint, count }: { href: string; icon: React.ReactNode; title: string; hint: string; count?: number }) {
   return (
@@ -44,6 +44,14 @@ export default async function Overview({ params, searchParams }: { params: Promi
           {v.perms.has("bookings.set_call_status") && <Tile href="/dashboard/calls" icon={<Phone size={26} />} title={L(locale, "مكالمات تأكيد الغد", "Tomorrow's calls")} hint={L(locale, "اتصل بالمرضى وسجّل النتيجة", "Call patients and record the result")} />}
         </div>
       )}
+      {isOwner && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Tile href="/dashboard/bookings" icon={<ListChecks size={26} />} title={L(locale, "الحجوزات", "Bookings")} hint={L(locale, "كل الحجوزات والمرضى في كل فترة", "All bookings and patients per period")} />
+          <Tile href="/dashboard/schedule" icon={<CalendarDays size={26} />} title={L(locale, "المواعيد", "Schedule")} hint={L(locale, "أيام وساعات العمل والإجازات", "Working days, hours and days off")} />
+          <Tile href="/dashboard/profit" icon={<TrendingUp size={26} />} title={L(locale, "الأرباح", "Profit")} hint={L(locale, "الإيراد والمصروفات والربح شهريًا", "Monthly revenue, expenses and profit")} />
+          <Tile href="/dashboard/followup" icon={<UserRoundSearch size={26} />} title={L(locale, "مرضى لم يعودوا", "Patients to follow up")} hint={L(locale, "جاؤوا مرة واحدة أو غابوا أكثر من 3 شهور", "Came once or away more than 3 months")} />
+        </div>
+      )}
       {isOwner && o.refundsPending > 0 && (
         <Link href="/dashboard/refunds" className="flex items-center justify-between rounded-2xl border border-warn/30 bg-warn-soft p-4 font-semibold text-warn">
           <span>{L(locale, `يوجد ${o.refundsPending} طلب استرداد ينتظر موافقتك`, `${o.refundsPending} refund request(s) waiting for your approval`)}</span><span>←</span>
@@ -71,7 +79,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
         </Section>
       )}
       {(occ || v.perms.has("schedule.view")) && [...byDay.entries()].map(([d, list]) => (
-        <Section key={d} title={`${d === cairoDate() ? L(locale, "مواعيد اليوم", "Today") : L(locale, "مواعيد الغد", "Tomorrow")} — ${fmtShortDate(d, locale)}`}>
+        <Section key={d} title={`${d === cairoDate() ? L(locale, "مواعيد اليوم", "Today") : d === addDays(cairoDate(), 1) ? L(locale, "مواعيد الغد", "Tomorrow") : L(locale, "أقرب يوم عمل", "Next working day")} — ${fmtShortDate(d, locale)}`}>
           <ul className="divide-y divide-line">
             {list.map((s) => {
               const br = c.branches.find((b) => b.id === s.branchId);
@@ -90,6 +98,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
           </ul>
         </Section>
       ))}
+      {(occ || v.perms.has("schedule.view")) && byDay.size === 0 && <Section title={L(locale, "المواعيد القادمة", "Upcoming periods")}><p className="text-sm text-muted">{L(locale, "لا توجد فترات خلال الأسبوع القادم.", "No periods in the coming week.")}</p></Section>}
     </div>
   );
 }
