@@ -50,7 +50,7 @@ export async function sendEmail(m: EmailMessage) {
   let status = p.name === "log" ? "logged" : "sent";
   let error: string | null = null;
   try { await p.send(m); console.log(`[email] ${p.name} sent`); } catch (e) { status = "failed"; error = String((e as Error).message); console.error(`[email] ${p.name} FAILED: ${error}`); }
-  await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text + (m.attachments?.length ? `\n\n[${m.attachments.map((a) => a.filename).join(", ")}]` : ""), provider: p.name, status, error });
+  await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text.replace(/^((?:الرمز|Code)\s*:\s*)\d{4,8}$/gm, "$1••••••") + (m.attachments?.length ? `\n\n[${m.attachments.map((a) => a.filename).join(", ")}]` : ""), provider: p.name, status, error });
 }
 
 /* ---- SMS (prepared, switched off) ---- */
