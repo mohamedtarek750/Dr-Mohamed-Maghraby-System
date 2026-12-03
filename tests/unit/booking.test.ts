@@ -38,7 +38,7 @@ describe("capacity", () => {
       createPatientHold({ accountId: user.id, patientId: patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })));
     expect(results.filter((r) => r.status === "fulfilled").length).toBe(1);
     const rejected = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
-    expect(rejected.every((r) => (r.reason as Error).message === "period_full")).toBe(true);
+    expect(rejected.map((r) => (r.reason as Error).message).filter((m) => m !== "period_full")).toEqual([]);
     expect(await takenSeats(db as never, s.id, "regular")).toBe(13);
   });
 
@@ -259,7 +259,7 @@ describe("manual transfer and staff bookings", () => {
     const owner = await staffActor("owner");
     const ob = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: q.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
     expect(ob.overbooked).toBe(true);
-    await expect(createManualBooking(yara, { sessionId: (await makeSession()).id, visitType: "regular", patientId: q.patient.id, payment: { method: "cash", amount: 100 }, saveAs: "confirmed" })).rejects.toThrow("forbidden_override_amount");
+    await expect(createManualBooking(yara, { sessionId: (await makeSession()).id, visitType: "regular", patientId: q.patient.id, payment: { method: "cash", amount: 100 }, saveAs: "confirmed", allowSameDay: true })).rejects.toThrow("forbidden_override_amount");
   });
 });
 

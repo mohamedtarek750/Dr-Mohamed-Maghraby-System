@@ -19,9 +19,9 @@ export async function resetDb() {
 
 let n = 0;
 export async function makePatient() {
-  n++;
-  const [u] = await db.insert(schema.users).values({ kind: "patient", email: `p${n}_${Date.now()}@test.local`, name: "Test", phone: "01012345678", emailVerifiedAt: new Date() }).returning();
-  const [p] = await db.insert(schema.patientProfiles).values({ accountId: u.id, fullName: "Patient Test Name", age: 30, phone: "01012345678" }).returning();
+  const k = ++n;
+  const [u] = await db.insert(schema.users).values({ kind: "patient", email: `p${k}_${Date.now()}@test.local`, name: "Test", phone: `010${String(k).padStart(8, "0")}`, emailVerifiedAt: new Date() }).returning();
+  const [p] = await db.insert(schema.patientProfiles).values({ accountId: u.id, fullName: "Patient Test Name", age: 30, phone: `010${String(k).padStart(8, "0")}` }).returning();
   return { user: u, patient: p };
 }
 

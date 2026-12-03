@@ -506,15 +506,18 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
 /** Full periods: leave an email and get told once a place frees up. */
 function WaitlistBox({ periods, signedIn }: { periods: Period[]; signedIn: boolean }) {
   const locale = useLocale();
-  const [sid, setSid] = useState(periods[0].id); const [email, setEmail] = useState(""); const [done, setDone] = useState(false); const [err, setErr] = useState<string | null>(null); const [pending, start] = useTransition();
+  const [sid, setSid] = useState(periods[0].id); const [done, setDone] = useState(false); const [err, setErr] = useState<string | null>(null); const [pending, start] = useTransition();
   if (done) return <Alert kind="ok">{L(locale, "تم. سنرسل لك بريدًا فور توفر مكان في هذه الفترة.", "Done. We will email you as soon as a place opens up in this period.")}</Alert>;
   return (
     <div className="card space-y-2 p-4">
       <p className="font-semibold">{L(locale, "الفترة مكتملة؟ نبلغك لو توفر مكان", "Period full? We will tell you if a place opens up")}</p>
       {periods.length > 1 && <select className="input" value={sid} onChange={(e) => setSid(e.target.value)}>{periods.map((p) => <option key={p.id} value={p.id}>{fmtT(p.startTime, locale)} – {fmtT(p.endTime, locale)}</option>)}</select>}
-      {!signedIn && <input className="input" type="email" dir="ltr" placeholder={L(locale, "بريدك الإلكتروني", "Your email")} value={email} onChange={(e) => setEmail(e.target.value)} />}
-      {err && <Alert>{L(locale, "تحقق من البريد وحاول مرة أخرى.", "Check the email and try again.")}</Alert>}
-      <button type="button" className="btn btn-secondary btn-sm" disabled={pending || (!signedIn && !email.includes("@"))} onClick={() => start(async () => { const r = await joinWaitlistAction({ sessionId: sid, email }); if (r.ok) setDone(true); else setErr(r.error); })}>{L(locale, "أبلغني عند توفر مكان", "Notify me")}</button>
+      {!signedIn ? (
+        <a className="btn btn-secondary btn-sm" href={`/${locale}/login`}>{L(locale, "سجّل الدخول لتنضم لقائمة الانتظار", "Sign in to join the waitlist")}</a>
+      ) : (<>
+        {err && <Alert>{L(locale, "تعذر التسجيل، حاول مرة أخرى.", "Could not join, try again.")}</Alert>}
+        <button type="button" className="btn btn-secondary btn-sm" disabled={pending} onClick={() => start(async () => { const r = await joinWaitlistAction({ sessionId: sid }); if (r.ok) setDone(true); else setErr(r.error); })}>{L(locale, "أبلغني عند توفر مكان", "Notify me")}</button>
+      </>)}
     </div>
   );
 }

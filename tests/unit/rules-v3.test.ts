@@ -60,7 +60,7 @@ describe("did not come", () => {
     const { patient } = await makePatient();
     const f = await createManualBooking(yara, { sessionId: later.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
     await expect(setNoShow(yara, f.id, true)).rejects.toThrow("not_started_yet");
-    const b = await createManualBooking(yara, { sessionId: now.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    const b = await createManualBooking(yara, { sessionId: now.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed", allowSameDay: true });
     await expect(setNoShow(jana, b.id, true)).rejects.toThrow("forbidden");
     await setNoShow(yara, b.id, true);
     let [row] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
@@ -162,5 +162,25 @@ describe("patient file number", () => {
     expect(b.patient.fileNo).toBeGreaterThan(a.patient.fileNo);
     const found = await searchPatients(`P-${String(b.patient.fileNo).padStart(5, "0")}`);
     expect(found.map((x) => x.id)).toEqual([b.patient.id]);
+  });
+});
+
+describe("gap fixes: unpaid hold limits and same-day duplicates", () => {
+  it("limits unpaid holds per device and blocks a second booking the same day", async () => {
+    const { createPatientHold: hold, createManualBooking: manual } = await import("@/server/services/bookings");
+    const { makePatient: mk, makeSession: ms, staffActor: sa, CONSENTS: C } = await import("./helpers");
+    const s = await ms("mohandessin", 100, [13, 2]);
+    const s2 = await ms("mohandessin", 100, [13, 2]);
+    const a = await mk();
+    await hold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C, deviceId: "dev1" } as never);
+    if (s2.date === s.date) await expect(hold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s2.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C } as never)).rejects.toThrow();
+    for (let i = 0; i < 3; i++) { const p = await mk(); await hold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C, deviceId: "dev2" } as never).catch(() => {}); }
+    const q = await mk();
+    await expect(hold({ accountId: q.user.id, patientId: q.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C, deviceId: "dev2" } as never)).rejects.toThrow("too_many_holds");
+    const owner = await sa("owner");
+    const b = await mk();
+    await manual(owner, { sessionId: s.id, visitType: "regular", patientId: b.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await expect(manual(owner, { sessionId: s.id, visitType: "regular", patientId: b.patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("already_booked_that_day");
+    await manual(owner, { sessionId: s.id, visitType: "regular", patientId: b.patient.id, payment: { method: "cash" }, saveAs: "confirmed", allowSameDay: true });
   });
 });

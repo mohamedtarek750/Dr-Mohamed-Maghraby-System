@@ -78,7 +78,7 @@ async function assertSeat(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: st
 /* ------------------------------------------------------------------ */
 export async function createPatientHold(input: {
   accountId: string; patientId: string; sessionId: string; visitType: VisitType; holdKind: "online" | "transfer" | "kiosk";
-  isFollowUp: boolean; consents: Record<string, string>; ip?: string; kioskExpiry?: Date;
+  isFollowUp: boolean; consents: Record<string, string>; ip?: string; deviceId?: string; kioskExpiry?: Date;
   residenceCountry?: string | null; nationality?: string | null; passportDocId?: string | null;
 }) {
   await rateLimit(`hold:${input.accountId}`, 10, 3600);
@@ -100,8 +100,22 @@ export async function createPatientHold(input: {
     const holds = (await tx.execute(sql`select count(*)::int as n from bookings where account_id = ${input.accountId}
       and ((status in ('pending_payment','awaiting_transfer') and hold_expires_at > now()) or pending_hold_expires_at > now())`)) as unknown as { n: number }[];
     if (Number(holds[0].n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
+    // the same limit across accounts: same device, same patient phone number; and a looser cap per network address
+    const active = sql`((b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now()) or b.pending_hold_expires_at > now())`;
+    const [byPhone] = (await tx.execute(sql`select count(*)::int as n from bookings b join patient_profiles p on p.id = b.patient_id
+      where p.phone = (select phone from patient_profiles where id = ${input.patientId}) and ${active}`)) as unknown as { n: number }[];
+    if (Number(byPhone.n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
+    if (input.deviceId) {
+      const [byDev] = (await tx.execute(sql`select count(*)::int as n from bookings b where b.device_id = ${input.deviceId} and ${active}`)) as unknown as { n: number }[];
+      if (Number(byDev.n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
+    }
+    if (input.ip && input.ip !== "local") {
+      const [byIp] = (await tx.execute(sql`select count(*)::int as n from bookings b where b.hold_ip = ${input.ip} and ${active}`)) as unknown as { n: number }[];
+      if (Number(byIp.n) >= 3) fail("too_many_holds", 429);
+    }
 
     const s = await lockSession(tx, input.sessionId);
+    if (await sameDayBooking(tx, input.patientId, s.date)) fail("already_booked_that_day", 409);
     const [branch] = await tx.select().from(schema.branches).where(eq(schema.branches.id, s.branchId));
     if (s.status !== "open" || !branch.active) fail("period_closed");
     if (branch.isOnline && !input.consents.telemedicine) fail("consent_required");
@@ -133,7 +147,7 @@ export async function createPatientHold(input: {
     const status = input.holdKind === "transfer" ? "awaiting_transfer" : "pending_payment";
     const [b] = await tx.insert(schema.bookings).values({
       code: bookingCode(), sessionId: s.id, visitType: input.visitType, patientId: patient!.id, accountId: input.accountId,
-      status, holdExpiresAt, holdKind: input.holdKind, price, source: "online", isFollowUp: input.isFollowUp,
+      status, holdExpiresAt, holdKind: input.holdKind, price, source: "online", deviceId: input.deviceId ?? null, holdIp: input.ip ?? null, isFollowUp: input.isFollowUp,
       consents: input.consents, createdBy: input.accountId,
       residenceCountry: branch.isOnline ? input.residenceCountry : null, nationality: branch.isOnline ? input.nationality : null, passportDocId: input.passportDocId ?? null,
     }).returning();
@@ -244,7 +258,7 @@ export async function reviveBooking(actorId: string, bookingId: string) {
 export async function createManualBooking(actor: { id: string; perms: Set<string> }, input: {
   sessionId: string; visitType: VisitType; patientId: string; isFollowUp?: boolean;
   payment: { method: string; amount?: number; reference?: string; receiptFileId?: string | null } | null;
-  saveAs: "confirmed" | "awaiting_transfer"; notes?: string;
+  saveAs: "confirmed" | "awaiting_transfer"; notes?: string; allowSameDay?: boolean;
 }) {
   if (!actor.perms.has("bookings.create_manual")) fail("forbidden", 403);
   const policy = await getSetting("policy");
@@ -257,6 +271,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
     const { full } = await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
+    if (!input.allowSameDay) { const dup = await sameDayBooking(tx, patient!.id, s.date); if (dup) fail("already_booked_that_day", 409, { code: dup }); }
     let amount = price;
     if (input.payment?.amount != null && input.payment.amount !== price) {
       if (!actor.perms.has("payments.override_amount")) fail("forbidden_override_amount", 403);
@@ -319,6 +334,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     const [tgt] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, target.sessionId));
     if (tgt.status !== "open") fail("period_closed");
     if (tgt.endsAt <= now) fail("period_closed"); // never move into a period that is over
+    if (actor.isPatient && tgt.date !== cur.date && (await sameDayBooking(tx, b.patientId, tgt.date, b.id))) fail("already_booked_that_day", 409);
     if (actor.isPatient && tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000 <= now.getTime()) fail("period_closed");
     const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, b.residenceCountry, b.nationality);
     await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
@@ -552,4 +568,13 @@ export async function receiptReceived(actorId: string | null, bookingId: string)
     await logEvent(tx, b.id, "receipt_received", b.status, b.status, actorId, { heldUntil: s.startsAt.toISOString() });
     return true;
   });
+}
+
+/** Does this patient (same file or same phone) already hold or have a booking on that date? */
+export async function sameDayBooking(tx: Tx | typeof db, patientId: string, date: string, excludeBookingId?: string) {
+  const rows = (await tx.execute(sql`select b.code from bookings b join sessions s on s.id = b.session_id join patient_profiles p on p.id = b.patient_id
+    where s.date = ${date} and (b.patient_id = ${patientId} or p.phone = (select phone from patient_profiles where id = ${patientId}))
+      and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"}
+      and (b.status = 'confirmed' or (b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now())) limit 1`)) as unknown as { code: string }[];
+  return rows[0]?.code ?? null;
 }

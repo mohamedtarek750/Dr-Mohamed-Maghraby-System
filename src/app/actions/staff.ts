@@ -48,7 +48,7 @@ export async function reviveAction(bookingId: string) {
 }
 
 const ManualInput = z.object({
-  sessionId: uuid, visitType: z.enum(["regular", "urgent"]), isFollowUp: z.boolean().optional(),
+  sessionId: uuid, visitType: z.enum(["regular", "urgent"]), isFollowUp: z.boolean().optional(), allowSameDay: z.boolean().optional(),
   patient: z.union([z.object({ id: uuid }), z.object({ fullName: z.string().trim().min(3).max(150), age: z.coerce.number().int().min(0).max(120).nullable(), phone: z.string().max(30) })]),
   payment: z.object({ method: z.enum(["instapay", "vodafone_cash", "cash", "bank_transfer", "other"]), amount: z.coerce.number().int().min(0).optional(), reference: z.string().max(120).optional(), receiptFileId: uuid.nullable().optional() }).nullable(),
   saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(),
@@ -63,7 +63,7 @@ export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
       if (!a.perms.has("patients.create")) fail("forbidden", 403);
       patientId = (await createProfile({ accountId: null, fullName: d.patient.fullName, age: d.patient.age, phone: d.patient.phone, createdBy: a.id })).id;
     }
-    const b = await B.createManualBooking(a, { sessionId: d.sessionId, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes });
+    const b = await B.createManualBooking(a, { sessionId: d.sessionId, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay });
     return { id: b.id, code: b.code };
   });
 }

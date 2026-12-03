@@ -27,16 +27,17 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   useEffect(() => { if (slot) setAmount(slot.price); }, [slot]);
   useEffect(() => { if (/^01\d{9}$/.test(q.trim()) && !np.phone) setNp((x) => ({ ...x, phone: q.trim() })); }, [q, np.phone]);
 
-  const save = (saveAs: "confirmed" | "awaiting_transfer") => run(async () => {
+  const [sameDay, setSameDay] = useState<{ saveAs: "confirmed" | "awaiting_transfer"; code: string } | null>(null);
+  const save = (saveAs: "confirmed" | "awaiting_transfer", allowSameDay = false) => run(async () => {
     let receiptFileId: string | null = null;
     if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
     return manualBookingAction({
       sessionId: slot!.sessionId, visitType: slot!.visitType, isFollowUp: followUp,
       patient: patientId ? { id: patientId } : { fullName: np.fullName, age: np.age ? Number(np.age) : null, phone: np.phone },
       payment: saveAs === "confirmed" ? { method: method as "cash", amount: amount ?? undefined, reference: ref || undefined, receiptFileId } : null,
-      saveAs,
-    });
-  }, (d) => router.push(`/dashboard/bookings/${(d as { id: string }).id}`));
+      saveAs, allowSameDay,
+    }).then((r) => { if (!r.ok && r.error === "already_booked_that_day") { setSameDay({ saveAs, code: String((r as { details?: { code?: string } }).details?.code ?? "") }); return { ok: true as const, data: null }; } return r; });
+  }, (d) => { if (d) router.push(`/dashboard/bookings/${(d as { id: string }).id}`); });
 
   const [dup, setDup] = useState<typeof found>([]);
   useEffect(() => {
@@ -95,6 +96,15 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
             </>
           ) : <Alert kind="info">{L(locale, "لا تملك صلاحية تسجيل الدفع؛ سيُحفظ الحجز في انتظار التحويل.", "You cannot record payments; the booking will be saved as awaiting transfer.")}</Alert>}
           {view}
+          {sameDay && (
+            <Alert kind="warn">
+              <p>{L(locale, `هذا المريض محجوز بالفعل في نفس اليوم (رقم الحجز ${sameDay.code}). غالبًا الحجز مكرر بالخطأ.`, `This patient is already booked that day (${sameDay.code}). This is probably a duplicate.`)}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSameDay(null)}>{L(locale, "إلغاء", "Cancel")}</button>
+                <button type="button" className="btn btn-primary btn-sm" disabled={pending} onClick={() => { const x = sameDay.saveAs; setSameDay(null); save(x, true); }}>{L(locale, "احجز رغم ذلك (مقصود)", "Book anyway (intended)")}</button>
+              </div>
+            </Alert>
+          )}
           <div className="grid gap-2 sm:grid-cols-2">
             {canRecord && <button className="btn btn-primary" disabled={pending} onClick={() => save("confirmed")}>{L(locale, "حفظ كحجز مؤكد", "Save as confirmed")}</button>}
             <button className="btn btn-secondary" disabled={pending} onClick={() => save("awaiting_transfer")}>{L(locale, "حفظ في انتظار التحويل", "Save as awaiting transfer")}</button>

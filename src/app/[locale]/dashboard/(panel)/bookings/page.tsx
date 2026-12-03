@@ -34,6 +34,7 @@ export default async function Bookings({ params, searchParams }: { params: Promi
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">{L(locale, "الحجوزات", "Bookings")}</h1>
         {v.perms.has("bookings.export") && <a href={`/api/export/bookings?${qs}`} className="btn btn-secondary btn-sm">CSV</a>}
+        {v.perms.has("reports.profit") && v.perms.has("patients.view_contact") && <a href="/api/export/backup" className="btn btn-secondary btn-sm">{locale === "ar" ? "نسخة احتياطية كاملة" : "Full backup"}</a>}
       </div>
       <form className="flex gap-2">
         <input name="q" defaultValue={sp.q} className="input min-w-0 flex-1" placeholder={L(locale, "الاسم أو الهاتف أو رقم الحجز", "Name, phone or booking code")} />

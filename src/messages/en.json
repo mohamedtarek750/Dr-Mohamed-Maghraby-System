@@ -62,7 +62,7 @@
     "session_expired": "Your session has expired. Please sign in again.",
     "email_not_verified": "Please verify your email first to complete the booking.",
     "account_blocked": "Online booking is not available for this account. Please contact the clinic.",
-    "too_many_holds": "You already have an unpaid booking. Pay for it or wait for its hold to end.",
+    "too_many_holds": "There is already an unpaid booking for this patient or from this device. Complete it or wait for it to expire.",
     "period_full": "This period is now full. Choose an urgent visit or another day.",
     "period_closed": "Online booking for this period is closed.",
     "visit_type_not_offered": "This visit type is not offered here.",
@@ -95,6 +95,7 @@
     "passport_required": "Upload your passport photo before paying.",
     "transfer_closed_now": "Transfers are available from 12 PM to 12 AM only. Please pay by card or wallet.",
     "urgent_only_when_full": "Urgent visits are only available once regular places in this period are full.",
-    "not_started_yet": "This appointment has not started yet."
+    "not_started_yet": "This appointment has not started yet.",
+    "already_booked_that_day": "This patient already has a booking on that day."
   }
 }

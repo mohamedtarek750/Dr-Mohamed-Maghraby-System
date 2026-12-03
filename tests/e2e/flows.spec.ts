@@ -32,7 +32,7 @@ async function wizardToPayment(page: Page, branch = "المهندسين") {
   await signUpAndVerify(page);
   await page.getByLabel("الاسم الثلاثي للمريض").fill("محمد أحمد علي");
   await page.getByLabel("السن").fill("35");
-  await page.getByLabel("رقم الموبايل").fill("01112345678");
+  await page.getByLabel("رقم الموبايل").fill(`011${String(Date.now()).slice(-8)}`);
   await page.getByRole("button", { name: "حفظ" }).click();
   await page.getByText("كشف أول", { exact: true }).click();
   await page.getByRole("button", { name: "التالي" }).click();
@@ -80,7 +80,7 @@ test("online consultation: residence, nationality and passport set the price", a
   await signUpAndVerify(page);
   await page.getByLabel("الاسم الثلاثي للمريض").fill("أحمد محمد علي");
   await page.getByLabel("السن").fill("30");
-  await page.getByLabel("رقم الموبايل").fill("01112345678");
+  await page.getByLabel("رقم الموبايل").fill(`011${String(Date.now()).slice(-8)}`);
   await page.getByRole("button", { name: "حفظ" }).click();
   await page.getByText("كشف أول", { exact: true }).click();
   await page.getByRole("button", { name: "التالي" }).click();

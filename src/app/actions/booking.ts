@@ -1,4 +1,5 @@
 "use server";
+import { ServiceError } from "@/server/lib/errors";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { act, clientIp, currentViewer } from "@/server/web/current";
@@ -80,7 +81,14 @@ export async function createHoldAction(input: z.infer<typeof HoldInput>) {
     if (!m) fail(["instapay", "vodafone_cash", "international_transfer"].includes(d.method) ? "transfer_closed_now" : "invalid_method");
     const manual = m!.channel === "manual";
     const kiosk = m!.key === "paymob_kiosk";
-    const b = await createPatientHold({
+    const { cookies } = await import("next/headers");
+    const jar = await cookies();
+    let deviceId = jar.get("mm_dev")?.value;
+    if (!deviceId || !/^[A-Za-z0-9_-]{20,64}$/.test(deviceId)) {
+      deviceId = (await import("node:crypto")).randomBytes(18).toString("base64url");
+      jar.set("mm_dev", deviceId, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 365 * 86400, path: "/" });
+    }
+    const b = await createPatientHold({ deviceId,
       accountId: v.user.id, patientId: d.patientId, sessionId: d.sessionId, visitType: d.visitType, isFollowUp: d.isFollowUp, consents,
       holdKind: manual ? "transfer" : kiosk ? "kiosk" : "online", ip: await clientIp(),
       kioskExpiry: kiosk ? new Date(Date.now() + 24 * 3600_000) : undefined,
@@ -162,8 +170,9 @@ export async function joinWaitlistAction(input: { sessionId: string; email?: str
   return act(async () => {
     const v = await currentViewer();
     const mine = v?.user.kind === "patient" ? v.user : null;
-    const email = mine?.email ?? z.string().trim().email().max(200).parse(input.email);
+    if (!mine?.email) throw new ServiceError("unauthorized", 401); // only verified account holders can join
+    const email = mine.email;
     const { joinWaitlist } = await import("@/server/services/waitlist");
-    await joinWaitlist(z.string().uuid().parse(input.sessionId), email, mine?.id ?? null, await clientIp());
+    await joinWaitlist(z.string().uuid().parse(input.sessionId), email, mine.id, await clientIp());
   });
 }

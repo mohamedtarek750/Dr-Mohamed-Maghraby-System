@@ -41,9 +41,8 @@ async function ownerEmails() {
 }
 
 /** Weekly backup to the doctor: every booking and every patient as spreadsheet files (open in Excel). */
-export async function sendWeeklyBackup(date: string) {
-  const to = await ownerEmails();
-  if (!to.length) return 0;
+/** Bookings + patients CSVs in one zip; AES-256 encrypted when BACKUP_ZIP_PASSWORD is set (never commit it). */
+export async function backupZip(date: string) {
   const bookings = (await db.execute(sql`
     select b.code, s.date, s.start_time, br.name_ar as branch, b.visit_type, b.status, b.is_follow_up, b.no_show_at is not null as no_show,
       'P-' || lpad(p.file_no::text, 5, '0') as file_no, p.full_name, p.phone, b.price, b.amount_paid, b.source, b.residence_country, b.created_at
@@ -55,10 +54,22 @@ export async function sendWeeklyBackup(date: string) {
     from patient_profiles p left join users u on u.id = p.account_id where p.anonymized = false order by p.created_at desc`)) as unknown as Record<string, unknown>[];
   const bCsv = csv([["الكود", "التاريخ", "الساعة", "الفرع", "النوع", "الحالة", "متابعة", "لم يحضر", "رقم الملف", "المريض", "الموبايل", "السعر", "المدفوع", "المصدر", "بلد الإقامة", "تاريخ الحجز"], ...bookings.map((r) => Object.values(r))]);
   const pCsv = csv([["رقم الملف", "الاسم", "الموبايل", "السن", "النوع", "البريد", "تاريخ التسجيل", "عدد الحجوزات المؤكدة"], ...patients.map((r) => Object.values(r))]);
+  const { ZipWriter, Uint8ArrayWriter, TextReader } = await import("@zip.js/zip.js");
+  const password = process.env.BACKUP_ZIP_PASSWORD || undefined;
+  const w = new ZipWriter(new Uint8ArrayWriter(), password ? { password, encryptionStrength: 3 } : {});
+  await w.add(`bookings-${date}.csv`, new TextReader(bCsv));
+  await w.add(`patients-${date}.csv`, new TextReader(pCsv));
+  return { zip: Buffer.from(await w.close()), encrypted: !!password, bookings: bookings.length, patients: patients.length };
+}
+
+export async function sendWeeklyBackup(date: string) {
+  const to = await ownerEmails();
+  if (!to.length) return 0;
+  const z = await backupZip(date);
   for (const e of to) await sendEmail({
     to: e, subject: `نسخة احتياطية أسبوعية — ${date}`,
-    text: `مرفق ملفان يفتحان في إكسل:\n• كل الحجوزات (${bookings.length})\n• كل المرضى (${patients.length})\n\nاحتفظ بهما في مكان آمن؛ فيهما بيانات المرضى.`,
-    attachments: [{ filename: `bookings-${date}.csv`, content: bCsv }, { filename: `patients-${date}.csv`, content: pCsv }],
+    text: `مرفق ملف مضغوط فيه ملفان يفتحان في إكسل:\n• كل الحجوزات (${z.bookings})\n• كل المرضى (${z.patients})\n\n${z.encrypted ? "الملف محمي بكلمة سر النسخ الاحتياطي المتفق عليها." : "احتفظ به في مكان آمن؛ فيه بيانات المرضى."}`,
+    attachments: [{ filename: `backup-${date}.zip`, content: z.zip }],
   });
   return to.length;
 }

@@ -2,7 +2,7 @@ import { db, schema } from "../db";
 import { env } from "../lib/env";
 import { brandedHtml } from "./email-html";
 
-export interface EmailMessage { to: string; subject: string; text: string; attachments?: { filename: string; content: string }[] }
+export interface EmailMessage { to: string; subject: string; text: string; attachments?: { filename: string; content: string | Buffer }[] }
 export interface EmailProvider { name: string; send(m: EmailMessage): Promise<void> }
 
 class LogEmailProvider implements EmailProvider {
