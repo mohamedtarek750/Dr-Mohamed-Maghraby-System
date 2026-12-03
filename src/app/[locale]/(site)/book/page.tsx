@@ -3,6 +3,7 @@ import { getClinic } from "@/server/services/clinic";
 import { BookingWizard } from "@/components/booking-wizard";
 import { daysText } from "@/components/branch-card";
 import { pageMeta } from "@/lib/seo";
+import { EmergencyNote } from "@/components/emergency-note";
 import { L } from "@/lib/l";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
@@ -20,6 +21,7 @@ export default async function BookPage({ params, searchParams }: { params: Promi
     <>
       <BookingWizard initialBranch={branch} policy={c.policy}
         branches={c.branches.map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, addressAr: b.addressAr, addressEn: b.addressEn, isOnline: b.isOnline, prices: b.prices, daysText: daysText(b, locale) }))} />
+      <div className="mx-auto max-w-2xl px-4 pb-4"><EmergencyNote locale={locale} number={c.contact.emergency} /></div>
       <p className="mx-auto max-w-2xl px-4 pb-6 text-xs text-muted">{L(locale, "هذا الموقع للحجز فقط ولا يقدم نصيحة طبية. في الطوارئ توجه لأقرب مستشفى أو اتصل بالإسعاف 123.", "This site is for booking only and gives no medical advice. In an emergency go to the nearest hospital or call the ambulance on 123.")}</p>
     </>
   );

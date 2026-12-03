@@ -156,7 +156,7 @@ describe("reschedule", () => {
 
 describe("cancellation and refunds", () => {
   it("cancel before the cutoff opens a refund that the owner approves; after the cutoff it is refused", async () => {
-    const { user, booking } = await paidBooking(72);
+    const { user, booking } = await paidBooking(200);
     const r = await cancelByPatient(user.id, booking.id);
     expect(r.refund).toBe(2000);
     const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
@@ -171,7 +171,7 @@ describe("cancellation and refunds", () => {
     const [b2] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
     expect(b2.status).toBe("refunded");
 
-    const late = await paidBooking(10);
+    const late = await paidBooking(100); // inside the 7-day window
     await expect(cancelByPatient(late.user.id, late.booking.id)).rejects.toThrow("cancel_cutoff_passed");
   });
 
@@ -243,6 +243,7 @@ describe("webhook", () => {
 
 describe("manual transfer and staff bookings", () => {
   it("booking staff confirms a transfer; overbooking requires the permission", async () => {
+    await setSetting("transfer", { ...DEFAULTS.transfer, windowOpen: "00:00", windowClose: "23:59" });
     const s = await makeSession("mohandessin", 72, [1, 0]);
     const p = await makePatient();
     const b = await createPatientHold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "regular", holdKind: "transfer", isFollowUp: false, consents: CONSENTS });

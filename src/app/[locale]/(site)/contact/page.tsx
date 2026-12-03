@@ -4,6 +4,7 @@ import { getClinic } from "@/server/services/clinic";
 import { pageMeta } from "@/lib/seo";
 import { L } from "@/lib/l";
 import { SocialLinks } from "@/components/social-links";
+import { EmergencyNote } from "@/components/emergency-note";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -32,6 +33,7 @@ export default async function Contact({ params }: { params: Promise<{ locale: st
           </li>
         ))}
       </ul>
+      <div className="mt-6"><EmergencyNote locale={locale} number={c.contact.emergency} /></div>
       <h2 className="mt-8 font-bold">{L(locale, "تابع الدكتور", "Follow the doctor")}</h2>
       <SocialLinks identity={c.identity} className="mt-3" />
     </div>

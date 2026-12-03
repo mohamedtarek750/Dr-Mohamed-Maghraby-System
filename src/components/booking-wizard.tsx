@@ -7,7 +7,8 @@ import { useRouter, Link } from "@/i18n/navigation";
 import { StepTransition } from "./motion";
 import { Alert, Field, Submit, useErr } from "./ui/form";
 import { LoginForm, SignupForm, VerifyEmailStep, TwoFactorChoice } from "./auth-forms";
-import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction } from "@/app/actions/booking";
+import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction, onlinePriceAction } from "@/app/actions/booking";
+import { sortedCountries } from "@/lib/countries";
 import { L, cn, money } from "@/lib/l";
 
 export type WizardBranch = {
@@ -20,7 +21,7 @@ type Days = Record<string, { state: "available" | "full" | "none"; periods: Peri
 type Profile = { id: string; fullName: string; age: number | null; phone: string };
 type Method = { key: string; nameAr: string; nameEn: string; channel: string; instant: boolean; group: string; instructionsAr: string | null; instructionsEn: string | null };
 
-const STEPS = ["branch", "date", "period", "patient", "review", "payment"] as const;
+const STEPS = ["branch", "date", "period", "patient", "residence", "review", "payment"] as const;
 type Step = (typeof STEPS)[number];
 const KEY = "mm_wizard_v1";
 
@@ -49,6 +50,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
   const [consents, setConsents] = useState({ terms: false, privacy: false, telemedicine: false });
   const [methods, setMethods] = useState<Method[] | null>(null);
   const [method, setMethod] = useState<string | null>(null);
+  const [residence, setResidence] = useState<{ country: string; nationality: string; passportDocId: string | null; price: number | null }>({ country: "", nationality: "", passportDocId: null, price: null });
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const [fullHint, setFullHint] = useState<Period | null>(null);
@@ -82,12 +84,12 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
 
   const idx = STEPS.indexOf(step);
   const go = (s: Step) => { setError(null); setStep(s); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  const price = branch ? (visitType === "urgent" ? branch.prices.urgent : branch.prices.regular) : 0;
+  const price = branch ? (branch.isOnline ? residence.price ?? 0 : visitType === "urgent" ? branch.prices.urgent : branch.prices.regular) : 0;
   const patient = account?.profiles?.find((p) => p.id === patientId);
 
   const stepTitle: Record<Step, string> = {
     branch: L(locale, "اختر العيادة", "Choose a clinic"), date: L(locale, "اختر اليوم", "Choose a day"),
-    period: L(locale, "اختر الفترة ونوع الكشف", "Choose the period and visit type"), patient: L(locale, "بيانات المريض", "Patient details"),
+    period: L(locale, "اختر الفترة ونوع الكشف", "Choose the period and visit type"), patient: L(locale, "بيانات المريض", "Patient details"), residence: L(locale, "مكان الإقامة والجواز", "Residence and passport"),
     review: L(locale, "مراجعة الحجز", "Review"), payment: L(locale, "الدفع", "Payment"),
   };
 
@@ -104,7 +106,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
         ))}
       </ol>
       <div className="mb-5 flex items-center gap-3">
-        {idx > 0 && <button type="button" onClick={() => go(step === "patient" && branch?.isOnline ? "date" : STEPS[idx - 1])} className="btn btn-ghost btn-sm px-2" aria-label={L(locale, "رجوع", "Back")}><ChevronLeft size={20} className="rtl-flip" /></button>}
+        {idx > 0 && <button type="button" onClick={() => go(step === "patient" && branch?.isOnline ? "date" : step === "review" && !branch?.isOnline ? "patient" : STEPS[idx - 1])} className="btn btn-ghost btn-sm px-2" aria-label={L(locale, "رجوع", "Back")}><ChevronLeft size={20} className="rtl-flip" /></button>}
         <div>
           <p className="text-xs font-semibold text-muted">{L(locale, `الخطوة ${idx + 1} من ${STEPS.length}`, `Step ${idx + 1} of ${STEPS.length}`)}</p>
           <h1 className="text-2xl font-bold">{stepTitle[step]}</h1>
@@ -202,7 +204,11 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
 
         {step === "patient" && (
           <PatientStep account={account} refresh={refreshAccount} patientId={patientId} setPatientId={setPatientId}
-            followUp={followUp} setFollowUp={setFollowUp} onNext={() => go("review")} />
+            followUp={followUp} setFollowUp={setFollowUp} onNext={() => go(branch?.isOnline ? "residence" : "review")} />
+        )}
+
+        {step === "residence" && branch && patientId && (
+          <ResidenceStep branchId={branch.id} patientId={patientId} visitType={visitType} value={residence} onChange={setResidence} onNext={() => go("review")} />
         )}
 
         {step === "review" && branch && period && patient && (
@@ -255,6 +261,9 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                     <span>{en ? m.nameEn : m.nameAr}{!m.instant && <span className="block text-xs text-warn">{L(locale, "غير فوري: يُحجز المكان حتى انتهاء صلاحية مرجع الدفع.", "Not instant: the place is held until the payment reference expires.")}</span>}</span>
                   </label>
                 ))}
+                {!methods.some((m) => m.channel === "manual") && (
+                  <p className="rounded-xl bg-paper p-3 text-xs text-muted">{L(locale, "الدفع بتحويل إنستاباي أو فودافون كاش متاح من 12 ظهرًا حتى 12 منتصف الليل فقط. في هذا الوقت ادفع بالبطاقة أو المحفظة ويتأكد حجزك فورًا.", "InstaPay / Vodafone Cash transfers are available from 12 PM to 12 AM only. Right now, pay by card or wallet and your booking is confirmed instantly.")}</p>
+                )}
                 {methods.some((m) => m.key === "instapay" || m.key === "vodafone_cash") && (
                   <label className={cn("card flex cursor-pointer items-center gap-3 p-4", method === "instapay" && "border-crimson ring-2 ring-crimson/20")}>
                     <input type="radio" name="pm" className="h-4 w-4 accent-[#a32035]" checked={method === "instapay"} onChange={() => setMethod("instapay")} />
@@ -272,7 +281,8 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
             <button type="button" disabled={!method || pending} className="btn btn-primary w-full" onClick={() => {
               setError(null);
               start(async () => {
-                const r = await createHoldAction({ sessionId: period.id, visitType, patientId, isFollowUp: !!followUp, consents, method: method! });
+                const r = await createHoldAction({ sessionId: period.id, visitType, patientId, isFollowUp: !!followUp, consents, method: method!,
+                  ...(branch.isOnline ? { residenceCountry: residence.country, nationality: residence.nationality, passportDocId: residence.passportDocId } : {}) });
                 if (!r.ok) {
                   setError(r.error);
                   if (r.error === "period_full" || r.error === "period_closed") { availabilityAction(branch.id).then((x) => x.ok && setDays((x.data as { days: Days }).days)); setTimeout(() => go("period"), 1200); }
@@ -326,7 +336,7 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
   if (!account.signedIn || mode === "verify" || mode === "2fa") {
     return (
       <div className="card p-5">
-        {mode === "verify" ? <VerifyEmailStep devCode={dc} onDone={() => setMode("2fa")} />
+        {mode === "verify" ? <VerifyEmailStep devCode={dc} onDone={() => setMode("2fa")} onRestart={() => { setMode("signup"); refresh(); }} />
           : mode === "2fa" ? <TwoFactorChoice onDone={() => { setMode("login"); refresh(); }} />
           : (
             <>
@@ -344,7 +354,7 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
       </div>
     );
   }
-  if (!account.verified) return <div className="card p-5"><VerifyEmailStep devCode={null} onDone={() => refresh()} /></div>;
+  if (!account.verified) return <div className="card p-5"><VerifyEmailStep devCode={null} onDone={() => refresh()} onRestart={() => { setMode("signup"); refresh(); }} /></div>;
 
   return (
     <div className="space-y-4">
@@ -412,6 +422,73 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
           <button type="button" className="btn btn-primary w-full" disabled={followUp === null} onClick={onNext}>{L(locale, "التالي", "Next")}</button>
         </>
       )}
+    </div>
+  );
+}
+
+function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext }: {
+  branchId: string; patientId: string; visitType: "regular" | "urgent";
+  value: { country: string; nationality: string; passportDocId: string | null; price: number | null };
+  onChange: (v: { country: string; nationality: string; passportDocId: string | null; price: number | null }) => void; onNext: () => void;
+}) {
+  const locale = useLocale(); const err = useErr();
+  const countries = useMemo(() => sortedCountries(locale), [locale]);
+  const [isEgyptian, setIsEgyptian] = useState<boolean | null>(value.nationality ? value.nationality === "EG" : null);
+  const [e, setE] = useState<string | null>(null); const [uploading, startUp] = useTransition();
+  const [fileName, setFileName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!value.country || !value.nationality) return;
+    onlinePriceAction(branchId, visitType, value.country, value.nationality).then((r) => r.ok && onChange({ ...value, price: r.data as number }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value.country, value.nationality, branchId, visitType]);
+  const ready = !!value.country && !!value.nationality && !!value.passportDocId && value.price != null;
+  return (
+    <div className="space-y-4">
+      <p className="text-ink-soft">{L(locale, "سعر الاستشارة الأونلاين يتحدد حسب مكان إقامتك وجنسيتك.", "The online consultation price depends on where you live and your nationality.")}</p>
+      <Field label={L(locale, "أين تقيم الآن؟", "Where do you live now?")}>
+        {(id) => (
+          <select id={id} className="input text-lg" value={value.country} onChange={(x) => onChange({ ...value, country: x.target.value, price: null })}>
+            <option value="">{L(locale, "اختر الدولة", "Choose the country")}</option>
+            {countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+          </select>
+        )}
+      </Field>
+      <fieldset>
+        <legend className="label mb-2">{L(locale, "ما جنسيتك؟", "What is your nationality?")}</legend>
+        <div className="grid grid-cols-2 gap-2">
+          {[true, false].map((eg) => (
+            <label key={String(eg)} className={cn("card flex cursor-pointer items-center gap-2 p-3", isEgyptian === eg && "border-crimson ring-2 ring-crimson/20")}>
+              <input type="radio" name="nat" className="h-4 w-4 accent-[#a32035]" checked={isEgyptian === eg}
+                onChange={() => { setIsEgyptian(eg); onChange({ ...value, nationality: eg ? "EG" : "", price: null }); }} />
+              {eg ? L(locale, "مصري", "Egyptian") : L(locale, "جنسية أخرى", "Other nationality")}
+            </label>
+          ))}
+        </div>
+        {isEgyptian === false && (
+          <select className="input mt-2" value={value.nationality} onChange={(x) => onChange({ ...value, nationality: x.target.value, price: null })} aria-label={L(locale, "الجنسية", "Nationality")}>
+            <option value="">{L(locale, "اختر الجنسية", "Choose the nationality")}</option>
+            {countries.filter((c) => c.code !== "EG").map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+          </select>
+        )}
+      </fieldset>
+      <div className="card space-y-2 p-4">
+        <p className="label">{L(locale, "صورة جواز السفر (مطلوبة)", "Passport photo (required)")}</p>
+        <p className="text-xs text-muted">{L(locale, "صورة واضحة لصفحة البيانات. تراها إدارة العيادة فقط للتأكد من الحجز.", "A clear photo of the data page. Only the clinic team sees it, to confirm the booking.")}</p>
+        <input type="file" accept="image/*,application/pdf" className="block w-full text-sm" disabled={uploading} onChange={(x) => {
+          const file = x.target.files?.[0]; if (!file) return;
+          const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("docType", "passport");
+          startUp(async () => { setE(null); const r = await uploadPatientDocumentAction(fd); if (r.ok) { setFileName(file.name); onChange({ ...value, passportDocId: (r.data as { documentId: string }).documentId }); } else setE(r.error); });
+        }} />
+        {uploading && <p className="text-xs text-muted">{L(locale, "جارٍ الرفع…", "Uploading…")}</p>}
+        {value.passportDocId && <p className="text-xs text-ok"><Check size={12} className="inline" /> {fileName ?? L(locale, "تم رفع الجواز", "Passport uploaded")}</p>}
+        {e && <Alert>{err(e)}</Alert>}
+      </div>
+      {value.price != null && (
+        <div className="flex items-center justify-between rounded-2xl bg-blush p-4">
+          <span className="font-semibold">{L(locale, "سعر الاستشارة", "Consultation price")}</span><b className="text-xl text-crimson">{money(value.price, locale)}</b>
+        </div>
+      )}
+      <button type="button" className="btn btn-primary w-full" disabled={!ready} onClick={onNext}>{L(locale, "التالي", "Next")}</button>
     </div>
   );
 }

@@ -147,3 +147,21 @@ export async function whoAmI() {
   if (!s || s.stage !== "full") return null;
   return { kind: s.user.kind, email: s.user.email, name: s.user.name, verified: !!s.user.emailVerifiedAt };
 }
+
+/** Lets someone stuck on the email-code step start again with a different email: removes the unverified, unused account. */
+export async function discardUnverifiedAction() {
+  return act(async () => {
+    const v = await currentViewer();
+    if (!v) return;
+    if (v.user.kind !== "patient" || v.user.emailVerifiedAt) fail("forbidden", 403);
+    const [b] = await db.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.accountId, v.user.id)).limit(1);
+    if (!b) {
+      await db.update(schema.patientProfiles).set({ accountId: null }).where(eq(schema.patientProfiles.accountId, v.user.id));
+      await db.delete(schema.users).where(eq(schema.users.id, v.user.id));
+      await audit(null, "auth.unverified_discarded", "user", v.user.id);
+    } else {
+      await auth.destroyOtherSessions(v.user.id, null);
+    }
+    await clearSessionCookie();
+  });
+}

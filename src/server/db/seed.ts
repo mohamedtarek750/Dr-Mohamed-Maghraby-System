@@ -43,7 +43,7 @@ const BRANCHES = [
     isOnline: true, sort: 3,
     // online: no fixed hours — one flexible slot per day; booking staff set the exact time afterwards
     days: [6, 0, 1, 2, 3], periods: [[ONLINE_START, ONLINE_END]],
-    prices: { regular: 5000, urgent: 0 }, urgentOffered: false, cap: [13, 0],
+    prices: { regular: 3000, urgent: 4500 }, urgentOffered: true, cap: [13, 2],
   },
 ];
 
@@ -166,6 +166,29 @@ export async function seed() {
         en: faq.en.replace(/Q: How much is a visit\?\nA: [^\n]*\n\n/, ""),
         updatedAt: new Date(),
       }).where(eq(schema.contentBlocks.key, "faq"));
+    }
+  }
+  // business rules v2 (one time): new defaults for untouched settings, online urgent, new permissions for booking staff
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_rules_v2"));
+    if (!mark) {
+      const [pol] = await db.select().from(schema.settings).where(eq(schema.settings.key, "policy"));
+      if (pol) {
+        const v = { ...(pol.value as Record<string, unknown>) };
+        if (v.rescheduleCutoffHours === 6) v.rescheduleCutoffHours = 48;
+        if (v.cancelCutoffHours === 24) v.cancelCutoffHours = 168;
+        if (v.urgentReleaseHours == null) v.urgentReleaseHours = 48;
+        await db.update(schema.settings).set({ value: v }).where(eq(schema.settings.key, "policy"));
+      }
+      const [online] = await db.select().from(schema.branches).where(eq(schema.branches.slug, "online"));
+      if (online) {
+        await db.update(schema.branchPrices).set({ offered: true }).where(and(eq(schema.branchPrices.branchId, online.id), eq(schema.branchPrices.visitType, "urgent")));
+        await db.update(schema.scheduleTemplates).set({ capacityUrgent: 2 }).where(and(eq(schema.scheduleTemplates.branchId, online.id), eq(schema.scheduleTemplates.capacityUrgent, 0)));
+        await db.update(schema.sessions).set({ capacityUrgent: 2 }).where(and(eq(schema.sessions.branchId, online.id), eq(schema.sessions.capacityUrgent, 0), sql`${schema.sessions.startsAt} > now()`));
+      }
+      const [bs] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
+      if (bs) for (const p of ["expenses.manage", "patients.followup"]) await db.insert(schema.rolePermissions).values({ roleId: bs.id, permission: p }).onConflictDoNothing();
+      await db.insert(schema.settings).values({ key: "migration_rules_v2", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
   // add social links to an existing identity row (keeps any value the doctor already edited)

@@ -207,6 +207,9 @@ export const bookings = pgTable("bookings", {
   internalNotes: text("internal_notes"),
   meetingLink: text("meeting_link"),
   appointmentTime: text("appointment_time"), // HH:MM Cairo, set by staff for online consultations
+  residenceCountry: text("residence_country"), // ISO-3166 alpha-2, online consultations
+  nationality: text("nationality"), // ISO-3166 alpha-2, online consultations
+  passportDocId: uuid("passport_doc_id"),
   overbooked: boolean("overbooked").notNull().default(false),
   // pending reschedule with a price difference
   pendingSessionId: uuid("pending_session_id"),
@@ -353,5 +356,38 @@ export const staffAlerts = pgTable("staff_alerts", {
   bookingId: uuid("booking_id"),
   message: text("message").notNull(),
   resolvedAt: ts("resolved_at"),
+  createdAt: createdAt(),
+});
+
+/* ---------------- Expenses & payroll ---------------- */
+export const employees = pgTable("employees", {
+  id: id(),
+  name: text("name").notNull(),
+  title: text("title").notNull().default(""),
+  monthlySalary: integer("monthly_salary").notNull(),
+  startMonth: text("start_month").notNull(), // YYYY-MM
+  endMonth: text("end_month"), // YYYY-MM, last paid month
+  createdBy: uuid("created_by"),
+  createdAt: createdAt(),
+});
+
+export const recurringExpenses = pgTable("recurring_expenses", {
+  id: id(),
+  name: text("name").notNull(),
+  category: text("category").notNull(), // rent | installment | other
+  monthlyAmount: integer("monthly_amount").notNull(),
+  startMonth: text("start_month").notNull(),
+  endMonth: text("end_month"),
+  createdBy: uuid("created_by"),
+  createdAt: createdAt(),
+});
+
+export const expenses = pgTable("expenses", {
+  id: id(),
+  date: date("date").notNull(),
+  category: text("category").notNull(), // supplies | bills | maintenance | marketing | other
+  amount: integer("amount").notNull(),
+  note: text("note"),
+  createdBy: uuid("created_by"),
   createdAt: createdAt(),
 });

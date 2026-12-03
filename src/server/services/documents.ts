@@ -32,7 +32,7 @@ export async function storeUpload(buf: Buffer, actorKey: string) {
 }
 
 export async function addDocument(input: { patientId: string; bookingId?: string | null; fileId: string; docType: string; title?: string; uploadedBy: string }) {
-  const types = ["prescription", "lab", "scan", "other", "receipt"];
+  const types = ["prescription", "lab", "scan", "other", "receipt", "passport"];
   if (!types.includes(input.docType)) fail("file_type");
   const [d] = await db.insert(schema.documents).values({ ...input, bookingId: input.bookingId ?? null }).returning();
   await audit(input.uploadedBy, "document.uploaded", "document", d.id, { patientId: input.patientId, type: input.docType });

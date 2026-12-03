@@ -3,18 +3,23 @@ import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { env } from "../lib/env";
 import { paymentProvider, mockSignature, type GatewayResult } from "../providers/payment";
-import { completeRescheduleAfterPayment, confirmPaidBooking, holdActive, logEvent } from "./bookings";
+import { completeRescheduleAfterPayment, confirmPaidBooking, holdActive, logEvent, insideWindow } from "./bookings";
+import { getSetting } from "./settings";
 import { notifyBooking, notifyStaff } from "./notify";
 import { audit } from "../lib/audit";
 
 export type Method = typeof schema.paymentMethods.$inferSelect;
 
 /** Methods shown to patients: switched on, and (for the real gateway) with an integration ID configured. */
-export async function availableMethods(opts: { online: boolean }) {
+export async function availableMethods(opts: { online: boolean; atCheckout?: boolean }) {
   const all = await db.select().from(schema.paymentMethods).where(eq(schema.paymentMethods.enabled, true)).orderBy(asc(schema.paymentMethods.sort));
   const live = env.paymentProvider() === "paymob";
+  // manual transfers are only accepted during the booking staff shift; outside it the gateway confirms automatically
+  const tr = opts.atCheckout ? await getSetting("transfer") : null;
+  const transferOpen = !tr || insideWindow(new Date(), tr.windowOpen, tr.windowClose);
   return all.filter((m) => {
     if (m.onlineOnly && !opts.online) return false;
+    if (m.channel === "manual" && !transferOpen) return false;
     if (m.channel === "gateway" && live) return !!(m.integrationEnv && process.env[m.integrationEnv]);
     return true;
   });

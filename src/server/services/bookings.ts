@@ -3,9 +3,15 @@ import { db, schema, type Tx } from "../db";
 import { bookingCode } from "../lib/crypto";
 import { fail, ServiceError } from "../lib/errors";
 import { audit, rateLimit } from "../lib/audit";
-import { expiryWithinHours } from "../lib/time";
+import { expiryWithinHours, cairoTime } from "../lib/time";
+
+/** Is `at` inside a daily Cairo-time window like 12:00–23:59? */
+export function insideWindow(at: Date, open: string, close: string) {
+  const t = cairoTime(at);
+  return open <= close ? t >= open && t <= close : t >= open || t <= close;
+}
 import { getSetting } from "./settings";
-import { takenSeats } from "./schedule";
+import { takenSeats, effectiveCapacity } from "./schedule";
 import { notifyBooking } from "./notify";
 
 export type Booking = typeof schema.bookings.$inferSelect;
@@ -30,20 +36,39 @@ async function lockBooking(tx: Tx, bookingId: string) {
   return b!;
 }
 
+/** Online consultation tier: lives in Egypt (any nationality) / Egyptian abroad / foreigner abroad. */
+export function onlineTier(residence?: string | null, nationality?: string | null): "egypt" | "egyptianAbroad" | "foreignAbroad" {
+  if (!residence || residence === "EG") return "egypt";
+  return nationality === "EG" ? "egyptianAbroad" : "foreignAbroad";
+}
+export async function onlineOrBranchPrice(tx: Tx | typeof db, branchId: string, visitType: string, residence?: string | null, nationality?: string | null) {
+  const [br] = await tx.select().from(schema.branches).where(eq(schema.branches.id, branchId));
+  const base = await priceFor(tx, branchId, visitType); // also enforces "offered"
+  if (!br?.isOnline) return base;
+  const p = await getSetting("onlinePricing", tx as Tx);
+  const tier = onlineTier(residence, nationality);
+  const key = visitType === "urgent" ? (`urgent${tier[0].toUpperCase()}${tier.slice(1)}` as keyof typeof p) : tier;
+  return p[key];
+}
+
 export async function priceFor(tx: Tx | typeof db, branchId: string, visitType: string) {
   const [p] = await tx.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, visitType)));
   if (!p || !p.offered) fail("visit_type_not_offered");
   return p!.price;
 }
 
-function capacityOf(s: typeof schema.sessions.$inferSelect, vt: string) {
-  return vt === "urgent" ? s.capacityUrgent : s.capacityRegular;
+/** Capacity right now for a visit type, applying the urgent-release rule. */
+async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, excludeBookingId?: string) {
+  const policy = await getSetting("policy", tx);
+  const takenU = await takenSeats(tx, s.id, "urgent", excludeBookingId);
+  const cap = effectiveCapacity(s, takenU, policy.urgentReleaseHours);
+  return vt === "urgent" ? cap.urgent : cap.regular;
 }
 
 /** Throws `period_full` unless a seat is free (or overbooking is allowed). */
 async function assertSeat(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, opts: { overbook?: boolean; excludeBookingId?: string } = {}) {
   const taken = await takenSeats(tx, s.id, vt, opts.excludeBookingId);
-  const full = taken >= capacityOf(s, vt);
+  const full = taken >= (await capacityNow(tx, s, vt, opts.excludeBookingId));
   if (full && !opts.overbook) fail("period_full", 409, { visitType: vt });
   return { taken, full };
 }
@@ -54,6 +79,7 @@ async function assertSeat(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: st
 export async function createPatientHold(input: {
   accountId: string; patientId: string; sessionId: string; visitType: VisitType; holdKind: "online" | "transfer" | "kiosk";
   isFollowUp: boolean; consents: Record<string, string>; ip?: string; kioskExpiry?: Date;
+  residenceCountry?: string | null; nationality?: string | null; passportDocId?: string | null;
 }) {
   await rateLimit(`hold:${input.accountId}`, 10, 3600);
   if (input.ip) await rateLimit(`hold-ip:${input.ip}`, 30, 3600);
@@ -79,14 +105,28 @@ export async function createPatientHold(input: {
     const [branch] = await tx.select().from(schema.branches).where(eq(schema.branches.id, s.branchId));
     if (s.status !== "open" || !branch.active) fail("period_closed");
     if (branch.isOnline && !input.consents.telemedicine) fail("consent_required");
+    if (branch.isOnline && (!input.residenceCountry || !input.nationality)) fail("residence_required");
+    if (branch.isOnline && !input.passportDocId) fail("passport_required");
+    if (input.passportDocId) {
+      const [d] = await tx.select().from(schema.documents).where(and(eq(schema.documents.id, input.passportDocId), eq(schema.documents.patientId, input.patientId), eq(schema.documents.docType, "passport")));
+      if (!d) fail("passport_required");
+    }
+    if (input.holdKind === "transfer") {
+      const tr = await getSetting("transfer", tx);
+      if (!insideWindow(new Date(), tr.windowOpen, tr.windowClose)) fail("transfer_closed_now");
+    }
     const now = new Date();
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
     if (now >= closesAt) fail("period_closed");
-    const price = await priceFor(tx, s.branchId, input.visitType);
+    if (input.visitType === "urgent") {
+      const takenR = await takenSeats(tx, s.id, "regular");
+      if (takenR < (await capacityNow(tx, s, "regular"))) fail("urgent_only_when_full");
+    }
+    const price = await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality);
     await assertSeat(tx, s, input.visitType);
 
     let holdExpiresAt: Date;
-    if (input.holdKind === "transfer") holdExpiresAt = expiryWithinHours(now, policy.holdTransferMin, contact.open, contact.close, closesAt);
+    if (input.holdKind === "transfer") { const tr = await getSetting("transfer", tx); holdExpiresAt = expiryWithinHours(now, policy.holdTransferMin, tr.windowOpen, tr.windowClose, closesAt); }
     else if (input.holdKind === "kiosk" && input.kioskExpiry) holdExpiresAt = input.kioskExpiry < closesAt ? input.kioskExpiry : closesAt;
     else holdExpiresAt = new Date(Math.min(now.getTime() + policy.holdOnlineMin * 60_000, closesAt.getTime()));
 
@@ -95,6 +135,7 @@ export async function createPatientHold(input: {
       code: bookingCode(), sessionId: s.id, visitType: input.visitType, patientId: patient!.id, accountId: input.accountId,
       status, holdExpiresAt, holdKind: input.holdKind, price, source: "online", isFollowUp: input.isFollowUp,
       consents: input.consents, createdBy: input.accountId,
+      residenceCountry: branch.isOnline ? input.residenceCountry : null, nationality: branch.isOnline ? input.nationality : null, passportDocId: input.passportDocId ?? null,
     }).returning();
     await logEvent(tx, b.id, "created", null, status, input.accountId, { holdKind: input.holdKind });
     return b;
@@ -129,7 +170,7 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
   let seatFree = stillHeld;
   if (!stillHeld) {
     const taken = await takenSeats(tx, s.id, b.visitType, b.id);
-    seatFree = taken < capacityOf(s, b.visitType) && s.status === "open";
+    seatFree = taken < (await capacityNow(tx, s, b.visitType, b.id)) && s.status === "open";
   }
   if (seatFree) {
     await tx.update(schema.bookings).set({ status: "confirmed", amountPaid: b.amountPaid + paid, confirmedAt: new Date(), holdExpiresAt: null })
@@ -273,7 +314,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     const [tgt] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, target.sessionId));
     if (tgt.status !== "open") fail("period_closed");
     if (actor.isPatient && tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000 <= now.getTime()) fail("period_closed");
-    const targetPrice = await priceFor(tx, tgt.branchId, target.visitType);
+    const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, b.residenceCountry, b.nationality);
     await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
     const diff = targetPrice - b.amountPaid;
 
@@ -308,7 +349,7 @@ export async function completeRescheduleAfterPayment(tx: Tx, bookingId: string, 
   let ok = held;
   if (!ok) {
     const taken = await takenSeats(tx, s.id, b.pendingVisitType, b.id);
-    ok = taken < capacityOf(s, b.pendingVisitType) && s.status === "open";
+    ok = taken < (await capacityNow(tx, s, b.pendingVisitType, b.id)) && s.status === "open";
   }
   if (!ok || b.status !== "confirmed") {
     // original booking untouched; refund the difference

@@ -71,6 +71,30 @@ test("full patient booking with a test payment", async ({ page }) => {
   await expect(page.locator("p.font-mono")).toHaveText(/MM-[A-Z0-9]{4}-[A-Z0-9]{4}/);
 });
 
+test("online consultation: residence, nationality and passport set the price", async ({ page }) => {
+  await page.goto("/book");
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto("/book");
+  await page.getByRole("button", { name: /أونلاين/ }).first().click();
+  await page.locator("button.bg-ok-soft").first().click();
+  await signUpAndVerify(page);
+  await page.getByLabel("الاسم الثلاثي للمريض").fill("أحمد محمد علي");
+  await page.getByLabel("السن").fill("30");
+  await page.getByLabel("رقم الموبايل").fill("01112345678");
+  await page.getByRole("button", { name: "حفظ" }).click();
+  await page.getByText("كشف أول", { exact: true }).click();
+  await page.getByRole("button", { name: "التالي" }).click();
+  await page.getByLabel("أين تقيم الآن؟").selectOption("AE");
+  await page.getByText("مصري", { exact: true }).click();
+  const sharp = (await import("sharp")).default;
+  const img = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#ffffff" } }).png().toBuffer();
+  await page.locator('input[type="file"]').setInputFiles({ name: "passport.png", mimeType: "image/png", buffer: img });
+  await expect(page.getByText("سعر الاستشارة", { exact: true })).toBeVisible();
+  await expect(page.getByText(/5,000/)).toBeVisible();
+  await page.getByRole("button", { name: "التالي" }).click();
+  await expect(page.getByText("يحدد فريق العيادة الساعة")).toBeVisible();
+});
+
 test("manual transfer confirmed by booking staff", async ({ page, browser }) => {
   await wizardToPayment(page);
   await page.getByText("تحويل إنستاباي أو فودافون كاش").click();

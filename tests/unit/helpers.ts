@@ -13,7 +13,7 @@ export async function resetDb() {
   }
   await db.execute(sql`truncate bookings, booking_events, payments, refunds, documents, files, staff_alerts, sessions,
     patient_profiles, auth_sessions, verification_codes, rate_limits, audit_log, email_outbox, schedule_exceptions,
-    user_permission_overrides, users, role_permissions, roles, schedule_templates, branch_prices, branches, settings, content_blocks, payment_methods cascade`);
+    employees, recurring_expenses, expenses, user_permission_overrides, users, role_permissions, roles, schedule_templates, branch_prices, branches, settings, content_blocks, payment_methods cascade`);
   await seed();
 }
 

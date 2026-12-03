@@ -5,7 +5,7 @@ import { Link } from "@/i18n/navigation";
 import { Alert, DevCode, Field, Submit, useErr } from "./ui/form";
 import {
   signInAction, signUpAction, twoFactorAction, verifyEmailAction, resendVerifyAction, startTotpAction, confirmTotpAction,
-  enableEmailOtpAction, skip2faPromptAction, forgotAction, resetAction,
+  enableEmailOtpAction, skip2faPromptAction, forgotAction, resetAction, discardUnverifiedAction,
 } from "@/app/actions/auth";
 import { L } from "@/lib/l";
 
@@ -74,7 +74,7 @@ export function SignupForm({ onDone }: { onDone: (devCode: string | null) => voi
   );
 }
 
-export function VerifyEmailStep({ devCode, onDone }: { devCode: string | null; onDone: Done }) {
+export function VerifyEmailStep({ devCode, onDone, onRestart }: { devCode: string | null; onDone: Done; onRestart?: () => void }) {
   const locale = useLocale(); const err = useErr();
   const [code, setCode] = useState(""); const [e, setE] = useState<string | null>(null); const [dc, setDc] = useState(devCode); const [pending, start] = useTransition();
   return (
@@ -88,6 +88,12 @@ export function VerifyEmailStep({ devCode, onDone }: { devCode: string | null; o
         <Submit pending={pending} className="flex-1">{L(locale, "تأكيد", "Verify")}</Submit>
         <button type="button" className="btn btn-secondary" onClick={() => start(async () => { const r = await resendVerifyAction(); if (r.ok) setDc(r.data!.devCode ?? null); else setE(r.error); })}>{L(locale, "إعادة الإرسال", "Resend")}</button>
       </div>
+      <p className="text-sm text-muted">{L(locale, "لم يصلك الرمز؟ تأكد من مجلد الرسائل غير المرغوب فيها (Spam)، أو", "No code? Check your Spam folder, or")}{" "}
+        <button type="button" className="font-semibold text-crimson underline" disabled={pending} onClick={() => start(async () => {
+          await discardUnverifiedAction();
+          if (onRestart) onRestart(); else window.location.href = (locale === "en" ? "/en" : "") + "/account/signup";
+        })}>{L(locale, "سجّل ببريد إلكتروني آخر", "sign up with a different email")}</button>
+      </p>
     </form>
   );
 }

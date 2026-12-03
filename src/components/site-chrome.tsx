@@ -77,6 +77,7 @@ export async function Footer({ locale }: { locale: string }) {
           <ul className="mt-3 space-y-1 text-sm text-ink-soft">
             {c.contact.numbers.map((n) => <li key={n} dir="ltr" className="text-start"><a href={`tel:${n}`} className="hover:text-crimson">{n}</a></li>)}
           </ul>
+          {c.contact.emergency && <p className="mt-2 text-sm font-semibold text-err">{L(locale, "الطوارئ:", "Emergencies:")} <a href={`tel:${c.contact.emergency}`} dir="ltr">{c.contact.emergency}</a></p>}
           <p className="mt-2 text-sm text-muted">{L(locale, "مواعيد التواصل", "Contact hours")}: <span dir="ltr">{c.contact.open}–{c.contact.close}</span></p>
           <SocialLinks identity={c.identity} size="sm" className="mt-3" />
         </div>

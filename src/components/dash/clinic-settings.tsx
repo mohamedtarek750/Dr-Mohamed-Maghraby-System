@@ -3,18 +3,15 @@ import { useState } from "react";
 import { useLocale } from "next-intl";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, Tabs, SettingRow, useSave, useDirty, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
+import type { Policy, Contact, Transfer, Identity, OnlinePricing } from "@/server/services/settings";
 import { L, money } from "@/lib/l";
 
 type Branch = { id: string; slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; landmarksAr: string; landmarksEn: string; mapUrl: string | null; isOnline: boolean; active: boolean; sort: number };
 type Price = { branchId: string; visitType: string; price: number; offered: boolean };
 type Method = { key: string; nameAr: string; nameEn: string; enabled: boolean; instant: boolean; channel: string; instructionsAr: string | null; instructionsEn: string | null; configured: boolean };
-type Policy = { holdOnlineMin: number; holdTransferMin: number; bookingWindowDays: number; closeBeforeMin: number; rescheduleCutoffHours: number; maxReschedules: number; cancelCutoffHours: number; refundPercent: number; refundDifference: boolean; maxUnpaidHolds: number };
-type Contact = { numbers: string[]; open: string; close: string; helpline: string; email: string };
-type Transfer = { number: string; accountName: string };
-type Identity = { nameAr: string; nameEn: string; doctorAr: string; doctorEn: string; facebook: string; facebook2: string; instagram: string; youtube: string; tiktok: string };
 
 export function ClinicSettings(p: {
-  branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity;
+  branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity; onlinePricing: OnlinePricing;
   can: { branches: boolean; prices: boolean; methods: boolean; policies: boolean; contact: boolean; content: boolean };
 }) {
   const locale = useLocale();
@@ -29,7 +26,7 @@ export function ClinicSettings(p: {
   return (
     <div className="space-y-4">
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
-      {tab === "prices" && <Prices branches={p.branches} prices={p.prices} />}
+      {tab === "prices" && <Prices branches={p.branches} prices={p.prices} online={p.onlinePricing} />}
       {tab === "branches" && <Branches branches={p.branches} />}
       {tab === "methods" && <Methods methods={p.methods} transfer={p.transfer} />}
       {tab === "policies" && <Policies policy={p.policy} />}
@@ -39,7 +36,8 @@ export function ClinicSettings(p: {
 }
 
 /* ---------------- Prices ---------------- */
-function Prices({ branches, prices }: { branches: Branch[]; prices: Price[] }) {
+function Prices({ branches, prices, online }: { branches: Branch[]; prices: Price[]; online: OnlinePricing }) {
+  const [tierEdit, setTierEdit] = useState<keyof OnlinePricing | null>(null);
   const locale = useLocale();
   const [edit, setEdit] = useState<{ b: Branch; vt: string } | null>(null);
   const get = (b: string, vt: string) => prices.find((x) => x.branchId === b && x.visitType === vt);
@@ -47,7 +45,18 @@ function Prices({ branches, prices }: { branches: Branch[]; prices: Price[] }) {
     <section className="card p-4 sm:p-5">
       <h2 className="text-lg font-bold">{L(locale, "أسعار الكشف", "Visit prices")}</h2>
       <p className="mb-2 text-sm text-muted">{L(locale, "السعر الجديد يُطبق على الحجوزات الجديدة فقط. الحجوزات القديمة تبقى بسعرها.", "A new price applies to new bookings only.")}</p>
-      {branches.filter((b) => b.active).map((b) => (
+      {branches.filter((b) => b.active && b.isOnline).map((b) => (
+        <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4">
+          <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
+          <p className="text-xs text-muted">{L(locale, "السعر يتحدد تلقائيًا حسب مكان إقامة المريض وجنسيته.", "The price is set automatically from where the patient lives and their nationality.")}</p>
+          {([["egypt", "مقيم داخل مصر (أي جنسية)", "Living in Egypt (any nationality)"], ["egyptianAbroad", "مصري مقيم خارج مصر", "Egyptian living abroad"], ["foreignAbroad", "غير مصري مقيم خارج مصر", "Non-Egyptian living abroad"],
+            ["urgentEgypt", "مستعجل — داخل مصر", "Urgent — in Egypt"], ["urgentEgyptianAbroad", "مستعجل — مصري بالخارج", "Urgent — Egyptian abroad"], ["urgentForeignAbroad", "مستعجل — غير مصري بالخارج", "Urgent — non-Egyptian abroad"]] as [keyof OnlinePricing, string, string][])
+            .map(([k, ar, en]) => <SettingRow key={k} label={L(locale, ar, en)} value={money(online[k], locale)} onEdit={() => setTierEdit(k)} />)}
+          {(() => { const u = get(b.id, "urgent"); return <SettingRow label={L(locale, "الاستشارة المستعجلة متاحة", "Urgent online consultations")} value={u?.offered ? L(locale, "نعم", "Yes") : L(locale, "لا", "No")} onEdit={() => setEdit({ b, vt: "urgent" })} />; })()}
+        </div>
+      ))}
+      {tierEdit && <TierSheet online={online} k={tierEdit} onClose={() => setTierEdit(null)} />}
+      {branches.filter((b) => b.active && !b.isOnline).map((b) => (
         <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4">
           <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
           {(b.isOnline ? ["regular"] : ["regular", "urgent"]).map((vt) => {
@@ -61,6 +70,18 @@ function Prices({ branches, prices }: { branches: Branch[]; prices: Price[] }) {
     </section>
   );
 }
+function TierSheet({ online, k, onClose }: { online: OnlinePricing; k: keyof OnlinePricing; onClose: () => void }) {
+  const locale = useLocale(); const { v, setV, dirty } = useDirty(online[k]); const { save, pending, view } = useSave();
+  return (
+    <Sheet open title={L(locale, "سعر الاستشارة الأونلاين", "Online consultation price")} onClose={onClose} dirty={dirty}
+      footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveOnlinePricingAction({ ...online, [k]: v }), onClose)} />}>
+      <label className="block"><span className="label">{L(locale, "السعر بالجنيه", "Price in EGP")}</span>
+        <input type="number" inputMode="numeric" min={0} step={100} className="input mt-1 text-2xl font-bold" value={v} onChange={(e) => setV(Math.max(0, Number(e.target.value) || 0))} /></label>
+      {view}
+    </Sheet>
+  );
+}
+
 function PriceSheet({ b, vt, cur, onClose }: { b: Branch; vt: string; cur?: Price; onClose: () => void }) {
   const locale = useLocale();
   const { v, setV, dirty } = useDirty({ price: cur?.price ?? 0, offered: cur?.offered ?? true });
@@ -131,6 +152,9 @@ function Methods({ methods, transfer }: { methods: Method[]; transfer: Transfer 
       <section className="card space-y-2 p-4 sm:p-5">
         <h2 className="text-lg font-bold">{L(locale, "التحويل اليدوي", "Manual transfer")}</h2>
         <SettingRow label={L(locale, "رقم التحويل واسم الحساب (إنستاباي / فودافون كاش)", "Transfer number and account name")} value={<span dir="ltr">{transfer.number} — {transfer.accountName}</span>} onEdit={() => setTr(true)} />
+        <SettingRow label={L(locale, "رقم واتساب لاستلام صور التحويل", "WhatsApp number for transfer screenshots")} value={<span dir="ltr">{transfer.whatsapp}</span>} onEdit={() => setTr(true)} />
+        <SettingRow label={L(locale, "التحويل متاح للمرضى فقط من الساعة (وردية يارا)", "Transfers offered only between (Yara's shift)")} value={`${fmt12(transfer.windowOpen, locale)} – ${fmt12(transfer.windowClose, locale)}`} onEdit={() => setTr(true)} />
+        <p className="text-xs text-muted">{L(locale, "خارج هذه الساعات يظهر للمرضى الدفع الإلكتروني فقط (Paymob)، لأنه يتأكد من الدفع ويؤكد الحجز تلقائيًا.", "Outside these hours patients only see online payment (Paymob), which confirms automatically.")}</p>
         {manual.map((m) => <Toggle key={m.key} label={locale === "en" ? m.nameEn : m.nameAr} checked={m.enabled} disabled={pending} onChange={(v) => on(m, v)}
           hint={m.key === "international_transfer" ? L(locale, "للاستشارات الأونلاين فقط", "Online consultations only") : undefined} />)}
         {im && <button type="button" className="btn btn-ghost btn-sm text-crimson" onClick={() => setIntl(true)}>{L(locale, "تعديل بيانات التحويل الدولي", "Edit international transfer details")}</button>}
@@ -152,6 +176,11 @@ function TransferSheet({ t, onClose }: { t: Transfer; onClose: () => void }) {
     <Sheet open title={L(locale, "حساب التحويل", "Transfer account")} onClose={onClose} dirty={dirty} footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveTransferAction(v), onClose)} />}>
       <label className="block"><span className="label">{L(locale, "رقم الموبايل للتحويل", "Mobile number for transfers")}</span><input className="input mt-1 text-lg" dir="ltr" inputMode="tel" value={v.number} onChange={(e) => setV({ ...v, number: e.target.value })} /></label>
       <label className="block"><span className="label">{L(locale, "اسم صاحب الحساب", "Account holder name")}</span><input className="input mt-1" value={v.accountName} onChange={(e) => setV({ ...v, accountName: e.target.value })} /></label>
+      <label className="block"><span className="label">{L(locale, "رقم واتساب لاستلام صور التحويل", "WhatsApp for screenshots")}</span><input className="input mt-1 text-lg" dir="ltr" inputMode="tel" value={v.whatsapp} onChange={(e) => setV({ ...v, whatsapp: e.target.value })} /></label>
+      <div className="grid grid-cols-2 gap-3">
+        <TimeSelect label={L(locale, "التحويل متاح من", "Transfers from")} value={v.windowOpen} onChange={(x) => setV({ ...v, windowOpen: x })} />
+        <TimeSelect label={L(locale, "إلى", "To")} value={v.windowClose === "23:59" ? "23:30" : v.windowClose} onChange={(x) => setV({ ...v, windowClose: x === "23:30" ? "23:59" : x })} />
+      </div>
       {view}
     </Sheet>
   );
@@ -180,6 +209,7 @@ function Policies({ policy }: { policy: Policy }) {
     { k: "rescheduleCutoffHours", label: L(locale, "المريض يقدر يغيّر موعده حتى قبل الموعد بـ", "Patients can change their time until"), value: L(locale, `${policy.rescheduleCutoffHours} ساعة`, `${policy.rescheduleCutoffHours} hours before`), unit: ["ساعة", "hours"], max: 168 },
     { k: "maxReschedules", label: L(locale, "أقصى عدد مرات لتغيير الموعد", "Maximum changes per booking"), value: L(locale, `${policy.maxReschedules} مرة`, `${policy.maxReschedules} times`), unit: ["مرة", "times"], max: 10 },
     { k: "cancelCutoffHours", label: L(locale, "المريض يقدر يلغي حتى قبل الموعد بـ", "Patients can cancel until"), value: L(locale, `${policy.cancelCutoffHours} ساعة`, `${policy.cancelCutoffHours} hours before`), unit: ["ساعة", "hours"], max: 336 },
+    { k: "urgentReleaseHours", label: L(locale, "الكشف المستعجل متاح حتى قبل الموعد بـ (بعدها يتحول لعادي)", "Urgent places sold until (then they become regular)"), value: L(locale, `${policy.urgentReleaseHours} ساعة`, `${policy.urgentReleaseHours} hours before`), unit: ["ساعة", "hours"], max: 168 },
     { k: "refundPercent", label: L(locale, "نسبة الاسترداد عند الإلغاء في الوقت المسموح", "Refund when cancelled in time"), value: `${policy.refundPercent}%`, unit: ["%", "%"], max: 100 },
     { k: "maxUnpaidHolds", label: L(locale, "عدد الحجوزات غير المدفوعة المسموح بها للمريض في نفس الوقت", "Unpaid bookings allowed per patient at once"), value: String(policy.maxUnpaidHolds), unit: ["", ""], min: 1, max: 5 },
   ];
@@ -216,12 +246,13 @@ function PolicySheet({ row, policy, onClose }: { row: { k: keyof Policy; label: 
 /* ---------------- Contact & identity ---------------- */
 function ContactTab({ contact, identity, canContact, canContent }: { contact: Contact; identity: Identity; canContact: boolean; canContent: boolean }) {
   const locale = useLocale();
-  const [edit, setEdit] = useState<"numbers" | "hours" | "helpline" | "names" | "social" | null>(null);
+  const [edit, setEdit] = useState<"numbers" | "hours" | "helpline" | "emergency" | "names" | "social" | null>(null);
   return (
     <section className="card p-4 sm:p-5">
       <h2 className="text-lg font-bold">{L(locale, "التواصل", "Contact")}</h2>
       {canContact && <>
         <SettingRow label={L(locale, "أرقام الحجز (واتساب)", "Booking numbers (WhatsApp)")} value={<span dir="ltr" className="block">{contact.numbers.join(" · ")}</span>} onEdit={() => setEdit("numbers")} />
+        <SettingRow label={L(locale, "رقم الطوارئ (اتصال وواتساب — لا يُحجز من الموقع)", "Emergency number (call & WhatsApp — not booked online)")} value={<span dir="ltr">{contact.emergency}</span>} onEdit={() => setEdit("emergency")} />
         <SettingRow label={L(locale, "مواعيد التواصل اليومية", "Daily contact hours")} value={`${fmt12(contact.open, locale)} – ${fmt12(contact.close, locale)}`} onEdit={() => setEdit("hours")} />
         <SettingRow label={L(locale, "خط دعم الصحة النفسية (يظهر في تنبيه الطوارئ)", "Mental-health helpline")} value={contact.helpline || <span className="text-muted">{L(locale, "غير محدد", "Not set")}</span>} onEdit={() => setEdit("helpline")} />
       </>}
@@ -232,6 +263,7 @@ function ContactTab({ contact, identity, canContact, canContent }: { contact: Co
       {edit === "numbers" && <NumbersSheet c={contact} onClose={() => setEdit(null)} />}
       {edit === "hours" && <HoursSheet c={contact} onClose={() => setEdit(null)} />}
       {edit === "helpline" && <TextSheet title={L(locale, "خط دعم الصحة النفسية", "Mental-health helpline")} value={contact.helpline} ltr onClose={() => setEdit(null)} onSave={(x) => S.saveContactAction({ ...contact, helpline: x })} />}
+      {edit === "emergency" && <TextSheet title={L(locale, "رقم الطوارئ", "Emergency number")} value={contact.emergency} ltr onClose={() => setEdit(null)} onSave={(x) => S.saveContactAction({ ...contact, emergency: x })} />}
       {edit === "names" && <IdentitySheet id={identity} fields={["doctorAr", "doctorEn", "nameAr", "nameEn"]} onClose={() => setEdit(null)} />}
       {edit === "social" && <IdentitySheet id={identity} fields={["facebook", "facebook2", "instagram", "youtube", "tiktok"]} onClose={() => setEdit(null)} />}
     </section>

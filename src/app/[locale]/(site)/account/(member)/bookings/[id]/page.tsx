@@ -87,10 +87,10 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
             <div className="flex justify-between rounded-lg bg-paper p-3"><dt>{L(locale, "رقم التحويل (إنستاباي / فودافون كاش)", "Transfer number (InstaPay / Vodafone Cash)")}</dt><dd className="font-bold" dir="ltr">{c.transfer.number}</dd></div>
             <div className="flex justify-between rounded-lg bg-paper p-3"><dt>{L(locale, "اسم الحساب", "Account name")}</dt><dd className="font-bold">{c.transfer.accountName}</dd></div>
           </dl>
-          <p className="text-sm text-ink-soft">{L(locale, "بعد التحويل أرسل الصورة على واتساب لأحد الأرقام التالية، أو ارفعها هنا:", "After transferring, send the screenshot on WhatsApp to one of these numbers, or upload it here:")}</p>
-          <WhatsAppButtons numbers={c.contact.numbers} message={waMsg} />
+          <p className="text-sm text-ink-soft">{L(locale, "بعد التحويل أرسل صورة التحويل على واتساب لهذا الرقم، أو ارفعها هنا:", "After transferring, send the screenshot on WhatsApp to this number, or upload it here:")}</p>
+          <WhatsAppButtons numbers={[c.transfer.whatsapp]} message={waMsg} />
           <ReceiptUpload bookingId={b.id} patientId={p.id} uploaded={receipts.length} />
-          {b.holdKind === "transfer" && <p className="text-xs text-muted">{L(locale, `المهلة تُحسب داخل مواعيد التواصل فقط (${c.contact.open}–${c.contact.close}).`, `The hold only counts inside contact hours (${c.contact.open}–${c.contact.close}).`)}</p>}
+          {b.holdKind === "transfer" && <p className="text-xs text-muted">{L(locale, `المهلة تُحسب داخل مواعيد مراجعة التحويلات فقط (${c.transfer.windowOpen}–${c.transfer.windowClose}).`, `The hold only counts while transfers are reviewed (${c.transfer.windowOpen}–${c.transfer.windowClose}).`)}</p>}
         </div>
       )}
 

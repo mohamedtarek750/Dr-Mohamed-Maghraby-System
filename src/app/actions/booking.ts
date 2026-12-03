@@ -6,7 +6,7 @@ import { fail } from "@/server/lib/errors";
 import { db, schema } from "@/server/db";
 import { branchAvailability } from "@/server/services/schedule";
 import { createProfile, myProfiles, updateProfile } from "@/server/services/patients";
-import { createPatientHold, cancelByPatient, rescheduleBooking, cancelPendingReschedule } from "@/server/services/bookings";
+import { createPatientHold, cancelByPatient, rescheduleBooking, cancelPendingReschedule, onlineOrBranchPrice } from "@/server/services/bookings";
 import { availableMethods, startGatewayPayment, mockCheckoutOutcome } from "@/server/services/payments";
 import { storeUpload, addDocument } from "@/server/services/documents";
 import { notifyStaff } from "@/server/services/notify";
@@ -49,7 +49,7 @@ export async function updateProfileAction(id: string, input: z.infer<typeof Prof
 export async function paymentOptionsAction(branchId: string) {
   return act(async () => {
     const [b] = await db.select().from(schema.branches).where(eq(schema.branches.id, z.string().uuid().parse(branchId)));
-    const methods = await availableMethods({ online: !!b?.isOnline });
+    const methods = await availableMethods({ online: !!b?.isOnline, atCheckout: true });
     return methods.map((m) => ({ key: m.key, nameAr: m.nameAr, nameEn: m.nameEn, channel: m.channel, instant: m.instant, group: m.group, instructionsAr: m.instructionsAr, instructionsEn: m.instructionsEn }));
   });
 }
@@ -58,6 +58,9 @@ const HoldInput = z.object({
   sessionId: z.string().uuid(), visitType: z.enum(["regular", "urgent"]), patientId: z.string().uuid(), isFollowUp: z.boolean(),
   consents: z.object({ terms: z.boolean(), privacy: z.boolean(), telemedicine: z.boolean().optional() }),
   method: z.string().min(2).max(60),
+  residenceCountry: z.string().regex(/^[A-Z]{2}$/).optional().nullable(),
+  nationality: z.string().regex(/^[A-Z]{2}$/).optional().nullable(),
+  passportDocId: z.string().uuid().optional().nullable(),
 });
 
 /** Payment step: re-checks availability on the server; the seat hold starts here. */
@@ -72,15 +75,16 @@ export async function createHoldAction(input: z.infer<typeof HoldInput>) {
     if (d.consents.telemedicine) consents.telemedicine = now;
     const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, d.sessionId));
     if (!s) fail("not_found", 404);
-    const methods = await availableMethods({ online: true });
+    const methods = await availableMethods({ online: true, atCheckout: true });
     const m = methods.find((x) => x.key === d.method);
-    if (!m) fail("invalid_method");
+    if (!m) fail(["instapay", "vodafone_cash", "international_transfer"].includes(d.method) ? "transfer_closed_now" : "invalid_method");
     const manual = m!.channel === "manual";
     const kiosk = m!.key === "paymob_kiosk";
     const b = await createPatientHold({
       accountId: v.user.id, patientId: d.patientId, sessionId: d.sessionId, visitType: d.visitType, isFollowUp: d.isFollowUp, consents,
       holdKind: manual ? "transfer" : kiosk ? "kiosk" : "online", ip: await clientIp(),
       kioskExpiry: kiosk ? new Date(Date.now() + 24 * 3600_000) : undefined,
+      residenceCountry: d.residenceCountry ?? null, nationality: d.nationality ?? null, passportDocId: d.passportDocId ?? null,
     });
     if (manual) { await notifyStaff(b.id, "awaiting_transfer").catch(() => {}); return { bookingId: b.id, redirectUrl: null as string | null }; }
     const p = await startGatewayPayment(v.user.id, b.id, m!.key);
@@ -108,7 +112,7 @@ export async function uploadPatientDocumentAction(form: FormData) {
     const v = await patient();
     const file = form.get("file");
     const patientId = z.string().uuid().parse(form.get("patientId"));
-    const docType = z.enum(["prescription", "lab", "scan", "other", "receipt"]).parse(form.get("docType"));
+    const docType = z.enum(["prescription", "lab", "scan", "other", "receipt", "passport"]).parse(form.get("docType"));
     const bookingId = form.get("bookingId") ? z.string().uuid().parse(form.get("bookingId")) : null;
     if (!(file instanceof File)) fail("file_type");
     const [p] = await db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.id, patientId), eq(schema.patientProfiles.accountId, v.user.id)));
@@ -119,8 +123,14 @@ export async function uploadPatientDocumentAction(form: FormData) {
     }
     const fileId = await storeUpload(Buffer.from(await (file as File).arrayBuffer()), v.user.id);
     if (bookingId && docType === "receipt") await notifyStaff(bookingId, "receipt_uploaded").catch(() => {});
-    await addDocument({ patientId, bookingId, fileId, docType, title: String(form.get("title") || "").slice(0, 120) || undefined, uploadedBy: v.user.id });
+    const doc = await addDocument({ patientId, bookingId, fileId, docType, title: String(form.get("title") || "").slice(0, 120) || undefined, uploadedBy: v.user.id });
+    return { documentId: doc.id };
   });
+}
+
+/** Online price preview from residence and nationality (the server recomputes it when the booking is made). */
+export async function onlinePriceAction(branchId: string, visitType: "regular" | "urgent", residence: string, nationality: string) {
+  return act(async () => onlineOrBranchPrice(db, z.string().uuid().parse(branchId), z.enum(["regular", "urgent"]).parse(visitType), z.string().regex(/^[A-Z]{2}$/).parse(residence), z.string().regex(/^[A-Z]{2}$/).parse(nationality)));
 }
 
 export async function cancelBookingAction(bookingId: string) {

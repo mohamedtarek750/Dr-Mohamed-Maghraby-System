@@ -12,20 +12,25 @@ export type Policy = {
   refundPercent: number;
   refundDifference: boolean;
   maxUnpaidHolds: number;
+  /** Urgent places are sold until this many hours before the period; unsold ones then become regular places. */
+  urgentReleaseHours: number;
 };
-export type Contact = { numbers: string[]; open: string; close: string; helpline: string; email: string };
+export type Contact = { numbers: string[]; open: string; close: string; helpline: string; email: string; emergency: string };
 export type Identity = { nameAr: string; nameEn: string; doctorAr: string; doctorEn: string; facebook: string; facebook2: string; instagram: string; youtube: string; tiktok: string };
-export type Transfer = { number: string; accountName: string };
+/** Manual transfers (InstaPay / Vodafone Cash) are offered only inside the booking staff shift. */
+export type Transfer = { number: string; accountName: string; whatsapp: string; windowOpen: string; windowClose: string };
+/** Online consultation price depends on where the patient lives and their nationality. */
+export type OnlinePricing = { egypt: number; egyptianAbroad: number; foreignAbroad: number; urgentEgypt: number; urgentEgyptianAbroad: number; urgentForeignAbroad: number };
 
 export const DEFAULTS = {
   policy: {
     holdOnlineMin: 10, holdTransferMin: 120, bookingWindowDays: 30, closeBeforeMin: 60,
-    rescheduleCutoffHours: 6, maxReschedules: 2, cancelCutoffHours: 24, refundPercent: 100,
-    refundDifference: false, maxUnpaidHolds: 1,
+    rescheduleCutoffHours: 48, maxReschedules: 2, cancelCutoffHours: 168, refundPercent: 100,
+    refundDifference: false, maxUnpaidHolds: 1, urgentReleaseHours: 48,
   } as Policy,
   contact: {
     numbers: ["01142009433", "01055011901", "01020805974", "01035563448"],
-    open: "13:00", close: "23:00", helpline: "", email: "",
+    open: "13:00", close: "23:00", helpline: "", email: "", emergency: "01142009433",
   } as Contact,
   identity: {
     nameAr: "عيادات د. محمد مغربي — للأمراض النفسية وأمراض المخ والأعصاب",
@@ -38,7 +43,8 @@ export const DEFAULTS = {
     youtube: "https://www.youtube.com/@dr.mohamedmaghraby",
     tiktok: "https://www.tiktok.com/@mohamed.maghrabyy",
   } as Identity,
-  transfer: { number: "01095042201", accountName: "يارا مصطفى" } as Transfer,
+  transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59" } as Transfer,
+  onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4500, urgentEgyptianAbroad: 7500, urgentForeignAbroad: 15000 } as OnlinePricing,
 };
 type Defaults = typeof DEFAULTS;
 export type SettingKey = keyof Defaults;

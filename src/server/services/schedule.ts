@@ -85,10 +85,21 @@ export async function sessionsWithCounts(where: { from: string; to: string; bran
     .then((rows) => rows.map((r) => ({ ...r.s, takenRegular: Number(r.takenRegular), takenUrgent: Number(r.takenUrgent) })));
 }
 
-export function periodState(s: SessionWithCounts, closeBeforeMin: number, urgentOffered: boolean, now = new Date()): PeriodState {
+/**
+ * Effective capacity at a moment. Urgent places are sold until `releaseHours` before the period;
+ * after that any unsold urgent place becomes a regular place and no more urgent bookings are taken.
+ */
+export function effectiveCapacity(s: { startsAt: Date; capacityRegular: number; capacityUrgent: number }, takenUrgent: number, releaseHours: number, now = new Date()) {
+  const released = s.startsAt.getTime() - releaseHours * 3600_000 <= now.getTime();
+  if (!released) return { regular: s.capacityRegular, urgent: s.capacityUrgent, released };
+  return { regular: s.capacityRegular + Math.max(0, s.capacityUrgent - takenUrgent), urgent: 0, released };
+}
+
+export function periodState(s: SessionWithCounts, closeBeforeMin: number, urgentOffered: boolean, now = new Date(), releaseHours = 48): PeriodState {
   if (s.startsAt.getTime() - closeBeforeMin * 60_000 <= now.getTime()) return "closed";
-  const reg = s.takenRegular < s.capacityRegular;
-  const urg = urgentOffered && s.takenUrgent < s.capacityUrgent;
+  const cap = effectiveCapacity(s, s.takenUrgent, urgentOffered ? releaseHours : 0, now);
+  const reg = s.takenRegular < cap.regular;
+  const urg = urgentOffered && s.takenUrgent < cap.urgent;
   if (reg) return "available";
   if (urg) return "urgent_only";
   return "full";
@@ -106,7 +117,7 @@ export async function branchAvailability(branchId: string, now = new Date()) {
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
   for (const s of list) {
-    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now);
+    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now, policy.urgentReleaseHours);
     days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
   }
   for (const d of Object.values(days)) {

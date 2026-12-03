@@ -81,6 +81,7 @@ export async function notifyStaff(bookingId: string, kind: "paid" | "awaiting_tr
     `الفرع: ${br.nameAr}`, `الموعد: ${when}`, `نوع الكشف: ${b.visitType === "urgent" ? "مستعجل" : "عادي"}`, `حالة الدفع: ${status}`,
   ];
   if (kind !== "paid" && b.holdExpiresAt) lines.push("", `⚠️ يجب تأكيد التحويل أو رفضه قبل: ${new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "long", hour: "2-digit", minute: "2-digit" }).format(b.holdExpiresAt)} — بعدها يتحرر المكان تلقائيًا.`);
+  if (br.isOnline) lines.push("", "استشارة أونلاين: راجع صورة الجواز وصورة التحويل، ثم حدّد ساعة الاستشارة ورابط زووم من صفحة الحجز.");
   lines.push("", `فتح الحجز: ${env.appUrl()}/dashboard/bookings/${b.id}`, kind !== "paid" ? `قائمة انتظار التحويل: ${env.appUrl()}/dashboard/transfers` : "");
   for (const email of to) await sendEmail({ to: email, subject: subj, text: lines.join("\n") });
 }

@@ -30,6 +30,10 @@ export const PERMISSIONS = [
   ["reports", "reports.financial", "رؤية تقارير الإيرادات", "See revenue reports"],
   ["reports", "reports.operational", "رؤية تقارير الحجوزات والإشغال", "See booking and occupancy reports"],
   ["reports", "reports.export", "تصدير التقارير", "Export reports"],
+  ["reports", "reports.profit", "رؤية الربح الشهري والسنوي", "See monthly and yearly profit"],
+  ["reports", "reports.countries", "رؤية تحليل المرضى حسب البلد", "See patients by country"],
+  ["reports", "expenses.manage", "إضافة المصاريف والمرتبات والموظفين", "Add expenses, salaries and employees"],
+  ["patients", "patients.followup", "رؤية المرضى الذين لم يعودوا للمتابعة", "See patients who did not come back"],
   ["schedule", "schedule.view", "رؤية جدول المواعيد", "See the schedule"],
   ["schedule", "schedule.manage", "إضافة أو تعديل أو حذف الفترات وتحديد السعة", "Add, change or remove periods and set capacity"],
   ["schedule", "schedule.manage_exceptions", "إغلاق يوم أو إضافة فترة استثنائية", "Close a date or add a one-off period"],
@@ -69,6 +73,7 @@ export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwn
       "bookings.reschedule", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link",
       "patients.view", "patients.view_contact", "patients.create", "patients.edit", "documents.upload",
       "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view",
+      "expenses.manage", "patients.followup",
     ],
   },
   {

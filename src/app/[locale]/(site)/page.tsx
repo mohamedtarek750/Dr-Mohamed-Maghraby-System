@@ -6,6 +6,7 @@ import { Link } from "@/i18n/navigation";
 import { getClinic, getContent } from "@/server/services/clinic";
 import { BranchCard, daysText } from "@/components/branch-card";
 import { Reveal, Stagger } from "@/components/motion";
+import { EmergencyNote } from "@/components/emergency-note";
 import { JsonLd, pageMeta } from "@/lib/seo";
 import { clinicJsonLd } from "@/lib/jsonld";
 import { L } from "@/lib/l";
@@ -77,6 +78,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
           {c.branches.map((b) => <BranchCard key={b.id} b={b} locale={locale} />)}
         </Stagger>
         <p className="mt-4 text-sm text-muted">{L(locale, "الدخول بأسبقية الحضور داخل الفترة المحجوزة.", "Entry is in order of arrival within the booked period.")}</p>
+        <div className="mt-6"><EmergencyNote locale={locale} number={c.contact.emergency} /></div>
       </section>
     </>
   );

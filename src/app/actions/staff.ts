@@ -9,6 +9,7 @@ import { audit } from "@/server/lib/audit";
 import type { Permission } from "@/server/lib/permissions";
 import * as B from "@/server/services/bookings";
 import * as A from "@/server/services/admin";
+import * as B2 from "@/server/services/business";
 import { recordManualPayment } from "@/server/services/payments";
 import { createProfile, linkProfile, mergeProfiles, searchPatients } from "@/server/services/patients";
 import { storeUpload, addDocument, documentUrl, receiptUrl, deleteDocument } from "@/server/services/documents";
@@ -183,7 +184,8 @@ export async function openDocumentAction(documentId: string) {
     const a = await staff(["documents.view", "payments.view_receipts"]);
     const [d] = await db.select().from(schema.documents).where(eq(schema.documents.id, uuid.parse(documentId)));
     if (!d) fail("not_found", 404);
-    if (d!.docType === "receipt" ? !a.perms.has("payments.view_receipts") && !a.perms.has("documents.view") : !a.perms.has("documents.view")) fail("forbidden", 403);
+    const adminDoc = d!.docType === "receipt" || d!.docType === "passport";
+    if (adminDoc ? !a.perms.has("payments.view_receipts") && !a.perms.has("documents.view") : !a.perms.has("documents.view")) fail("forbidden", 403);
     return { url: await documentUrl(a.id, documentId) };
   });
 }
@@ -278,14 +280,21 @@ export async function savePolicyAction(v: typeof DEFAULTS.policy) {
   return act(async () => {
     const a = await staff("policies.manage");
     const n = z.number().int().min(0).max(100000);
-    await A.saveSetting(a, "policy", z.object({ holdOnlineMin: n, holdTransferMin: n, bookingWindowDays: n, closeBeforeMin: n, rescheduleCutoffHours: n, maxReschedules: n, cancelCutoffHours: n, refundPercent: z.number().int().min(0).max(100), refundDifference: z.boolean(), maxUnpaidHolds: z.number().int().min(1).max(10) }).parse(v));
+    await A.saveSetting(a, "policy", z.object({ holdOnlineMin: n, holdTransferMin: n, bookingWindowDays: n, closeBeforeMin: n, rescheduleCutoffHours: n, maxReschedules: n, cancelCutoffHours: n, refundPercent: z.number().int().min(0).max(100), refundDifference: z.boolean(), maxUnpaidHolds: z.number().int().min(1).max(10), urgentReleaseHours: n }).parse(v));
   });
 }
 export async function saveContactAction(v: typeof DEFAULTS.contact) {
-  return act(async () => { const a = await staff("contact.manage"); await A.saveSetting(a, "contact", z.object({ numbers: z.array(z.string().regex(/^0\d{10}$/)).min(1).max(8), open: HHMM, close: HHMM, helpline: z.string().max(60), email: z.string().max(200) }).parse(v)); });
+  return act(async () => { const a = await staff("contact.manage"); await A.saveSetting(a, "contact", z.object({ numbers: z.array(z.string().regex(/^0\d{10}$/)).min(1).max(8), open: HHMM, close: HHMM, helpline: z.string().max(60), email: z.string().max(200), emergency: z.string().max(30) }).parse(v)); });
 }
 export async function saveTransferAction(v: typeof DEFAULTS.transfer) {
-  return act(async () => { const a = await staff("payment_methods.manage"); await A.saveSetting(a, "transfer", z.object({ number: z.string().min(5).max(30), accountName: z.string().min(2).max(100) }).parse(v)); });
+  return act(async () => { const a = await staff("payment_methods.manage"); await A.saveSetting(a, "transfer", z.object({ number: z.string().min(5).max(30), accountName: z.string().min(2).max(100), whatsapp: z.string().regex(/^0\d{10}$/), windowOpen: HHMM, windowClose: HHMM }).parse(v)); });
+}
+export async function saveOnlinePricingAction(v: typeof DEFAULTS.onlinePricing) {
+  return act(async () => {
+    const a = await staff("prices.manage");
+    const n = z.number().int().min(0).max(10_000_000);
+    await A.saveSetting(a, "onlinePricing", z.object({ egypt: n, egyptianAbroad: n, foreignAbroad: n, urgentEgypt: n, urgentEgyptianAbroad: n, urgentForeignAbroad: n }).parse(v));
+  });
 }
 export async function saveIdentityAction(v: typeof DEFAULTS.identity) {
   return act(async () => { const a = await staff("content.manage"); await A.saveSetting(a, "identity", z.object({ nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), doctorAr: z.string().min(2).max(80), doctorEn: z.string().min(2).max(80), facebook: z.string().url(), facebook2: z.string().url().or(z.literal("")), instagram: z.string().url().or(z.literal("")), youtube: z.string().url().or(z.literal("")), tiktok: z.string().url().or(z.literal("")) }).parse(v)); });
@@ -318,4 +327,25 @@ export async function setRolePermAction(roleId: string, permission: string, on: 
 }
 export async function deleteRoleAction(roleId: string) {
   return act(async () => { const a = await staff("roles.manage"); await A.deleteRole(a, uuid.parse(roleId)); });
+}
+
+/* ---------- expenses & payroll (Yara and the doctor) ---------- */
+const MONTH = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+export async function saveEmployeeAction(id: string | null, v: { name: string; title: string; monthlySalary: number; startMonth: string; endMonth: string | null }) {
+  return act(async () => { const a = await staff("expenses.manage"); await B2.saveEmployee(a, id ? uuid.parse(id) : null, z.object({ name: z.string().trim().min(2).max(100), title: z.string().max(100), monthlySalary: z.number().int().min(0).max(10_000_000), startMonth: MONTH, endMonth: MONTH.nullable() }).parse(v)); });
+}
+export async function deleteEmployeeAction(id: string) {
+  return act(async () => { const a = await staff("expenses.manage"); await B2.deleteEmployee(a, uuid.parse(id)); });
+}
+export async function saveRecurringAction(id: string | null, v: { name: string; category: string; monthlyAmount: number; startMonth: string; endMonth: string | null }) {
+  return act(async () => { const a = await staff("expenses.manage"); await B2.saveRecurring(a, id ? uuid.parse(id) : null, z.object({ name: z.string().trim().min(2).max(100), category: z.enum(["rent", "installment", "other"]), monthlyAmount: z.number().int().min(0).max(100_000_000), startMonth: MONTH, endMonth: MONTH.nullable() }).parse(v)); });
+}
+export async function deleteRecurringAction(id: string) {
+  return act(async () => { const a = await staff("expenses.manage"); await B2.deleteRecurring(a, uuid.parse(id)); });
+}
+export async function saveExpenseAction(id: string | null, v: { date: string; category: string; amount: number; note: string | null }) {
+  return act(async () => { const a = await staff("expenses.manage"); await B2.saveExpense(a, id ? uuid.parse(id) : null, z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), category: z.enum(["supplies", "bills", "maintenance", "marketing", "other"]), amount: z.number().int().min(0).max(100_000_000), note: z.string().max(300).nullable() }).parse(v)); });
+}
+export async function deleteExpenseAction(id: string) {
+  return act(async () => { const a = await staff("expenses.manage"); await B2.deleteExpense(a, uuid.parse(id)); });
 }

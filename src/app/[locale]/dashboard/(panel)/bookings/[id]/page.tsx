@@ -11,6 +11,7 @@ import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
 import { Section } from "@/components/dash/kit";
 import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, StaffReschedule, RecordPayment, TransferActions, CallRow, DocViewerButton, RefundControls } from "@/components/dash/booking-actions";
 import { L, money } from "@/lib/l";
+import { countryName } from "@/lib/countries";
 import { audit } from "@/server/lib/audit";
 
 export default async function BookingDetail({ params }: { params: Promise<{ locale: string; id: string }> }) {
@@ -44,6 +45,12 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
           {has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}{u?.email && ` · ${u.email}`}</p>}
           <p className="mt-2 text-sm">{b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {b.isFollowUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>
           {has("payments.view") && <p className="mt-1 text-sm">{L(locale, "السعر", "Price")}: <b>{money(b.price, locale)}</b> · {L(locale, "المدفوع", "Paid")}: <b>{money(b.amountPaid, locale)}</b></p>}
+          {br.isOnline && (b.residenceCountry || b.passportDocId) && (
+            <div className="mt-3 rounded-xl bg-paper p-3 text-sm">
+              <p>{L(locale, "مقيم في", "Lives in")}: <b>{countryName(b.residenceCountry ?? "EG", locale)}</b> · {L(locale, "الجنسية", "Nationality")}: <b>{countryName(b.nationality ?? "EG", locale)}</b></p>
+              {b.passportDocId && (has("payments.view_receipts") || has("documents.view")) && <div className="mt-2"><DocViewerButton documentId={b.passportDocId} label={L(locale, "عرض جواز السفر", "View passport")} /></div>}
+            </div>
+          )}
           {b.status === "awaiting_transfer" && holdActive(b) && <p className="mt-1 text-sm text-warn">{L(locale, "المهلة حتى", "Hold until")} {fmtDateTime(b.holdExpiresAt!, locale)}</p>}
         </Section>
 

@@ -50,7 +50,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
         </Link>
       )}
       {!isOwner && v.perms.has("bookings.set_meeting_link") && o.onlineToSchedule.length > 0 && (
-        <Section title={L(locale, `استشارات أونلاين تحتاج تحديد موعد (${o.onlineToSchedule.length})`, `Online consultations waiting for a time (${o.onlineToSchedule.length})`)}>
+        <Section title={L(locale, `استشارات أونلاين تنتظر التأكيد وتحديد الموعد (${o.onlineToSchedule.length})`, `Online consultations to check and schedule (${o.onlineToSchedule.length})`)}>
           <ul className="space-y-1 text-sm">
             {o.onlineToSchedule.map((x) => (
               <li key={x.id}><Link href={`/dashboard/bookings/${x.id}`} className="flex justify-between gap-2 rounded-lg bg-warn-soft p-2 text-warn hover:underline"><span>{x.name} · <span dir="ltr">{x.code}</span></span><span>{fmtShortDate(x.date, locale)}</span></Link></li>
