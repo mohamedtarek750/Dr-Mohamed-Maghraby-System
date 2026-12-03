@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useLocale } from "next-intl";
-import { Menu, X, LogOut, Home, Plus, Wallet, Phone, List, CalendarDays, Users, BarChart3, Undo2, Clock, Settings, FileText, ShieldCheck, History, Mail, UserRound, Repeat, Globe, TrendingUp, Receipt } from "lucide-react";
+import { ArrowRight, ArrowLeft, Menu, X, LogOut, Home, Plus, Wallet, Phone, List, CalendarDays, Users, BarChart3, Undo2, Clock, Settings, FileText, ShieldCheck, History, Mail, UserRound, Repeat, Globe, TrendingUp, Receipt } from "lucide-react";
 
 const ICONS: Record<string, typeof Home> = { home: Home, plus: Plus, wallet: Wallet, phone: Phone, list: List, calendar: CalendarDays, users: Users, chart: BarChart3, undo: Undo2, clock: Clock, settings: Settings, file: FileText, shield: ShieldCheck, history: History, mail: Mail, user: UserRound, repeat: Repeat, globe: Globe, profit: TrendingUp, receipt: Receipt };
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
@@ -59,8 +59,21 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
       </div>
       <div className="flex">
         <aside className={cn("sticky hidden w-64 shrink-0 overflow-y-auto border-e border-line bg-white lg:block", banner ? "top-[5.25rem] h-[calc(100dvh-5.25rem)]" : "top-14 h-[calc(100dvh-3.5rem)]")}>{list}</aside>
-        <main id="main" className="min-w-0 flex-1 px-3 py-5 sm:px-5"><div className="mx-auto max-w-5xl">{children}</div></main>
+        <main id="main" className="min-w-0 flex-1 px-3 py-5 sm:px-5"><div className="mx-auto max-w-5xl">{path !== "/dashboard" && <BackButton path={path} />}{children}</div></main>
       </div>
     </>
   );
+}
+
+/** Plain navigation back: previous page if we came from inside the dashboard, otherwise one level up. Never undoes anything. */
+function BackButton({ path }: { path: string }) {
+  const locale = useLocale(); const router = useRouter();
+  const up = path.split("/").slice(0, -1).join("/") || "/dashboard";
+  const go = () => {
+    const ref = typeof document !== "undefined" ? document.referrer : "";
+    if (window.history.length > 1 && (!ref || new URL(ref).origin === window.location.origin)) router.back();
+    else router.push(up);
+  };
+  const Icon = locale === "en" ? ArrowLeft : ArrowRight;
+  return <button type="button" onClick={go} className="mb-3 inline-flex items-center gap-1 text-sm font-semibold text-ink-soft hover:text-crimson"><Icon size={16} />{L(locale, "رجوع", "Back")}</button>;
 }
