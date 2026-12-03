@@ -135,7 +135,7 @@ export function StaffCancel({ bookingId }: { bookingId: string }) {
 type Sess = { id: string; startTime: string; endTime: string; capR: number; capU: number; takenR: number | null; takenU: number | null };
 export function SlotPicker({ branches, onPick, defaultBranch }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: "regular" | "urgent"; price: number }) => void; defaultBranch?: string }) {
   const locale = useLocale();
-  const [branchId, setBranchId] = useState(defaultBranch ?? branches[0]?.id); const [date, setDate] = useState(() => new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10));
+  const [branchId, setBranchId] = useState(defaultBranch ?? branches[0]?.id); const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()); const [date, setDate] = useState(today);
   const [data, setData] = useState<{ prices: { regular: number; urgent: number | null }; sessions: Sess[] } | null>(null);
   const [sel, setSel] = useState<string | null>(null); const [vt, setVt] = useState<"regular" | "urgent">("regular");
   useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date]);
@@ -145,7 +145,7 @@ export function SlotPicker({ branches, onPick, defaultBranch }: { branches: { id
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label={L(locale, "الفرع", "Branch")}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-        <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} aria-label={L(locale, "التاريخ", "Date")} />
+        <input type="date" className="input" min={today} value={date} onChange={(e) => setDate(e.target.value && e.target.value < today ? today : e.target.value)} aria-label={L(locale, "التاريخ", "Date")} />
       </div>
       {!data ? <p className="text-sm text-muted">…</p> : !data.sessions.length ? <p className="text-sm text-muted">{L(locale, "لا توجد فترات في هذا اليوم.", "No periods on this day.")}</p> : (
         <div className="grid gap-2">
