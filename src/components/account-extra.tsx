@@ -167,3 +167,31 @@ export function AccountSettings({ user }: { user: { email: string; phone: string
     </div>
   );
 }
+
+/** Change the sign-in email: current password, then a code sent to the new address. */
+export function EmailChange({ current }: { current: string }) {
+  const locale = useLocale(); const err = useErr(); const router = useRouter();
+  const [f, setF] = useState({ email: "", password: "" }); const [sent, setSent] = useState(false); const [dev, setDev] = useState<string | null>(null);
+  const [code, setCode] = useState(""); const [e, setE] = useState<string | null>(null); const [ok, setOk] = useState(false); const [pending, start] = useTransition();
+  if (ok) return <Alert kind="ok">{L(locale, "تم تغيير البريد. استخدم البريد الجديد في الدخول من الآن.", "Email changed. Use the new email to sign in from now on.")}</Alert>;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">{L(locale, "البريد الحالي:", "Current email:")} <span dir="ltr">{current}</span></p>
+      {e && <Alert>{err(e)}</Alert>}
+      {!sent ? (
+        <form className="space-y-3" onSubmit={(ev) => { ev.preventDefault(); setE(null); start(async () => { const r = await requestEmailChangeAction(f); if (r.ok) { setSent(true); setDev(r.data!.devCode); } else setE(r.error); }); }}>
+          <Field label={L(locale, "البريد الجديد", "New email")}>{(id) => <input id={id} type="email" dir="ltr" className="input" value={f.email} onChange={(x) => setF({ ...f, email: x.target.value })} required />}</Field>
+          <Field label={L(locale, "كلمة المرور الحالية", "Current password")}>{(id) => <input id={id} type="password" dir="ltr" className="input" autoComplete="current-password" value={f.password} onChange={(x) => setF({ ...f, password: x.target.value })} required />}</Field>
+          <Submit pending={pending}>{L(locale, "إرسال رمز للبريد الجديد", "Send a code to the new email")}</Submit>
+        </form>
+      ) : (
+        <form className="space-y-3" onSubmit={(ev) => { ev.preventDefault(); setE(null); start(async () => { const r = await confirmEmailChangeAction({ code }); if (r.ok) { setOk(true); router.refresh(); } else setE(r.error); }); }}>
+          <p className="text-sm">{L(locale, "أرسلنا رمزًا إلى", "We sent a code to")} <b dir="ltr">{f.email}</b></p>
+          {dev && <DevCode code={dev} />}
+          <Field label={L(locale, "رمز التأكيد", "Confirmation code")}>{(id) => <input id={id} inputMode="numeric" dir="ltr" className="input" value={code} onChange={(x) => setCode(x.target.value)} required />}</Field>
+          <div className="flex gap-2"><Submit pending={pending}>{L(locale, "تأكيد", "Confirm")}</Submit><button type="button" className="btn btn-ghost" onClick={() => { setSent(false); setCode(""); }}>{L(locale, "رجوع", "Back")}</button></div>
+        </form>
+      )}
+    </div>
+  );
+}
