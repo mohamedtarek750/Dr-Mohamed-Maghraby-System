@@ -92,7 +92,7 @@ const codeEmail = (to: string, code: string, kind: "verify" | "reset" | "login" 
   const subj = { verify: "Verify your email / تأكيد البريد الإلكتروني", reset: "Reset your password / إعادة تعيين كلمة المرور", login: "Your sign-in code / رمز الدخول", change: "Confirm your new email / تأكيد البريد الجديد" }[kind];
   return sendEmail({
     to, subject: subj,
-    text: `الرمز: ${code}\nصالح لمدة 15 دقيقة. إذا لم تطلب هذا الرمز تجاهل الرسالة.\n\nCode: ${code}\nValid for 15 minutes. If you did not request it, ignore this email.`,
+    text: `${subj.split(" / ")[1]}\nالرمز: ${code}\nصالح لمدة 15 دقيقة. إذا لم تطلب هذا الرمز تجاهل الرسالة.\n\n— — —\n\n${subj.split(" / ")[0]}\nCode: ${code}\nValid for 15 minutes. If you did not request it, ignore this email.`,
   });
 };
 

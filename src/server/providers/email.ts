@@ -1,5 +1,6 @@
 import { db, schema } from "../db";
 import { env } from "../lib/env";
+import { brandedHtml } from "./email-html";
 
 export interface EmailMessage { to: string; subject: string; text: string; attachments?: { filename: string; content: string }[] }
 export interface EmailProvider { name: string; send(m: EmailMessage): Promise<void> }
@@ -18,7 +19,7 @@ class ResendEmailProvider implements EmailProvider {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text, attachments: m.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) }),
+      body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) }),
     });
     if (!res.ok) throw new Error(`resend ${res.status}`);
   }
@@ -33,7 +34,7 @@ class GmailEmailProvider implements EmailProvider {
     if (!user || !pass) throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD not configured");
     const nodemailer = (await import("nodemailer")).default;
     const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
-    await t.sendMail({ from: `"${process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby"}" <${user}>`, to: m.to, subject: m.subject, text: m.text, attachments: m.attachments });
+    await t.sendMail({ from: `"${process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby"}" <${user}>`, to: m.to, subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments });
   }
 }
 
