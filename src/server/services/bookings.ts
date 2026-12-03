@@ -270,7 +270,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
       status: confirmed ? "confirmed" : "awaiting_transfer",
       holdExpiresAt: confirmed ? null : expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt),
       holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff",
-      isFollowUp: !!input.isFollowUp, createdBy: actor.id, confirmedAt: confirmed ? new Date() : null, overbooked: full,
+      isFollowUp: await cameBefore(tx, patient.id), createdBy: actor.id, confirmedAt: confirmed ? new Date() : null, overbooked: full,
       internalNotes: input.notes || null,
     }).returning();
     if (confirmed && input.payment) {
@@ -509,4 +509,11 @@ export async function setNoShow(actor: { id: string; perms: Set<string> }, booki
     await logEvent(tx, b.id, noShow ? "no_show" : "no_show_undone", b.status, b.status, actor.id, {});
     await audit(actor.id, noShow ? "booking.no_show" : "booking.no_show_undone", "booking", b.id, {}, tx);
   });
+}
+
+/** Follow-up is automatic: the patient already attended a visit (confirmed, period started, not marked as no-show). */
+export async function cameBefore(tx: Tx, patientId: string) {
+  const rows = (await tx.execute(sql`select 1 from bookings b join sessions s on s.id = b.session_id
+    where b.patient_id = ${patientId} and b.status = 'confirmed' and b.no_show_at is null and s.starts_at <= now() limit 1`)) as unknown as unknown[];
+  return rows.length > 0;
 }

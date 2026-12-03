@@ -70,3 +70,16 @@ describe("did not come", () => {
     expect(row.noShowAt).toBeNull();
   });
 });
+
+describe("automatic follow-up", () => {
+  beforeEach(resetDb);
+  it("a patient who already came is booked as follow-up", async () => {
+    const yara = await staffActor("booking_staff");
+    const { patient } = await makePatient();
+    const first = await createManualBooking(yara, { sessionId: (await makeSession("mohandessin", 72)).id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    expect(first.isFollowUp).toBe(false);
+    await createManualBooking(yara, { sessionId: (await makeSession("mohandessin", -1)).id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    const again = await createManualBooking(yara, { sessionId: (await makeSession("mohandessin", 96)).id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    expect(again.isFollowUp).toBe(true);
+  });
+});

@@ -16,7 +16,6 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const [patientId, setPatientId] = useState<string | null>(null);
   const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
   const [method, setMethod] = useState("instapay"); const [amount, setAmount] = useState<number | null>(null); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
-  const [followUp, setFollowUp] = useState(false);
   const { run, pending, view } = useRun();
   const onPick = useCallback((s: { sessionId: string; visitType: "regular" | "urgent"; price: number }) => setSlot(s), []);
   useEffect(() => {
@@ -31,7 +30,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
     let receiptFileId: string | null = null;
     if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
     return manualBookingAction({
-      sessionId: slot!.sessionId, visitType: slot!.visitType, isFollowUp: followUp,
+      sessionId: slot!.sessionId, visitType: slot!.visitType,
       patient: patientId ? { id: patientId } : { fullName: np.fullName, age: np.age ? Number(np.age) : null, phone: np.phone },
       payment: saveAs === "confirmed" ? { method: method as "cash", amount: amount ?? undefined, reference: ref || undefined, receiptFileId } : null,
       saveAs,
@@ -71,7 +70,6 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
               </div>
             </div>
           )}
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#a32035]" checked={followUp} onChange={(e) => setFollowUp(e.target.checked)} />{L(locale, "متابعة", "Follow-up")}</label>
         </section>
       )}
       {slot && patientReady && (
