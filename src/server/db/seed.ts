@@ -191,6 +191,15 @@ export async function seed() {
       await db.insert(schema.settings).values({ key: "migration_rules_v2", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
+  // rules v3 (one time): booking staff may move past bookings and link/merge patient records
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_rules_v3"));
+    if (!mark) {
+      const [bs] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
+      if (bs) for (const p of ["bookings.reschedule_past", "patients.link_account"]) await db.insert(schema.rolePermissions).values({ roleId: bs.id, permission: p }).onConflictDoNothing();
+      await db.insert(schema.settings).values({ key: "migration_rules_v3", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
   // add social links to an existing identity row (keeps any value the doctor already edited)
   {
     const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "identity"));

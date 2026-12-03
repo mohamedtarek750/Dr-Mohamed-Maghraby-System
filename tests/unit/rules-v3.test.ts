@@ -1,0 +1,37 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/server/db";
+import { resetDb, makePatient, makeSession, staffActor } from "./helpers";
+import { createManualBooking, cancelByStaff, rescheduleBooking } from "@/server/services/bookings";
+import { possibleMatches, mergeIntoAccount } from "@/server/services/patients";
+
+describe("rules v3", () => {
+  beforeEach(resetDb);
+
+  it("a past appointment cannot be cancelled but booking staff can move it", async () => {
+    const yara = await staffActor("booking_staff");
+    const past = await makeSession("mohandessin", -3);
+    const next = await makeSession("mohandessin", 72);
+    const { patient } = await makePatient();
+    const b = await createManualBooking(yara, { sessionId: past.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await expect(cancelByStaff(yara, b.id, "no show")).rejects.toThrow("booking_locked");
+    const r = await rescheduleBooking({ ...yara, isPatient: false }, b.id, { sessionId: next.id, visitType: "regular", reason: "did not come" });
+    expect(r.kind).toBe("moved");
+    const mails = await db.select().from(schema.emailOutbox);
+    expect(mails.some((m) => m.subject.includes("تم تغيير موعدك"))).toBe(true);
+  });
+
+  it("booking staff merge a staff-created record into the patient's account", async () => {
+    const yara = await staffActor("booking_staff");
+    const { user, patient } = await makePatient();
+    const [walkIn] = await db.insert(schema.patientProfiles).values({ fullName: "Walk in", phone: patient.phone }).returning();
+    const s = await makeSession();
+    const b = await createManualBooking(yara, { sessionId: s.id, visitType: "regular", patientId: walkIn.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    const m = (await possibleMatches()).find((x) => x.profile_id === walkIn.id)!;
+    expect(m.account_profile_id).toBe(patient.id);
+    await mergeIntoAccount(yara, walkIn.id, user.id);
+    const [moved] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
+    expect(moved).toMatchObject({ patientId: patient.id, accountId: user.id });
+    expect(await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, walkIn.id))).toHaveLength(0);
+  });
+});

@@ -29,8 +29,12 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
     .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
     .leftJoin(schema.users, eq(schema.users.id, schema.bookings.accountId))
     .where(eq(schema.bookings.id, bookingId));
-  if (!row?.u?.email) return;
-  const { b, s, br, u } = row;
+  if (!row) return;
+  let u = row.u;
+  // booked by staff before the patient linked an account: fall back to the profile's account
+  if (!u?.email && row.p.accountId) [u] = await db.select().from(schema.users).where(eq(schema.users.id, row.p.accountId));
+  if (!u?.email) return;
+  const { b, s, br } = row;
   const [sa, se] = SUBJECTS[kind];
   const lines = (l: "ar" | "en") => {
     const name = l === "ar" ? br.nameAr : br.nameEn;

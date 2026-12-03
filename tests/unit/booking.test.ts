@@ -143,8 +143,10 @@ describe("reschedule", () => {
     await db.update(schema.sessions).set({ startsAt: new Date(Date.now() - 60_000) }).where(eq(schema.sessions.id, past.session.id));
     await expect(rescheduleBooking({ id: past.user.id, isPatient: true, perms: new Set() }, past.booking.id, { sessionId: t3.id, visitType: "regular" })).rejects.toThrow("booking_locked");
     const owner = await staffActor("owner");
-    const booking2 = await staffActor("booking_staff");
-    await expect(rescheduleBooking({ id: booking2.id, isPatient: false, perms: booking2.perms }, past.booking.id, { sessionId: t3.id, visitType: "regular", reason: "x" })).rejects.toThrow("forbidden");
+    const jana = await staffActor("confirmation_staff");
+    await expect(rescheduleBooking({ id: jana.id, isPatient: false, perms: jana.perms }, past.booking.id, { sessionId: t3.id, visitType: "regular", reason: "x" })).rejects.toThrow("forbidden");
+
+
     await expect(rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, past.booking.id, { sessionId: t3.id, visitType: "regular" })).rejects.toThrow("reason_required");
     const r = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, past.booking.id, { sessionId: t3.id, visitType: "regular", reason: "patient missed" });
     expect(r.kind).toBe("moved");

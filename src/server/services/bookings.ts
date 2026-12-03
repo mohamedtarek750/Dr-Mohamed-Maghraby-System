@@ -292,6 +292,7 @@ export type RescheduleResult = { kind: "moved"; booking: Booking } | { kind: "ne
 
 export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string }): Promise<RescheduleResult> {
   const policy = await getSetting("policy");
+  let fromDate = "";
   const result = await db.transaction(async (tx): Promise<RescheduleResult> => {
     const b = await lockBooking(tx, bookingId);
     if (actor.isPatient && b.accountId !== actor.id) fail("not_found", 404);
@@ -334,9 +335,10 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       await tx.insert(schema.refunds).values({ bookingId: b.id, amount: -diff, reason: "reschedule_cheaper_difference" });
     }
     if (!actor.isPatient) await audit(actor.id, started ? "booking.reschedule_past" : "booking.rescheduled", "booking", b.id, { reason: target.reason, from: b.sessionId, to: tgt.id }, tx);
+    fromDate = cur.date;
     return { kind: "moved", booking: u };
   });
-  if (result.kind === "moved") await notifyBooking(bookingId, "rescheduled");
+  if (result.kind === "moved") await notifyBooking(bookingId, "rescheduled", { note: `الموعد السابق كان يوم ${fromDate} وتم نقله للموعد الموضح أعلاه. / Your previous appointment was on ${fromDate}; it has been moved to the time above.` });
   return result;
 }
 
@@ -409,6 +411,8 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
   await db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
     if (!["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status)) fail("invalid_status");
+    const [cs] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
+    if (cs && cs.startsAt <= new Date()) fail("booking_locked");
     const to = b.amountPaid > 0 ? "refund_pending" : "cancelled";
     await tx.update(schema.bookings).set({ status: to, holdExpiresAt: null, cancelReason: reason, cancelledBy: byClinic ? "clinic" : "staff", pendingSessionId: null, pendingHoldExpiresAt: null }).where(eq(schema.bookings.id, b.id));
     if (b.amountPaid > 0) {

@@ -57,8 +57,9 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
         <Section title={L(locale, "الإجراءات", "Actions")}>
           <div className="flex flex-wrap gap-2">
             {(b.status === "confirmed") && has("bookings.reschedule") && (!started || has("bookings.reschedule_past")) && <StaffReschedule bookingId={b.id} branches={branches} past={started} defaultBranch={br.id} />}
-            {["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status) && has("bookings.cancel") && <StaffCancel bookingId={b.id} />}
+            {["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status) && !started && has("bookings.cancel") && <StaffCancel bookingId={b.id} />}
           </div>
+          {started && b.status === "confirmed" && <p className="mt-2 text-xs text-muted">{L(locale, "الموعد مرّ، لذلك لا يمكن إلغاؤه. لو المريض لم يحضر يمكنك تغيير موعده إلى يوم آخر وسيصله بريد بالموعد الجديد.", "This appointment has passed, so it cannot be cancelled. If the patient did not come, you can move it to another day and they will get an email with the new time.")}</p>}
           {(b.status === "awaiting_transfer" || (b.status === "expired" && b.holdKind === "transfer")) && has("bookings.confirm_transfer") && (
             <div className="mt-3"><TransferActions bookingId={b.id} patientId={p.id} active={holdActive(b)} amount={b.price - b.amountPaid} receipts={has("payments.view_receipts") ? d.receipts.map((r) => r.id) : []} /></div>
           )}

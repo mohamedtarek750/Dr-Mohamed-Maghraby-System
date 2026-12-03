@@ -29,10 +29,24 @@ export async function updateProfile(accountId: string, id: string, input: { full
 }
 
 /** Staff-created records with no account that share a phone number with a signed-up patient (never linked automatically). */
+/** Staff-created records (no account) whose phone matches an account's phone or one of its patient records. */
 export async function possibleMatches(limit = 50) {
-  return db.execute(sql`select p.id as profile_id, p.full_name, p.phone, u.id as user_id, u.email, u.name as account_name
-    from patient_profiles p join users u on u.kind = 'patient' and u.phone = p.phone
-    where p.account_id is null and p.anonymized = false limit ${limit}`) as unknown as Promise<{ profile_id: string; full_name: string; phone: string; user_id: string; email: string; account_name: string }[]>;
+  return db.execute(sql`select distinct on (p.id, u.id) p.id as profile_id, p.full_name, p.phone, u.id as user_id, u.email, u.name as account_name,
+      (select ap.id from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone and ap.anonymized = false limit 1) as account_profile_id
+    from patient_profiles p
+    join users u on u.kind = 'patient' and u.active and (u.phone = p.phone or exists (select 1 from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone))
+    where p.account_id is null and p.anonymized = false limit ${limit}`) as unknown as Promise<{ profile_id: string; full_name: string; phone: string; user_id: string; email: string; account_name: string; account_profile_id: string | null }[]>;
+}
+
+/** Link a staff-created record to an account; if the account already has a record with the same phone, merge into it. */
+export async function mergeIntoAccount(actor: { id: string; perms: Set<string> }, profileId: string, userId: string) {
+  await linkProfile(actor, profileId, userId);
+  const [p] = await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, profileId));
+  if (!p) return { mergedInto: null };
+  const [keep] = await db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.accountId, userId), eq(schema.patientProfiles.phone, p.phone), eq(schema.patientProfiles.anonymized, false), sql`${schema.patientProfiles.id} <> ${profileId}`)).limit(1);
+  if (!keep) return { mergedInto: null };
+  await mergeProfiles(actor, keep.id, profileId);
+  return { mergedInto: keep.id };
 }
 
 export async function linkProfile(actor: { id: string; perms: Set<string> }, profileId: string, userId: string) {

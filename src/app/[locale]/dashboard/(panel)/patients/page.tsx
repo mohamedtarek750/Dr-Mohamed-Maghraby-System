@@ -3,7 +3,7 @@ import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { searchPatients, possibleMatches } from "@/server/services/patients";
 import { ActionButton, Section } from "@/components/dash/kit";
-import { linkPatientAction } from "@/app/actions/staff";
+import { mergeIntoAccountAction } from "@/app/actions/staff";
 import { L } from "@/lib/l";
 
 export default async function Patients({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ q?: string }> }) {
@@ -25,7 +25,7 @@ export default async function Patients({ params, searchParams }: { params: Promi
             {matches.map((m) => (
               <li key={m.profile_id + m.user_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2">
                 <span>{m.full_name} ↔ {m.account_name || m.email} {contact && <span dir="ltr">({m.phone})</span>}</span>
-                <ActionButton action={linkPatientAction.bind(null, m.profile_id, m.user_id)} confirmText={L(locale, "ربط ملف المريض بهذا الحساب؟", "Link this record to that account?")}>{L(locale, "ربط", "Link")}</ActionButton>
+                <ActionButton action={mergeIntoAccountAction.bind(null, m.profile_id, m.user_id)} confirmText={m.account_profile_id ? L(locale, "دمج الملفين في ملف واحد ونقل كل الحجوزات والمستندات إلى حساب المريض؟", "Merge both records into one and move all bookings and documents to the patient's account?") : L(locale, "ربط ملف المريض بهذا الحساب؟", "Link this record to that account?")}>{m.account_profile_id ? L(locale, "دمج في ملف واحد", "Merge into one") : L(locale, "ربط بالحساب", "Link to account")}</ActionButton>
               </li>
             ))}
           </ul>

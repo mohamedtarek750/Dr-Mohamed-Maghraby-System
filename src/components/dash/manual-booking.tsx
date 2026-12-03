@@ -12,7 +12,7 @@ import { L, cn } from "@/lib/l";
 export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean }) {
   const locale = useLocale(); const router = useRouter();
   const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent"; price: number } | null>(null);
-  const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string }[]>([]);
+  const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean }[]>([]);
   const [patientId, setPatientId] = useState<string | null>(null);
   const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
   const [method, setMethod] = useState("instapay"); const [amount, setAmount] = useState<number | null>(null); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
@@ -38,6 +38,13 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
     });
   }, (d) => router.push(`/dashboard/bookings/${(d as { id: string }).id}`));
 
+  const [dup, setDup] = useState<typeof found>([]);
+  useEffect(() => {
+    const ph = np.phone.replace(/\D/g, "");
+    if (ph.length < 11) { setDup([]); return; }
+    const t = setTimeout(() => findPatientsAction(ph).then((r) => r.ok && setDup((r.data as typeof found).filter((p) => p.phone.replace(/\D/g, "") === ph || p.phone === "•••"))), 250);
+    return () => clearTimeout(t);
+  }, [np.phone]);
   const patientReady = !!patientId || (np.fullName.trim().length >= 3 && np.phone.length >= 8);
   return (
     <div className="space-y-4">
@@ -47,11 +54,16 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
           <h2 className="font-bold">2. {L(locale, "المريض", "Patient")}</h2>
           <input className="input" dir="ltr" inputMode="tel" placeholder={L(locale, "ابحث برقم الموبايل أو الاسم", "Search by mobile or name")} value={q} onChange={(e) => { setQ(e.target.value); setPatientId(null); }} />
           {found.length > 0 && <div className="grid gap-1">{found.map((p) => (
-            <button key={p.id} type="button" onClick={() => setPatientId(p.id)} className={cn("rounded-lg border p-2 text-start text-sm", patientId === p.id ? "border-crimson bg-blush" : "border-line")}>{p.fullName} · <span dir="ltr">{p.phone}</span>{p.age != null && ` · ${p.age}`}</button>
+            <button key={p.id} type="button" onClick={() => setPatientId(p.id)} className={cn("rounded-lg border p-2 text-start text-sm", patientId === p.id ? "border-crimson bg-blush" : "border-line")}>{p.fullName} · <span dir="ltr">{p.phone}</span>{p.age != null && ` · ${p.age}`} <span className={cn("chip ms-1", p.hasAccount ? "bg-ok-soft" : "")}>{p.hasAccount ? L(locale, "له حساب على الموقع", "Has a site account") : L(locale, "بدون حساب", "No account")}</span></button>
           ))}</div>}
           {!patientId && canCreatePatient && (
             <div className="grid gap-2 rounded-lg bg-paper p-3">
               <p className="text-sm font-semibold">{L(locale, "أو مريض جديد", "Or a new patient")}</p>
+              {dup.length > 0 && (
+                <Alert kind="warn">{L(locale, "هذا الرقم مسجَّل بالفعل. اختر المريض الموجود بدل إنشاء ملف مكرر:", "This number is already registered. Pick the existing patient instead of creating a duplicate:")}
+                  <div className="mt-2 grid gap-1">{dup.map((p) => <button key={p.id} type="button" className="btn btn-secondary btn-sm" onClick={() => setPatientId(p.id)}>{p.fullName}{p.hasAccount ? ` · ${L(locale, "له حساب", "has account")}` : ""}</button>)}</div>
+                </Alert>
+              )}
               <input className="input" placeholder={L(locale, "الاسم", "Name")} value={np.fullName} onChange={(e) => setNp({ ...np, fullName: e.target.value })} />
               <div className="grid grid-cols-2 gap-2">
                 <input className="input" type="number" placeholder={L(locale, "السن", "Age")} value={np.age} onChange={(e) => setNp({ ...np, age: e.target.value })} />

@@ -11,7 +11,7 @@ import * as B from "@/server/services/bookings";
 import * as A from "@/server/services/admin";
 import * as B2 from "@/server/services/business";
 import { recordManualPayment } from "@/server/services/payments";
-import { createProfile, linkProfile, mergeProfiles, searchPatients } from "@/server/services/patients";
+import { createProfile, linkProfile, mergeIntoAccount, mergeProfiles, searchPatients } from "@/server/services/patients";
 import { storeUpload, addDocument, documentUrl, receiptUrl, deleteDocument } from "@/server/services/documents";
 import { setNewPassword } from "@/server/auth/core";
 import { notifyBooking } from "@/server/services/notify";
@@ -71,7 +71,7 @@ export async function findPatientsAction(q: string) {
   return act(async () => {
     const a = await staff("patients.view");
     const rows = await searchPatients(z.string().max(100).parse(q), 10);
-    return rows.map((p) => ({ id: p.id, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••" }));
+    return rows.map((p) => ({ id: p.id, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId }));
   });
 }
 export async function sessionsForDateAction(branchId: string, date: string) {
@@ -232,6 +232,9 @@ export async function deletePatientAction(profileId: string) {
 }
 export async function linkPatientAction(profileId: string, userId: string) {
   return act(async () => { const a = await staff("patients.link_account"); await linkProfile(a, uuid.parse(profileId), uuid.parse(userId)); });
+}
+export async function mergeIntoAccountAction(profileId: string, userId: string) {
+  return act(async () => { const a = await staff("patients.link_account"); return mergeIntoAccount(a, uuid.parse(profileId), uuid.parse(userId)); });
 }
 export async function mergePatientsAction(keepId: string, dropId: string) {
   return act(async () => { const a = await staff("patients.link_account"); await mergeProfiles(a, uuid.parse(keepId), uuid.parse(dropId)); });
