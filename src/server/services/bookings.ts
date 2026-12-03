@@ -250,6 +250,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
   const result = await db.transaction(async (tx) => {
     const s = await lockSession(tx, input.sessionId);
     if (s.status !== "open") fail("period_closed");
+    if (s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
     const price = await priceFor(tx, s.branchId, input.visitType);
     const { full } = await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
@@ -314,6 +315,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     for (const sid of [...new Set([b.sessionId, target.sessionId])].sort()) await lockSession(tx, sid);
     const [tgt] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, target.sessionId));
     if (tgt.status !== "open") fail("period_closed");
+    if (tgt.endsAt <= now) fail("period_closed"); // never move into a period that is over
     if (actor.isPatient && tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000 <= now.getTime()) fail("period_closed");
     const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, b.residenceCountry, b.nationality);
     await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });

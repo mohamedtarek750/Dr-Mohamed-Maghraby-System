@@ -10,7 +10,7 @@ describe("rules v3", () => {
 
   it("a past appointment cannot be cancelled but booking staff can move it", async () => {
     const yara = await staffActor("booking_staff");
-    const past = await makeSession("mohandessin", -3);
+    const past = await makeSession("mohandessin", -1);
     const next = await makeSession("mohandessin", 72);
     const { patient } = await makePatient();
     const b = await createManualBooking(yara, { sessionId: past.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
@@ -33,5 +33,18 @@ describe("rules v3", () => {
     const [moved] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
     expect(moved).toMatchObject({ patientId: patient.id, accountId: user.id });
     expect(await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, walkIn.id))).toHaveLength(0);
+  });
+});
+
+describe("no bookings in the past", () => {
+  beforeEach(resetDb);
+  it("staff cannot book or move into a period that is over", async () => {
+    const owner = await staffActor("owner");
+    const old = await makeSession("mohandessin", -72);
+    const next = await makeSession("mohandessin", 72);
+    const { patient } = await makePatient();
+    await expect(createManualBooking(owner, { sessionId: old.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("period_closed");
+    const b = await createManualBooking(owner, { sessionId: next.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await expect(rescheduleBooking({ ...owner, isPatient: false }, b.id, { sessionId: old.id, visitType: "regular", reason: "x" })).rejects.toThrow("period_closed");
   });
 });

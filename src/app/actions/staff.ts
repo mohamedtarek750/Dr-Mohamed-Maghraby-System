@@ -79,7 +79,7 @@ export async function sessionsForDateAction(branchId: string, date: string) {
     const a = await staff(["bookings.create_manual", "bookings.reschedule", "schedule.view"]);
     z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(date);
     await ensureSessions(date, date, [uuid.parse(branchId)]);
-    const list = await sessionsWithCounts({ from: date, to: date, branchId });
+    const list = (await sessionsWithCounts({ from: date, to: date, branchId })).filter((x) => new Date(x.endsAt) > new Date());
     const [pr] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "regular")));
     const [pu] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
     const occ = a.perms.has("bookings.view_occupancy");
