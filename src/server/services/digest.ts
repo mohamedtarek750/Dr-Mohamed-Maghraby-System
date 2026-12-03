@@ -46,15 +46,15 @@ export async function sendWeeklyBackup(date: string) {
   if (!to.length) return 0;
   const bookings = (await db.execute(sql`
     select b.code, s.date, s.start_time, br.name_ar as branch, b.visit_type, b.status, b.is_follow_up, b.no_show_at is not null as no_show,
-      p.full_name, p.phone, b.price, b.amount_paid, b.source, b.residence_country, b.created_at
+      'P-' || lpad(p.file_no::text, 5, '0') as file_no, p.full_name, p.phone, b.price, b.amount_paid, b.source, b.residence_country, b.created_at
     from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
     order by s.date desc, s.start_time`)) as unknown as Record<string, unknown>[];
   const patients = (await db.execute(sql`
-    select p.full_name, p.phone, p.age, p.gender, u.email, p.created_at,
+    select 'P-' || lpad(p.file_no::text, 5, '0') as file_no, p.full_name, p.phone, p.age, p.gender, u.email, p.created_at,
       (select count(*) from bookings b where b.patient_id = p.id and b.status = 'confirmed')::int as bookings
     from patient_profiles p left join users u on u.id = p.account_id where p.anonymized = false order by p.created_at desc`)) as unknown as Record<string, unknown>[];
-  const bCsv = csv([["الكود", "التاريخ", "الساعة", "الفرع", "النوع", "الحالة", "متابعة", "لم يحضر", "المريض", "الموبايل", "السعر", "المدفوع", "المصدر", "بلد الإقامة", "تاريخ الحجز"], ...bookings.map((r) => Object.values(r))]);
-  const pCsv = csv([["الاسم", "الموبايل", "السن", "النوع", "البريد", "تاريخ التسجيل", "عدد الحجوزات المؤكدة"], ...patients.map((r) => Object.values(r))]);
+  const bCsv = csv([["الكود", "التاريخ", "الساعة", "الفرع", "النوع", "الحالة", "متابعة", "لم يحضر", "رقم الملف", "المريض", "الموبايل", "السعر", "المدفوع", "المصدر", "بلد الإقامة", "تاريخ الحجز"], ...bookings.map((r) => Object.values(r))]);
+  const pCsv = csv([["رقم الملف", "الاسم", "الموبايل", "السن", "النوع", "البريد", "تاريخ التسجيل", "عدد الحجوزات المؤكدة"], ...patients.map((r) => Object.values(r))]);
   for (const e of to) await sendEmail({
     to: e, subject: `نسخة احتياطية أسبوعية — ${date}`,
     text: `مرفق ملفان يفتحان في إكسل:\n• كل الحجوزات (${bookings.length})\n• كل المرضى (${patients.length})\n\nاحتفظ بهما في مكان آمن؛ فيهما بيانات المرضى.`,

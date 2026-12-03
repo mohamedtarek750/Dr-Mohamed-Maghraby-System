@@ -153,3 +153,14 @@ describe("round 4: receipt hold, closing a booked day, attendance", () => {
     expect(await attendanceFor(next.date)).toHaveLength(1);
   });
 });
+
+describe("patient file number", () => {
+  beforeEach(resetDb);
+  it("each patient gets a sequential file number that can be searched", async () => {
+    const { searchPatients } = await import("@/server/services/patients");
+    const a = await makePatient(); const b = await makePatient();
+    expect(b.patient.fileNo).toBeGreaterThan(a.patient.fileNo);
+    const found = await searchPatients(`P-${String(b.patient.fileNo).padStart(5, "0")}`);
+    expect(found.map((x) => x.id)).toEqual([b.patient.id]);
+  });
+});

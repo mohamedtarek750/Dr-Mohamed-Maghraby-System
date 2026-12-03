@@ -6,13 +6,13 @@ import { SlotPicker } from "./booking-actions";
 import { useRun } from "./kit";
 import { findPatientsAction, manualBookingAction, staffUploadAction } from "@/app/actions/staff";
 import { Field, Alert } from "../ui/form";
-import { L, cn } from "@/lib/l";
+import { L, cn, fileNo } from "@/lib/l";
 
 /** Designed to take under a minute on a phone: slot → type → patient by phone → payment → save. */
 export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean }) {
   const locale = useLocale(); const router = useRouter();
   const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent"; price: number } | null>(null);
-  const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean; cameBefore: boolean; noShows: number }[]>([]);
+  const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean; cameBefore: boolean; noShows: number; fileNo: number }[]>([]);
   const [followUp, setFollowUp] = useState(false);
   const [patientId, setPatientId] = useState<string | null>(null);
   const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
@@ -54,7 +54,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
           <h2 className="font-bold">2. {L(locale, "المريض", "Patient")}</h2>
           <input className="input" dir="ltr" inputMode="tel" placeholder={L(locale, "ابحث برقم الموبايل أو الاسم", "Search by mobile or name")} value={q} onChange={(e) => { setQ(e.target.value); setPatientId(null); }} />
           {found.length > 0 && <div className="grid gap-1">{found.map((p) => (
-            <button key={p.id} type="button" onClick={() => { setPatientId(p.id); setFollowUp(p.cameBefore); }} className={cn("rounded-lg border p-2 text-start text-sm", patientId === p.id ? "border-crimson bg-blush" : "border-line")}>{p.fullName} · <span dir="ltr">{p.phone}</span>{p.age != null && ` · ${p.age}`} <span className={cn("chip ms-1", p.hasAccount ? "bg-ok-soft" : "")}>{p.hasAccount ? L(locale, "له حساب على الموقع", "Has a site account") : L(locale, "بدون حساب", "No account")}</span>{p.noShows > 0 && <span className="chip ms-1 bg-err-soft text-err">{L(locale, `غاب ${p.noShows} ${p.noShows === 1 ? "مرة" : "مرات"} — يُفضَّل الدفع مقدمًا`, `Missed ${p.noShows}× — ask for payment first`)}</span>}</button>
+            <button key={p.id} type="button" onClick={() => { setPatientId(p.id); setFollowUp(p.cameBefore); }} className={cn("rounded-lg border p-2 text-start text-sm", patientId === p.id ? "border-crimson bg-blush" : "border-line")}>{p.fullName} <span className="font-mono text-xs text-muted" dir="ltr">{fileNo(p.fileNo)}</span> · <span dir="ltr">{p.phone}</span>{p.age != null && ` · ${p.age}`} <span className={cn("chip ms-1", p.hasAccount ? "bg-ok-soft" : "")}>{p.hasAccount ? L(locale, "له حساب على الموقع", "Has a site account") : L(locale, "بدون حساب", "No account")}</span>{p.noShows > 0 && <span className="chip ms-1 bg-err-soft text-err">{L(locale, `غاب ${p.noShows} ${p.noShows === 1 ? "مرة" : "مرات"} — يُفضَّل الدفع مقدمًا`, `Missed ${p.noShows}× — ask for payment first`)}</span>}</button>
           ))}</div>}
           {!patientId && canCreatePatient && (
             <div className="grid gap-2 rounded-lg bg-paper p-3">

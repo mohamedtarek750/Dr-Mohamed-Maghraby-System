@@ -11,7 +11,7 @@ import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
 import { Section, ActionButton } from "@/components/dash/kit";
 import { setNoShowAction } from "@/app/actions/staff";
 import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, StaffReschedule, RecordPayment, TransferActions, CallRow, DocViewerButton, RefundControls } from "@/components/dash/booking-actions";
-import { L, money } from "@/lib/l";
+import { L, money, fileNo } from "@/lib/l";
 import { countryName } from "@/lib/countries";
 import { audit } from "@/server/lib/audit";
 import { db } from "@/server/db";
@@ -43,7 +43,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title={L(locale, "المريض", "Patient")}>
-          <p className="font-semibold">{has("patients.view") ? <Link href={`/dashboard/patients/${p.id}`} className="text-crimson underline">{p.fullName}</Link> : p.fullName}</p>
+          <p className="font-semibold">{has("patients.view") ? <Link href={`/dashboard/patients/${p.id}`} className="text-crimson underline">{p.fullName}</Link> : p.fullName} <span className="font-mono text-xs text-muted" dir="ltr">{fileNo(p.fileNo)}</span></p>
           {misses > 0 && <p className="chip my-1 bg-err-soft text-err">{L(locale, `غاب ${misses} ${misses === 1 ? "مرة" : "مرات"} عن مواعيده`, `Missed ${misses} appointment(s)`)}</p>}
           <p className="text-sm text-ink-soft">{p.age != null && `${p.age} ${L(locale, "سنة", "yrs")}`}</p>
           {has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}{u?.email && ` · ${u.email}`}</p>}

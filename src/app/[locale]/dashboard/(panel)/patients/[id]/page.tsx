@@ -12,7 +12,7 @@ import { Section, ActionButton } from "@/components/dash/kit";
 import { DocViewerButton } from "@/components/dash/booking-actions";
 import { PatientEdit, StaffDocUpload } from "@/components/dash/patient-tools";
 import { blockPatientAction, deleteDocumentAction, deletePatientAction } from "@/app/actions/staff";
-import { L, money } from "@/lib/l";
+import { L, money, fileNo } from "@/lib/l";
 
 const TYPES: Record<string, [string, string]> = { prescription: ["روشتة", "Prescription"], lab: ["تحليل", "Lab result"], scan: ["أشعة", "Scan"], other: ["أخرى", "Other"], receipt: ["إيصال", "Receipt"] };
 
@@ -29,7 +29,7 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-bold">{f.p.fullName}</h1>
+        <h1 className="text-2xl font-bold">{f.p.fullName} <span className="font-mono text-base font-semibold text-muted" dir="ltr">{fileNo(f.p.fileNo)}</span></h1>
         <p className="text-ink-soft">{f.p.age != null && `${f.p.age} ${L(locale, "سنة", "yrs")}`}{has("patients.view_contact") && <> · <span dir="ltr">{f.p.phone}</span>{f.account && ` · ${f.account.email}`}</>}</p>
         {f.account?.blocked && <p className="chip mt-2 bg-err-soft text-err">{L(locale, "محظور من الحجز الأونلاين", "Blocked from online booking")}</p>}
       </div>

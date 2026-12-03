@@ -73,6 +73,8 @@ export async function searchPatients(q: string, limit = 30) {
   const term = q.trim();
   const base = db.select().from(schema.patientProfiles);
   if (!term) return base.where(eq(schema.patientProfiles.anonymized, false)).orderBy(desc(schema.patientProfiles.createdAt)).limit(limit);
+  const fileMatch = term.match(/^p-?0*(\d+)$/i);
+  if (fileMatch) return base.where(and(eq(schema.patientProfiles.anonymized, false), eq(schema.patientProfiles.fileNo, Number(fileMatch[1])))).limit(limit);
   const phone = term.replace(/\s/g, "");
   return base.where(and(eq(schema.patientProfiles.anonymized, false), or(ilike(schema.patientProfiles.fullName, `%${term}%`), ilike(schema.patientProfiles.phone, `%${phone}%`)))).limit(limit);
 }

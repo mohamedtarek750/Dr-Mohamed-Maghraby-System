@@ -5,3 +5,6 @@ export const pick = <T extends Record<string, unknown>>(locale: string, o: T, ba
 export const lp = (locale: string, path: string) => (locale === "en" ? `/en${path === "/" ? "" : path}` : path);
 export const money = (n: number, locale: string) => `${n.toLocaleString("en-US")} ${locale === "en" ? "EGP" : "جنيه"}`;
 export const cn = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+
+/** Human-friendly patient file number, e.g. P-00125. */
+export const fileNo = (n: number | null | undefined) => (n ? `P-${String(n).padStart(5, "0")}` : "");

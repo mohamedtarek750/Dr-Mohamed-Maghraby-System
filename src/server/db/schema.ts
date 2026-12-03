@@ -97,6 +97,7 @@ export const rateLimits = pgTable("rate_limits", {
 /* ---------------- Patients ---------------- */
 export const patientProfiles = pgTable("patient_profiles", {
   id: id(),
+  fileNo: serial("file_no").notNull(),
   accountId: uuid("account_id").references(() => users.id, { onDelete: "set null" }),
   fullName: text("full_name").notNull(),
   age: integer("age"),
