@@ -1,7 +1,7 @@
 import { db, schema } from "../db";
 import { env } from "../lib/env";
 
-export interface EmailMessage { to: string; subject: string; text: string }
+export interface EmailMessage { to: string; subject: string; text: string; attachments?: { filename: string; content: string }[] }
 export interface EmailProvider { name: string; send(m: EmailMessage): Promise<void> }
 
 class LogEmailProvider implements EmailProvider {
@@ -18,7 +18,7 @@ class ResendEmailProvider implements EmailProvider {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text }),
+      body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text, attachments: m.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) }),
     });
     if (!res.ok) throw new Error(`resend ${res.status}`);
   }
@@ -33,7 +33,7 @@ class GmailEmailProvider implements EmailProvider {
     if (!user || !pass) throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD not configured");
     const nodemailer = (await import("nodemailer")).default;
     const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
-    await t.sendMail({ from: `"${process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby"}" <${user}>`, to: m.to, subject: m.subject, text: m.text });
+    await t.sendMail({ from: `"${process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby"}" <${user}>`, to: m.to, subject: m.subject, text: m.text, attachments: m.attachments });
   }
 }
 
@@ -49,7 +49,7 @@ export async function sendEmail(m: EmailMessage) {
   let status = p.name === "log" ? "logged" : "sent";
   let error: string | null = null;
   try { await p.send(m); console.log(`[email] ${p.name} sent`); } catch (e) { status = "failed"; error = String((e as Error).message); console.error(`[email] ${p.name} FAILED: ${error}`); }
-  await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text, provider: p.name, status, error });
+  await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text + (m.attachments?.length ? `\n\n[${m.attachments.map((a) => a.filename).join(", ")}]` : ""), provider: p.name, status, error });
 }
 
 /* ---- SMS (prepared, switched off) ---- */

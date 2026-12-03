@@ -31,3 +31,54 @@ export async function sendMorningDigest(date: string) {
   for (const o of owners) await sendEmail({ to: o.email, subject: `ملخص اليوم: ${total} مريض`, text });
   return owners.length;
 }
+
+const csv = (rows: unknown[][]) => "\ufeff" + rows.map((r) => r.map((v) => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(",")).join("\n");
+
+async function ownerEmails() {
+  return (await db.select({ email: schema.users.email }).from(schema.users)
+    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
+    .where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true), eq(schema.roles.isOwner, true)))).map((x) => x.email);
+}
+
+/** Weekly backup to the doctor: every booking and every patient as spreadsheet files (open in Excel). */
+export async function sendWeeklyBackup(date: string) {
+  const to = await ownerEmails();
+  if (!to.length) return 0;
+  const bookings = (await db.execute(sql`
+    select b.code, s.date, s.start_time, br.name_ar as branch, b.visit_type, b.status, b.is_follow_up, b.no_show_at is not null as no_show,
+      p.full_name, p.phone, b.price, b.amount_paid, b.source, b.residence_country, b.created_at
+    from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
+    order by s.date desc, s.start_time`)) as unknown as Record<string, unknown>[];
+  const patients = (await db.execute(sql`
+    select p.full_name, p.phone, p.age, p.gender, u.email, p.created_at,
+      (select count(*) from bookings b where b.patient_id = p.id and b.status = 'confirmed')::int as bookings
+    from patient_profiles p left join users u on u.id = p.account_id where p.anonymized = false order by p.created_at desc`)) as unknown as Record<string, unknown>[];
+  const bCsv = csv([["الكود", "التاريخ", "الساعة", "الفرع", "النوع", "الحالة", "متابعة", "لم يحضر", "المريض", "الموبايل", "السعر", "المدفوع", "المصدر", "بلد الإقامة", "تاريخ الحجز"], ...bookings.map((r) => Object.values(r))]);
+  const pCsv = csv([["الاسم", "الموبايل", "السن", "النوع", "البريد", "تاريخ التسجيل", "عدد الحجوزات المؤكدة"], ...patients.map((r) => Object.values(r))]);
+  for (const e of to) await sendEmail({
+    to: e, subject: `نسخة احتياطية أسبوعية — ${date}`,
+    text: `مرفق ملفان يفتحان في إكسل:\n• كل الحجوزات (${bookings.length})\n• كل المرضى (${patients.length})\n\nاحتفظ بهما في مكان آمن؛ فيهما بيانات المرضى.`,
+    attachments: [{ filename: `bookings-${date}.csv`, content: bCsv }, { filename: `patients-${date}.csv`, content: pCsv }],
+  });
+  return to.length;
+}
+
+/** Tell the online-consultation staff about tomorrow's online consultations that still have no time. */
+export async function alertUnscheduledOnline(tomorrow: string) {
+  const rows = (await db.execute(sql`
+    select b.code, p.full_name from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id
+    join patient_profiles p on p.id = b.patient_id
+    where br.is_online and b.status = 'confirmed' and b.appointment_time is null and s.date = ${tomorrow}`)) as unknown as { code: string; full_name: string }[];
+  if (!rows.length) return 0;
+  const { permissionsOf } = await import("../auth/core");
+  const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
+  let n = 0;
+  for (const u of staff) {
+    const perms = await permissionsOf(u);
+    if (!perms.has("bookings.set_meeting_link") || perms.size > 60) continue; // owner (all permissions) excluded
+    await sendEmail({ to: u.email, subject: `تنبيه: ${rows.length} استشارة أونلاين غدًا بدون ساعة محددة`,
+      text: `هذه الاستشارات موعدها غدًا ولم تُحدَّد ساعتها بعد:\n${rows.map((r) => `• ${r.full_name} (${r.code})`).join("\n")}\n\nحدّدي الساعة من: ${env.appUrl()}/dashboard` });
+    n++;
+  }
+  return n;
+}

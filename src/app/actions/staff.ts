@@ -107,6 +107,9 @@ export async function setCallStatusAction(bookingId: string, status: string, not
     await db.insert(schema.bookingEvents).values({ bookingId, type: "call_status", data: { status: st, note }, actorId: a.id });
   });
 }
+export async function receiptReceivedAction(bookingId: string) {
+  return act(async () => { const a = await staff("bookings.confirm_transfer"); await B.receiptReceived(a.id, uuid.parse(bookingId)); });
+}
 export async function setNoShowAction(bookingId: string, noShow: boolean) {
   return act(async () => { const a = await staff("bookings.reschedule"); await B.setNoShow(a, uuid.parse(bookingId), noShow); });
 }
@@ -255,8 +258,8 @@ export async function updateTemplateAction(id: string, input: { startTime: strin
 export async function deleteTemplateAction(id: string) {
   return act(async () => { const a = await staff("schedule.manage"); await A.deleteTemplate(a, uuid.parse(id)); });
 }
-export async function closeDateAction(input: { branchId: string; date: string; reason?: string }) {
-  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.closeDate(a, { branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), reason: input.reason }); });
+export async function closeDateAction(input: { branchId: string; date: string; reason?: string; withBookings?: boolean }) {
+  return act(async () => { const a = await staff("schedule.manage_exceptions"); return A.closeDate(a, { branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), reason: input.reason, withBookings: !!input.withBookings }); });
 }
 export async function extraPeriodAction(input: { branchId: string; date: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
   return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.addExtraPeriod(a, { ...input, branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), startTime: HHMM.parse(input.startTime), endTime: HHMM.parse(input.endTime) }); });

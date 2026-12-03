@@ -24,7 +24,12 @@ export async function GET(req: Request) {
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
     .where(and(eq(schema.bookings.status, "confirmed"), gte(schema.sessions.date, tomorrow), lt(schema.sessions.date, addDays(tomorrow, 1))));
   for (const r of rows) await notifyBooking(r.id, "reminder");
-  const { sendMorningDigest } = await import("@/server/services/digest");
-  const digests = await sendMorningDigest(today).catch((e) => { console.error("digest failed", e); return 0; });
-  return NextResponse.json({ expired, reminders: rows.length, digests });
+  const D = await import("@/server/services/digest");
+  const safe = (p: Promise<number>, what: string) => p.catch((e) => { console.error(`${what} failed`, e); return 0; });
+  const digests = await safe(D.sendMorningDigest(today), "digest");
+  const onlineAlerts = await safe(D.alertUnscheduledOnline(tomorrow), "online alert");
+  // weekly backup every Saturday (Cairo)
+  const saturday = new Date(`${today}T12:00:00Z`).getUTCDay() === 6;
+  const backups = saturday ? await safe(D.sendWeeklyBackup(today), "backup") : 0;
+  return NextResponse.json({ expired, reminders: rows.length, digests, onlineAlerts, backups });
 }

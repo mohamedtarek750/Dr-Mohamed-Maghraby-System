@@ -5,7 +5,7 @@ import { useLocale } from "next-intl";
 import { Phone, MessageCircle, FileText, X } from "lucide-react";
 import { useRun, ActionButton, Occ } from "./kit";
 import {
-  confirmTransferAction, rejectTransferAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
+  confirmTransferAction, rejectTransferAction, receiptReceivedAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
   staffCancelAction, staffRescheduleAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
 } from "@/app/actions/staff";
 import { CALL_STATUS } from "@/lib/status";
@@ -56,6 +56,7 @@ export function TransferActions({ bookingId, patientId, active, amount, receipts
           if (file) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("bookingId", bookingId); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
           return confirmTransferAction(bookingId, { method, reference: ref || undefined, receiptFileId });
         })}>{L(locale, `تأكيد استلام ${amount} جنيه`, `Confirm ${amount} EGP received`)}</button>
+        <ActionButton action={() => receiptReceivedAction(bookingId)}>{L(locale, "وصلتني صورة التحويل على واتساب (ثبّت المكان)", "Got the screenshot on WhatsApp (keep the place)")}</ActionButton>
         <ActionButton action={() => rejectTransferAction(bookingId)} confirmText={L(locale, "رفض التحويل وتحرير المكان؟", "Reject and release the seat?")}>{L(locale, "رفض", "Reject")}</ActionButton>
       </div>
     </div>

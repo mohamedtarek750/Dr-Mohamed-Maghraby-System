@@ -2,11 +2,11 @@ import { whenLabel } from "@/lib/when";
 import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
-import { overview } from "@/server/services/admin";
+import { overview, attendanceFor } from "@/server/services/admin";
 import { getClinic } from "@/server/services/clinic";
 import { addDays, cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
 import { Occ, Section, ActionButton } from "@/components/dash/kit";
-import { resolveAlertAction } from "@/app/actions/staff";
+import { resolveAlertAction, setNoShowAction } from "@/app/actions/staff";
 import { L } from "@/lib/l";
 import { ALL_PERMISSIONS } from "@/server/lib/permissions";
 import { Plus, Wallet, Phone, CalendarDays, ListChecks, TrendingUp, UserRoundSearch } from "lucide-react";
@@ -31,6 +31,8 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const o = await overview(cairoDate());
   const isOwner = ALL_PERMISSIONS.every((p) => v.perms.has(p));
   const occ = v.perms.has("bookings.view_occupancy");
+  const yesterday = addDays(cairoDate(), -1);
+  const att = !isOwner && v.perms.has("bookings.reschedule") ? await attendanceFor(yesterday) : [];
   const byDay = new Map<string, typeof o.sessions>();
   for (const s of o.sessions) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
   return (
@@ -62,6 +64,21 @@ export default async function Overview({ params, searchParams }: { params: Promi
           <ul className="space-y-1 text-sm">
             {o.onlineToSchedule.map((x) => (
               <li key={x.id}><Link href={`/dashboard/bookings/${x.id}`} className="flex justify-between gap-2 rounded-lg bg-warn-soft p-2 text-warn hover:underline"><span>{x.name} · <span dir="ltr">{x.code}</span></span><span>{fmtShortDate(x.date, locale)}</span></Link></li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {att.length > 0 && (
+        <Section title={L(locale, `حضور أمس — ${fmtShortDate(yesterday, locale)}`, `Yesterday's attendance — ${fmtShortDate(yesterday, locale)}`)}>
+          <p className="mb-2 text-xs text-muted">{L(locale, "الكل يُحسب حضورًا تلقائيًا. اضغطي «لم يحضر» فقط أمام من غاب.", "Everyone counts as attended. Tap “did not come” only for those who missed.")}</p>
+          <ul className="divide-y divide-line">
+            {att.map((x) => (
+              <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <Link href={`/dashboard/bookings/${x.id}`} className="hover:underline">{x.name} <span className="text-muted">· {locale === "en" ? x.branchEn : x.branchAr}</span></Link>
+                {x.noShowAt
+                  ? <span className="flex items-center gap-2"><span className="chip bg-warn-soft text-warn">{L(locale, "لم يحضر", "Did not come")}</span><ActionButton variant="ghost" action={setNoShowAction.bind(null, x.id, false)}>{L(locale, "تراجع", "Undo")}</ActionButton></span>
+                  : <ActionButton action={setNoShowAction.bind(null, x.id, true)}>{L(locale, "لم يحضر", "Did not come")}</ActionButton>}
+              </li>
             ))}
           </ul>
         </Section>

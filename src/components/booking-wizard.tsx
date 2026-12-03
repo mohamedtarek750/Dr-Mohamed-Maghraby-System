@@ -8,6 +8,7 @@ import { StepTransition } from "./motion";
 import { Alert, Field, Submit, useErr } from "./ui/form";
 import { LoginForm, SignupForm, VerifyEmailStep, TwoFactorChoice } from "./auth-forms";
 import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction, onlinePriceAction, joinWaitlistAction } from "@/app/actions/booking";
+import { signOutAction } from "@/app/actions/auth";
 import { sortedCountries } from "@/lib/countries";
 import { L, cn, money } from "@/lib/l";
 
@@ -333,7 +334,15 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
   useEffect(() => { if (profiles.length && !patientId) setPatientId(profiles[0].id); if (account?.signedIn && !profiles.length) setAdding(true); }, [profiles, patientId, setPatientId, account]);
 
   if (!account) return <p className="text-muted">{L(locale, "جارٍ التحميل…", "Loading…")}</p>;
-  if (account.staff) return <Alert kind="info">{L(locale, "أنت مسجل كموظف. استخدم «حجز جديد» من لوحة التحكم.", "You are signed in as staff. Use “New booking” in the dashboard.")}</Alert>;
+  if (account.staff) return (
+    <Alert kind="info">
+      <p>{L(locale, "أنت داخل بحساب موظف، وحساب الموظف لا يحجز من الموقع. للحجز لمريض استخدم «حجز جديد» من لوحة التحكم، ولتجربة الحجز كمريض سجّل الخروج أولًا.", "You are signed in with a staff account, which cannot book on the site. To book for a patient use “New booking” in the dashboard; to try booking as a patient, sign out first.")}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Link href="/dashboard/new-booking" className="btn btn-primary btn-sm">{L(locale, "حجز جديد من لوحة التحكم", "New booking in the dashboard")}</Link>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={async () => { await signOutAction(); refresh(); }}>{L(locale, "تسجيل الخروج والحجز كمريض", "Sign out and book as a patient")}</button>
+      </div>
+    </Alert>
+  );
   if (!account.signedIn || mode === "verify" || mode === "2fa") {
     return (
       <div className="card p-5">

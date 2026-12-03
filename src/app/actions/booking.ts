@@ -122,7 +122,11 @@ export async function uploadPatientDocumentAction(form: FormData) {
       if (!b) fail("forbidden", 403);
     }
     const fileId = await storeUpload(Buffer.from(await (file as File).arrayBuffer()), v.user.id);
-    if (bookingId && docType === "receipt") await notifyStaff(bookingId, "receipt_uploaded").catch(() => {});
+    if (bookingId && docType === "receipt") {
+      const { receiptReceived } = await import("@/server/services/bookings");
+      await receiptReceived(v.user.id, bookingId).catch(() => {}); // keeps the place while Yara reviews
+      await notifyStaff(bookingId, "receipt_uploaded").catch(() => {});
+    }
     const doc = await addDocument({ patientId, bookingId, fileId, docType, title: String(form.get("title") || "").slice(0, 120) || undefined, uploadedBy: v.user.id });
     return { documentId: doc.id };
   });

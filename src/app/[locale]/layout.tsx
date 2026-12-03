@@ -18,8 +18,8 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase: new URL(env.appUrl()),
     manifest: "/manifest.webmanifest",
     icons: { icon: [{ url: "/icon.png", type: "image/png" }], apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }] },
-    openGraph: { images: [{ url: "/brand/og.jpg", width: 1200, height: 630, alt: "Dr. Mohamed Maghraby" }] },
-    twitter: { card: "summary_large_image", images: ["/brand/og.jpg"] },
+    openGraph: { images: [{ url: "/brand/og-v2.jpg", width: 1200, height: 630, alt: "Dr. Mohamed Maghraby" }] },
+    twitter: { card: "summary_large_image", images: ["/brand/og-v2.jpg"] },
     appleWebApp: { capable: true, title: "د. محمد مغربي", statusBarStyle: "default" },
   };
 }

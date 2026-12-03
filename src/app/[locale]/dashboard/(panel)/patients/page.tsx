@@ -20,11 +20,16 @@ export default async function Patients({ params, searchParams }: { params: Promi
       <form className="flex gap-2"><input name="q" defaultValue={q} className="input" placeholder={L(locale, "الاسم أو رقم الموبايل", "Name or mobile")} /><button className="btn btn-primary">{L(locale, "بحث", "Search")}</button></form>
       {matches.length > 0 && (
         <Section title={L(locale, "تطابق محتمل (نفس رقم الهاتف)", "Possible matches (same phone number)")}>
-          <p className="mb-2 text-xs text-muted">{L(locale, "الرقم غير مُتحقق منه، لذلك لا يتم الربط تلقائيًا. راجع قبل التأكيد.", "Phone numbers are unverified, so records are never linked automatically. Check before confirming.")}</p>
+          <p className="mb-2 text-xs text-muted">{L(locale, "الرقم غير مُتحقق منه، لذلك لا يتم الربط تلقائيًا أبدًا. افتحي الملفين وتأكدي أنهما نفس الشخص (الاسم والسن والحجوزات) قبل الدمج.", "Phone numbers are unverified, so records are never linked automatically. Check before confirming.")}</p>
           <ul className="space-y-2 text-sm">
             {matches.map((m) => (
               <li key={m.profile_id + m.user_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2">
-                <span>{m.full_name} ↔ {m.account_name || m.email} {contact && <span dir="ltr">({m.phone})</span>}</span>
+                <span className="space-x-1 rtl:space-x-reverse">
+                  <Link href={`/dashboard/patients/${m.profile_id}`} className="text-crimson underline">{m.full_name}</Link>
+                  <span>↔</span>
+                  {m.account_profile_id ? <Link href={`/dashboard/patients/${m.account_profile_id}`} className="text-crimson underline">{m.account_name || m.email}</Link> : <span>{m.account_name || m.email}</span>}
+                  {contact && <span dir="ltr">({m.phone})</span>}
+                </span>
                 <ActionButton action={mergeIntoAccountAction.bind(null, m.profile_id, m.user_id)} confirmText={m.account_profile_id ? L(locale, "دمج الملفين في ملف واحد ونقل كل الحجوزات والمستندات إلى حساب المريض؟", "Merge both records into one and move all bookings and documents to the patient's account?") : L(locale, "ربط ملف المريض بهذا الحساب؟", "Link this record to that account?")}>{m.account_profile_id ? L(locale, "دمج في ملف واحد", "Merge into one") : L(locale, "ربط بالحساب", "Link to account")}</ActionButton>
               </li>
             ))}

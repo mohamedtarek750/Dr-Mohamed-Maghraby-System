@@ -115,3 +115,41 @@ describe("waitlist, no-show count and morning digest", () => {
     expect(mails.some((m) => m.subject.startsWith("ملخص اليوم"))).toBe(true);
   });
 });
+
+describe("round 4: receipt hold, closing a booked day, attendance", () => {
+  beforeEach(resetDb);
+  it("a screenshot inside the hold keeps the place until Yara decides", async () => {
+    const { createPatientHold, receiptReceived, sweepExpiredHolds } = await import("@/server/services/bookings");
+    const { setSetting, DEFAULTS } = await import("@/server/services/settings");
+    const { CONSENTS } = await import("./helpers");
+    await setSetting("transfer", { ...DEFAULTS.transfer, windowOpen: "00:00", windowClose: "23:59" });
+    const s = await makeSession("mohandessin", 100);
+    const p = await makePatient();
+    const h = await createPatientHold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "regular", holdKind: "transfer", isFollowUp: false, consents: CONSENTS });
+    const id = (h as { booking?: { id: string }; id?: string }).booking?.id ?? (h as { id: string }).id;
+    await receiptReceived(null, id);
+    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, id));
+    expect(b.holdExpiresAt!.getTime()).toBe(s.startsAt.getTime());
+    await sweepExpiredHolds();
+    const [still] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, id));
+    expect(still.status).toBe("awaiting_transfer");
+  });
+  it("closing a booked day asks first, then emails patients who can move for free", async () => {
+    const { closeDate, attendanceFor } = await import("@/server/services/admin");
+    const owner = await staffActor("owner");
+    const s = await makeSession("mohandessin", 100);
+    const next = await makeSession("mohandessin", 200);
+    const p = await makePatient();
+    const b = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await expect(closeDate(owner, { branchId: s.branchId, date: s.date })).rejects.toThrow("affected_bookings");
+    const r = await closeDate(owner, { branchId: s.branchId, date: s.date, withBookings: true });
+    expect(r.affected).toBe(1);
+    const [cs] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, s.id));
+    expect(cs.status).toBe("cancelled");
+    // patient moves for free, not counted against the limit
+    await db.update(schema.bookings).set({ rescheduleCount: 2 }).where(eq(schema.bookings.id, b.id));
+    const m = await rescheduleBooking({ id: p.user.id, isPatient: true, perms: new Set() }, b.id, { sessionId: next.id, visitType: "regular" });
+    expect(m.kind).toBe("moved");
+    expect(await attendanceFor(next.date)).toHaveLength(1);
+  });
+});

@@ -248,10 +248,12 @@ export async function deleteTemplate(a: Actor, id: string) {
   if (!any) await db.delete(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
 }
 
-export async function closeDate(a: Actor, input: { branchId: string; date: string; reason?: string }) {
+export async function closeDate(a: Actor, input: { branchId: string; date: string; reason?: string; withBookings?: boolean }) {
   need(a, "schedule.manage_exceptions");
   const sessions = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
-  await guardAffected(sessions.map((s) => s.id));
+  const affected = await affectedBookings(sessions.map((s) => s.id));
+  if (affected.length && !input.withBookings) fail("affected_bookings", 409, { canClose: true, count: affected.length, bookings: affected.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, date: x.session.date, startTime: x.session.startTime })) });
+  const unpaid: string[] = [];
   await db.transaction(async (tx) => {
     await tx.insert(schema.scheduleExceptions).values({ branchId: input.branchId, date: input.date, kind: "closed", reason: input.reason });
     for (const s of sessions) {
@@ -259,8 +261,19 @@ export async function closeDate(a: Actor, input: { branchId: string; date: strin
       if (has) await tx.update(schema.sessions).set({ status: "cancelled" }).where(eq(schema.sessions.id, s.id));
       else await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
     }
+    // unpaid holds in a closed day simply end; paid bookings stay confirmed and the patient picks a new time for free
+    for (const x of affected) if (x.booking.status !== "confirmed") {
+      await tx.update(schema.bookings).set({ status: "cancelled", holdExpiresAt: null, cancelledBy: "clinic", cancelReason: "day_closed" }).where(eq(schema.bookings.id, x.booking.id));
+      unpaid.push(x.booking.id);
+    }
+    if (affected.length) await tx.insert(schema.staffAlerts).values({ kind: "day_closed", message: `أُغلق يوم ${input.date} وفيه ${affected.length} حجز — وصلهم بريد لاختيار موعد بديل مجانًا / Day ${input.date} closed with ${affected.length} bookings; patients were emailed to pick a new time for free` });
   });
-  await audit(a.id, "schedule.date_closed", "branch", input.branchId, input);
+  await audit(a.id, "schedule.date_closed", "branch", input.branchId, { ...input, affected: affected.length });
+  for (const x of affected) {
+    if (unpaid.includes(x.booking.id)) await notifyBooking(x.booking.id, "cancelled", { note: "أغلقت العيادة هذا اليوم. يمكنك حجز موعد آخر من الموقع. / The clinic closed this day. You can book another time on the website." });
+    else await notifyBooking(x.booking.id, "schedule_changed", { note: "نعتذر، أغلقت العيادة هذا اليوم. افتح رابط تفاصيل الحجز بالأسفل واختر موعدًا بديلًا مجانًا، أو اطلب استرداد المبلغ كاملًا. / Sorry, the clinic closed this day. Open the booking link below and pick a new time for free, or ask for a full refund." });
+  }
+  return { affected: affected.length };
 }
 
 export async function addExtraPeriod(a: Actor, input: { branchId: string; date: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
@@ -386,4 +399,14 @@ export async function overview(today: string) {
     .where(and(eq(schema.branches.isOnline, true), eq(schema.bookings.status, "confirmed"), sql`${schema.bookings.appointmentTime} is null`, gte(schema.sessions.endsAt, new Date())))
     .orderBy(asc(schema.sessions.date)).limit(50);
   return { sessions, awaiting, refundsPending, alerts, onlineToSchedule };
+}
+
+/** Yesterday's confirmed patients: everyone counts as attended unless booking staff mark "did not come". */
+export async function attendanceFor(date: string) {
+  return db.select({ id: schema.bookings.id, name: schema.patientProfiles.fullName, noShowAt: schema.bookings.noShowAt, startTime: schema.sessions.startTime, branchAr: schema.branches.nameAr, branchEn: schema.branches.nameEn })
+    .from(schema.bookings).innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(and(eq(schema.sessions.date, date), eq(schema.bookings.status, "confirmed")))
+    .orderBy(asc(schema.sessions.startTime), asc(schema.patientProfiles.fullName));
 }

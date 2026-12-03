@@ -13,6 +13,7 @@ import { fmtDate, fmtTime12 } from "@/server/lib/time";
 import { STATUS } from "@/lib/status";
 import { L, money } from "@/lib/l";
 import { DrawnCheck } from "@/components/motion";
+import { Alert } from "@/components/ui/form";
 import { Countdown, WhatsAppButtons, ReceiptUpload, CancelBooking, RescheduleFlow, PayDifference, PayAgain } from "@/components/account-client";
 
 export default async function BookingPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ new?: string; paid?: string }> }) {
@@ -29,8 +30,9 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   const st = displayStatus(b, s.startsAt);
   const now = new Date();
   const policy = c.policy;
-  const canReschedule = b.status === "confirmed" && s.startsAt.getTime() - policy.rescheduleCutoffHours * 3600_000 > now.getTime() && b.rescheduleCount < policy.maxReschedules;
-  const canCancel = (b.status === "confirmed" && s.startsAt.getTime() - policy.cancelCutoffHours * 3600_000 > now.getTime()) || ((b.status === "pending_payment" || b.status === "awaiting_transfer") && holdActive(b));
+  const closedByClinic = s.status === "cancelled" && b.status === "confirmed";
+  const canReschedule = closedByClinic || b.status === "confirmed" && s.startsAt.getTime() - policy.rescheduleCutoffHours * 3600_000 > now.getTime() && b.rescheduleCount < policy.maxReschedules;
+  const canCancel = closedByClinic || (b.status === "confirmed" && s.startsAt.getTime() - policy.cancelCutoffHours * 3600_000 > now.getTime()) || ((b.status === "pending_payment" || b.status === "awaiting_transfer") && holdActive(b));
   const pendingDiff = b.pendingSessionId && b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > now ? (b.pendingPrice ?? 0) - b.amountPaid : 0;
   const methods = (await availableMethods({ online: br.isOnline })).filter((m) => m.channel === "gateway").map((m) => ({ key: m.key, name: en ? m.nameEn : m.nameAr }));
   const receipts = await db.select().from(schema.documents).where(and(eq(schema.documents.bookingId, b.id), eq(schema.documents.docType, "receipt")));
@@ -104,13 +106,14 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
 
       {pendingDiff > 0 && <PayDifference bookingId={b.id} amount={pendingDiff} methods={methods} until={b.pendingHoldExpiresAt!.toISOString()} />}
 
-      {b.status === "confirmed" && s.startsAt > now && (
+      {b.status === "confirmed" && (s.startsAt > now || closedByClinic) && (
         <div className="card space-y-3 p-5">
           <h2 className="font-bold">{L(locale, "تغيير أو إلغاء الموعد", "Change or cancel")}</h2>
+          {closedByClinic && <Alert kind="warn">{L(locale, "نعتذر، أغلقت العيادة هذا اليوم. اختر موعدًا بديلًا مجانًا (حتى لو كان أعلى سعرًا)، أو ألغِ الحجز واسترد المبلغ كاملًا.", "Sorry, the clinic closed this day. Pick a new time for free (even if it costs more), or cancel for a full refund.")}</Alert>}
           {canReschedule ? <RescheduleFlow bookingId={b.id} currentBranchId={br.id} branches={c.branches.map((x) => ({ id: x.id, name: en ? x.nameEn : x.nameAr, urgentOffered: x.prices.urgentOffered, regular: x.prices.regular, urgent: x.prices.urgent }))} paid={b.amountPaid} />
             : <p className="text-sm text-muted">{L(locale, "لم يعد تغيير الموعد متاحًا لهذا الحجز. تواصل مع العيادة.", "Changing this appointment is no longer possible. Please contact the clinic.")}</p>}
           <p className="text-xs text-muted">{L(locale, `تم تغيير الموعد ${b.rescheduleCount} من ${policy.maxReschedules} مرات.`, `Changed ${b.rescheduleCount} of ${policy.maxReschedules} times.`)}</p>
-          {canCancel ? <CancelBooking bookingId={b.id} refund={Math.floor((b.amountPaid * policy.refundPercent) / 100)} />
+          {canCancel ? <CancelBooking bookingId={b.id} refund={closedByClinic ? b.amountPaid : Math.floor((b.amountPaid * policy.refundPercent) / 100)} />
             : <p className="text-sm">{L(locale, "انتهى وقت الإلغاء. للإلغاء ", "The cancellation window has passed. To cancel, ")}<a href={`tel:${c.contact.numbers[0]}`} className="font-semibold text-crimson underline">{L(locale, "تواصل مع العيادة", "contact the clinic")}</a>.</p>}
         </div>
       )}

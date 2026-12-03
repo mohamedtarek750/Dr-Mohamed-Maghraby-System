@@ -8,8 +8,8 @@ export function pageMeta(locale: string, path: string, title: string, descriptio
   return {
     title, description,
     alternates: { canonical: locale === "en" ? en : ar || "/", languages: { ar, en, "x-default": ar } },
-    openGraph: { title, description, url: locale === "en" ? en : ar, siteName: locale === "en" ? "Dr. Mohamed Maghraby" : "د. محمد مغربي", locale: locale === "en" ? "en_US" : "ar_EG", type: "website", images: [{ url: "/brand/og.jpg", width: 1200, height: 630, alt: "Dr. Mohamed Maghraby" }] },
-    twitter: { card: "summary_large_image", title, description, images: ["/brand/og.jpg"] },
+    openGraph: { title, description, url: locale === "en" ? en : ar, siteName: locale === "en" ? "Dr. Mohamed Maghraby" : "د. محمد مغربي", locale: locale === "en" ? "en_US" : "ar_EG", type: "website", images: [{ url: "/brand/og-v2.jpg", width: 1200, height: 630, alt: "Dr. Mohamed Maghraby" }] },
+    twitter: { card: "summary_large_image", title, description, images: ["/brand/og-v2.jpg"] },
     robots: opts.noindex ? { index: false, follow: false } : undefined,
   };
 }

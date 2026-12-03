@@ -1,7 +1,8 @@
 "use client";
+import { DatePicker } from "./date-picker";
 import { useState, useTransition } from "react";
 import { useRouter } from "@/i18n/navigation";
-import { useErr } from "../ui/form";
+import { useErr, Alert } from "../ui/form";
 import { useLocale } from "next-intl";
 import { CalendarX, CalendarPlus, Users, Pencil, Trash2, Plus } from "lucide-react";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, useSave, useDirty, useToast, fmt12 } from "./ui";
@@ -237,14 +238,42 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
 const tomorrow = () => new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
 
 function CloseDaySheet({ branchId, onClose }: { branchId: string; onClose: () => void }) {
-  const locale = useLocale(); const { v, setV, dirty } = useDirty({ date: "", reason: "" }); const { save, pending, view } = useSave();
+  const locale = useLocale(); const router = useRouter(); const toast = useToast(); const { v, setV, dirty } = useDirty({ date: "", reason: "" });
+  const [pending, start] = useTransition(); const [error, setError] = useState<string | null>(null); const err = useErr();
+  const [ask, setAsk] = useState<{ count: number; bookings: { id: string; code: string; name: string }[] } | null>(null);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+  const submit = (withBookings: boolean) => start(async () => {
+    setError(null);
+    const r = await S.closeDateAction({ branchId, ...v, withBookings });
+    if (r.ok) {
+      const n = (r.data as { affected?: number } | undefined)?.affected ?? 0;
+      toast(n ? L(locale, `تم إغلاق اليوم، ووصل ${n} مريض بريد لاختيار موعد بديل مجانًا`, `Day closed; ${n} patients were emailed to pick a new time`) : L(locale, "تم إغلاق اليوم", "Day closed"));
+      router.refresh(); onClose(); return;
+    }
+    const d = (r as { details?: Record<string, unknown> }).details;
+    if (r.error === "affected_bookings" && d?.canClose) { setAsk({ count: Number(d.count), bookings: d.bookings as { id: string; code: string; name: string }[] }); return; }
+    setError(r.error);
+  });
   return (
     <Sheet open title={L(locale, "إغلاق يوم", "Close a day")} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} disabled={!v.date} saveLabel={L(locale, "إغلاق اليوم", "Close the day")} onCancel={onClose} onSave={() => save(() => S.closeDateAction({ branchId, ...v }), onClose, L(locale, "تم إغلاق اليوم", "Day closed"))} />}>
-      <label className="block"><span className="label">{L(locale, "اليوم", "Day")}</span><input type="date" min={tomorrow()} className="input mt-1 text-lg" value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></label>
-      <label className="block"><span className="label">{L(locale, "السبب (اختياري)", "Reason (optional)")}</span><input className="input mt-1" placeholder={L(locale, "مثلًا: سفر الدكتور", "e.g. doctor travelling")} value={v.reason} onChange={(e) => setV({ ...v, reason: e.target.value })} /></label>
-      <p className="text-xs text-muted">{L(locale, "إذا كان هناك مرضى محجوزون في هذا اليوم ستظهر أسماؤهم، ويجب نقل كل حجز أو إلغاؤه قبل الإغلاق.", "If patients are booked that day they will be listed; move or cancel each booking first.")}</p>
-      {view}
+      footer={ask ? (
+        <div className="space-y-2">
+          <button type="button" className="btn btn-primary w-full" disabled={pending} onClick={() => submit(true)}>{L(locale, `نعم، أغلق اليوم وأرسل للـ ${ask.count} مريض رابط اختيار موعد بديل`, `Yes, close and email the ${ask.count} patients`)}</button>
+          <button type="button" className="btn btn-secondary w-full" onClick={() => setAsk(null)}>{L(locale, "رجوع", "Back")}</button>
+        </div>
+      ) : <SaveBar pending={pending} disabled={!v.date} saveLabel={L(locale, "إغلاق اليوم", "Close the day")} onCancel={onClose} onSave={() => submit(false)} />}>
+      {ask ? (
+        <div className="space-y-2">
+          <p className="font-semibold">{L(locale, `في هذا اليوم ${ask.count} حجز:`, `${ask.count} bookings on this day:`)}</p>
+          <ul className="space-y-1 text-sm">{ask.bookings.map((b) => <li key={b.id} className="rounded-lg bg-paper p-2">{b.name} · <span dir="ltr">{b.code}</span></li>)}</ul>
+          <p className="text-sm text-muted">{L(locale, "سيصل كل مريض بريد فيه رابط يختار منه موعدًا بديلًا مجانًا أو يسترد المبلغ كاملًا، وسيظهر تنبيه ليارا وجنى. الحجوزات غير المدفوعة تُلغى.", "Each patient gets an email to pick a new time for free or get a full refund, and Yara and Jana get an alert. Unpaid holds are cancelled.")}</p>
+        </div>
+      ) : <>
+        <div><span className="label">{L(locale, "اليوم", "Day")}</span><div className="mt-1"><DatePicker value={v.date || today} min={today} onChange={(d) => setV({ ...v, date: d })} label={L(locale, "اليوم", "Day")} /></div></div>
+        <label className="block"><span className="label">{L(locale, "السبب (اختياري)", "Reason (optional)")}</span><input className="input mt-1" placeholder={L(locale, "مثلًا: سفر الدكتور", "e.g. doctor travelling")} value={v.reason} onChange={(e) => setV({ ...v, reason: e.target.value })} /></label>
+        {v.date && <p className="text-sm">{L(locale, "اليوم المختار:", "Selected:")} <b dir="ltr">{v.date}</b></p>}
+      </>}
+      {error && <Alert>{err(error)}</Alert>}
     </Sheet>
   );
 }

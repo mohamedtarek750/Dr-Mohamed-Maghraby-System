@@ -305,7 +305,8 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     const [cur] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
     const now = new Date();
     const started = cur.startsAt <= now;
-    if (actor.isPatient) {
+    const clinicClosed = cur.status === "cancelled"; // the clinic closed that day: free move, no limits
+    if (actor.isPatient && !clinicClosed) {
       if (started) fail("booking_locked");
       if (cur.startsAt.getTime() - policy.rescheduleCutoffHours * 3600_000 <= now.getTime()) fail("reschedule_cutoff_passed");
       if (b.rescheduleCount >= policy.maxReschedules) fail("reschedule_limit");
@@ -323,7 +324,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
     const diff = targetPrice - b.amountPaid;
 
-    if (diff > 0 && actor.isPatient) {
+    if (diff > 0 && actor.isPatient && !clinicClosed) {
       const exp = new Date(Math.min(now.getTime() + policy.holdOnlineMin * 60_000, tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000));
       const [u] = await tx.update(schema.bookings).set({ pendingSessionId: tgt.id, pendingVisitType: target.visitType, pendingHoldExpiresAt: exp, pendingPrice: targetPrice })
         .where(eq(schema.bookings.id, b.id)).returning();
@@ -331,7 +332,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       return { kind: "needs_payment", booking: u, difference: diff };
     }
     const [u] = await tx.update(schema.bookings).set({
-      sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient ? 1 : 0),
+      sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed ? 1 : 0),
       pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null, meetingLink: null, callStatus: "not_called", noShowAt: null,
     }).where(eq(schema.bookings.id, b.id)).returning();
     await logEvent(tx, b.id, "rescheduled", b.status, b.status, actor.id, { from: b.sessionId, to: tgt.id, reason: target.reason, staffDifference: !actor.isPatient ? diff : undefined });
@@ -395,8 +396,9 @@ export async function cancelByPatient(accountId: string, bookingId: string) {
       return { refund: 0 };
     }
     if (b.status !== "confirmed") fail("invalid_status");
-    if (s.startsAt.getTime() - policy.cancelCutoffHours * 3600_000 <= Date.now()) fail("cancel_cutoff_passed");
-    const refund = Math.floor((b.amountPaid * policy.refundPercent) / 100);
+    const clinicClosed = s.status === "cancelled";
+    if (!clinicClosed && s.startsAt.getTime() - policy.cancelCutoffHours * 3600_000 <= Date.now()) fail("cancel_cutoff_passed");
+    const refund = clinicClosed ? b.amountPaid : Math.floor((b.amountPaid * policy.refundPercent) / 100);
     const to = refund > 0 ? "refund_pending" : "cancelled";
     await tx.update(schema.bookings).set({ status: to, cancelledBy: "patient", pendingSessionId: null, pendingHoldExpiresAt: null }).where(eq(schema.bookings.id, b.id));
     if (refund > 0) {
@@ -533,4 +535,21 @@ export async function cameBefore(tx: Tx | typeof db, patientId: string) {
 export async function noShowCount(tx: Tx | typeof db, patientId: string) {
   const [r] = (await tx.execute(sql`select count(*)::int as n from bookings where patient_id = ${patientId} and no_show_at is not null`)) as unknown as { n: number }[];
   return Number(r?.n ?? 0);
+}
+
+/**
+ * The transfer screenshot arrived inside the hold window (uploaded by the patient, or Yara got it on WhatsApp):
+ * the place stays held until Yara confirms or rejects (at most until the period starts).
+ */
+export async function receiptReceived(actorId: string | null, bookingId: string) {
+  return db.transaction(async (tx) => {
+    const b = await lockBooking(tx, bookingId);
+    if (b.status !== "awaiting_transfer") fail("invalid_status");
+    if (!b.holdExpiresAt || b.holdExpiresAt <= new Date()) fail("hold_expired");
+    const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
+    if (b.holdExpiresAt! >= s.startsAt) return false; // already frozen
+    await tx.update(schema.bookings).set({ holdExpiresAt: s.startsAt }).where(eq(schema.bookings.id, b.id));
+    await logEvent(tx, b.id, "receipt_received", b.status, b.status, actorId, { heldUntil: s.startsAt.toISOString() });
+    return true;
+  });
 }
