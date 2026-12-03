@@ -392,3 +392,13 @@ export const expenses = pgTable("expenses", {
   createdBy: uuid("created_by"),
   createdAt: createdAt(),
 });
+
+/* ---------------- Waiting list for full periods ---------------- */
+export const waitlist = pgTable("waitlist", {
+  id: id(),
+  sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  userId: uuid("user_id"),
+  notifiedAt: ts("notified_at"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("waitlist_session_email_uq").on(t.sessionId, t.email)]);

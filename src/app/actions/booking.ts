@@ -153,3 +153,13 @@ export async function cancelPendingRescheduleAction(bookingId: string) {
     await cancelPendingReschedule(v.user.id, z.string().uuid().parse(bookingId));
   });
 }
+
+export async function joinWaitlistAction(input: { sessionId: string; email?: string }) {
+  return act(async () => {
+    const v = await currentViewer();
+    const mine = v?.user.kind === "patient" ? v.user : null;
+    const email = mine?.email ?? z.string().trim().email().max(200).parse(input.email);
+    const { joinWaitlist } = await import("@/server/services/waitlist");
+    await joinWaitlist(z.string().uuid().parse(input.sessionId), email, mine?.id ?? null, await clientIp());
+  });
+}

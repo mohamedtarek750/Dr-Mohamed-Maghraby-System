@@ -71,7 +71,7 @@ export async function findPatientsAction(q: string) {
   return act(async () => {
     const a = await staff("patients.view");
     const rows = await searchPatients(z.string().max(100).parse(q), 10);
-    return Promise.all(rows.map(async (p) => ({ id: p.id, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId, cameBefore: await B.cameBefore(db, p.id) })));
+    return Promise.all(rows.map(async (p) => ({ id: p.id, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId, cameBefore: await B.cameBefore(db, p.id), noShows: await B.noShowCount(db, p.id) })));
   });
 }
 export async function sessionsForDateAction(branchId: string, date: string) {

@@ -4,7 +4,7 @@ import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { bookingDetail } from "@/server/services/views";
-import { displayStatus, holdActive } from "@/server/services/bookings";
+import { displayStatus, holdActive, noShowCount } from "@/server/services/bookings";
 import { getClinic } from "@/server/services/clinic";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
@@ -14,6 +14,7 @@ import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, S
 import { L, money } from "@/lib/l";
 import { countryName } from "@/lib/countries";
 import { audit } from "@/server/lib/audit";
+import { db } from "@/server/db";
 
 export default async function BookingDetail({ params }: { params: Promise<{ locale: string; id: string }> }) {
   const { locale, id } = await params;
@@ -28,6 +29,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
   const st = displayStatus(b, s.startsAt);
   const has = (x: string) => v.perms.has(x as never);
   const started = s.startsAt <= new Date();
+  const misses = await noShowCount(db, p.id);
   const branches = c.branches.map((x) => ({ id: x.id, name: locale === "en" ? x.nameEn : x.nameAr }));
   return (
     <div className="space-y-4">
@@ -42,6 +44,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title={L(locale, "المريض", "Patient")}>
           <p className="font-semibold">{has("patients.view") ? <Link href={`/dashboard/patients/${p.id}`} className="text-crimson underline">{p.fullName}</Link> : p.fullName}</p>
+          {misses > 0 && <p className="chip my-1 bg-err-soft text-err">{L(locale, `غاب ${misses} ${misses === 1 ? "مرة" : "مرات"} عن مواعيده`, `Missed ${misses} appointment(s)`)}</p>}
           <p className="text-sm text-ink-soft">{p.age != null && `${p.age} ${L(locale, "سنة", "yrs")}`}</p>
           {has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}{u?.email && ` · ${u.email}`}</p>}
           <p className="mt-2 text-sm">{b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {b.isFollowUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>

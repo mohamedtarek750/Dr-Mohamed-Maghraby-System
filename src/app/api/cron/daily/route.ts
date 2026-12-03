@@ -24,5 +24,7 @@ export async function GET(req: Request) {
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
     .where(and(eq(schema.bookings.status, "confirmed"), gte(schema.sessions.date, tomorrow), lt(schema.sessions.date, addDays(tomorrow, 1))));
   for (const r of rows) await notifyBooking(r.id, "reminder");
-  return NextResponse.json({ expired, reminders: rows.length });
+  const { sendMorningDigest } = await import("@/server/services/digest");
+  const digests = await sendMorningDigest(today).catch((e) => { console.error("digest failed", e); return 0; });
+  return NextResponse.json({ expired, reminders: rows.length, digests });
 }

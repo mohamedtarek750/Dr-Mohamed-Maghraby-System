@@ -83,3 +83,35 @@ describe("automatic follow-up", () => {
     expect(again.isFollowUp).toBe(true);
   });
 });
+
+describe("waitlist, no-show count and morning digest", () => {
+  beforeEach(resetDb);
+  it("waiting patients get one email when a seat frees up", async () => {
+    const { joinWaitlist, notifyWaitlist } = await import("@/server/services/waitlist");
+    const owner = await staffActor("owner");
+    const s = await makeSession("mohandessin", 72, [1, 0]);
+    const { patient } = await makePatient();
+    const b = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await joinWaitlist(s.id, "Wait@Test.local", null, "1.1.1.1");
+    expect(await notifyWaitlist(s.id)).toBe(0); // still full
+    await cancelByStaff(owner, b.id, "patient asked");
+    const mails = await db.select().from(schema.emailOutbox);
+    expect(mails.filter((m) => m.to === "wait@test.local")).toHaveLength(1);
+    expect(await notifyWaitlist(s.id)).toBe(0); // told only once
+  });
+  it("counts no-shows and sends the doctor a morning summary", async () => {
+    const { noShowCount } = await import("@/server/services/bookings");
+    const { sendMorningDigest } = await import("@/server/services/digest");
+    const yara = await staffActor("booking_staff");
+    const owner = await staffActor("owner");
+    await db.update(schema.users).set({ active: true }).where(eq(schema.users.id, owner.id));
+    const s = await makeSession("mohandessin", -1);
+    const { patient } = await makePatient();
+    const b = await createManualBooking(yara, { sessionId: s.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    await setNoShow(yara, b.id, true);
+    expect(await noShowCount(db, patient.id)).toBe(1);
+    expect(await sendMorningDigest(s.date)).toBeGreaterThan(0);
+    const mails = await db.select().from(schema.emailOutbox);
+    expect(mails.some((m) => m.subject.startsWith("ملخص اليوم"))).toBe(true);
+  });
+});

@@ -217,6 +217,7 @@ export async function rejectTransfer(actorId: string, bookingId: string, reason?
     await audit(actorId, "booking.transfer_rejected", "booking", b.id, { reason }, tx);
   });
   await notifyBooking(bookingId, "cancelled");
+  await freed(bookingId);
 }
 
 /** Revive an expired transfer booking if a seat is still free. */
@@ -294,7 +295,7 @@ export type RescheduleResult = { kind: "moved"; booking: Booking } | { kind: "ne
 
 export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string }): Promise<RescheduleResult> {
   const policy = await getSetting("policy");
-  let fromDate = "";
+  let fromDate = "", fromSession = "";
   const result = await db.transaction(async (tx): Promise<RescheduleResult> => {
     const b = await lockBooking(tx, bookingId);
     if (actor.isPatient && b.accountId !== actor.id) fail("not_found", 404);
@@ -338,10 +339,11 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       await tx.insert(schema.refunds).values({ bookingId: b.id, amount: -diff, reason: "reschedule_cheaper_difference" });
     }
     if (!actor.isPatient) await audit(actor.id, started ? "booking.reschedule_past" : "booking.rescheduled", "booking", b.id, { reason: target.reason, from: b.sessionId, to: tgt.id }, tx);
-    fromDate = cur.date;
+    fromDate = cur.date; fromSession = cur.id;
     return { kind: "moved", booking: u };
   });
   if (result.kind === "moved") await notifyBooking(bookingId, "rescheduled", { note: `الموعد السابق كان يوم ${fromDate} وتم نقله للموعد الموضح أعلاه. / Your previous appointment was on ${fromDate}; it has been moved to the time above.` });
+  if (result.kind === "moved" && fromSession) await freed(bookingId, fromSession);
   return result;
 }
 
@@ -405,6 +407,7 @@ export async function cancelByPatient(accountId: string, bookingId: string) {
     return { refund };
   });
   await notifyBooking(bookingId, "cancelled", { amount: res.refund || undefined });
+  await freed(bookingId);
   return res;
 }
 
@@ -427,6 +430,7 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
     await audit(actor.id, "booking.cancelled", "booking", b.id, { reason, byClinic }, tx);
   });
   await notifyBooking(bookingId, "cancelled", { note: byClinic ? "يمكنك نقل موعدك مجانًا أو استرداد المبلغ كاملًا — تواصل مع العيادة. / You can move your appointment for free or get a full refund — contact the clinic." : undefined });
+  await freed(bookingId);
 }
 
 export async function approveRefund(actor: { id: string; perms: Set<string> }, refundId: string, amount?: number) {
@@ -489,10 +493,17 @@ export async function sweepExpiredHolds() {
   for (const r of rows) {
     await db.insert(schema.bookingEvents).values({ bookingId: r.id, type: "hold_expired", fromStatus: null, toStatus: "expired" });
     await notifyBooking(r.id, "hold_expired");
+    await freed(r.id);
   }
   await db.update(schema.bookings).set({ pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null })
     .where(sql`${schema.bookings.pendingHoldExpiresAt} <= now()`);
   return rows.length;
+}
+
+/** A seat may have been freed in this booking's period: tell the waiting list. */
+async function freed(bookingId: string, sessionId?: string) {
+  const sid = sessionId ?? (await db.select({ s: schema.bookings.sessionId }).from(schema.bookings).where(eq(schema.bookings.id, bookingId)))[0]?.s;
+  if (sid) await (await import("./waitlist")).notifyWaitlist(sid);
 }
 
 export { ServiceError, gt };
@@ -516,4 +527,10 @@ export async function cameBefore(tx: Tx | typeof db, patientId: string) {
   const rows = (await tx.execute(sql`select 1 from bookings b join sessions s on s.id = b.session_id
     where b.patient_id = ${patientId} and b.status = 'confirmed' and b.no_show_at is null and s.starts_at <= now() limit 1`)) as unknown as unknown[];
   return rows.length > 0;
+}
+
+/** How many times this patient was marked as "did not come". */
+export async function noShowCount(tx: Tx | typeof db, patientId: string) {
+  const [r] = (await tx.execute(sql`select count(*)::int as n from bookings where patient_id = ${patientId} and no_show_at is not null`)) as unknown as { n: number }[];
+  return Number(r?.n ?? 0);
 }
