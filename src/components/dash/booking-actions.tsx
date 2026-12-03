@@ -1,4 +1,5 @@
 "use client";
+import { DatePicker } from "./date-picker";
 import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { Phone, MessageCircle, FileText, X } from "lucide-react";
@@ -143,9 +144,9 @@ export function SlotPicker({ branches, onPick, defaultBranch }: { branches: { id
   const fmt = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${locale === "ar" ? (h < 12 ? "ص" : "م") : h < 12 ? "AM" : "PM"}`; };
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid gap-2">
         <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label={L(locale, "الفرع", "Branch")}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-        <input type="date" className="input" min={today} value={date} onChange={(e) => setDate(e.target.value && e.target.value < today ? today : e.target.value)} aria-label={L(locale, "التاريخ", "Date")} />
+        <DatePicker value={date} min={today} onChange={setDate} label={L(locale, "التاريخ", "Date")} />
       </div>
       {!data ? <p className="text-sm text-muted">…</p> : !data.sessions.length ? <p className="text-sm text-muted">{L(locale, "لا توجد فترات في هذا اليوم.", "No periods on this day.")}</p> : (
         <div className="grid gap-2">

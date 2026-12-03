@@ -122,10 +122,11 @@ test("staff manual booking in under a minute", async ({ page }) => {
   await staffLogin(page, "e2e-booking@test.local");
   await page.goto("/dashboard/new-booking");
   // pick a date that has sessions: try the next 7 days
-  const date = page.getByLabel("التاريخ");
   for (let i = 1; i <= 8; i++) {
     const d = new Date(Date.now() + i * 86400_000).toISOString().slice(0, 10);
-    await date.fill(d);
+    const day = page.locator(`button[data-date="${d}"]`);
+    if (!(await day.isVisible())) await page.getByRole("button", { name: "الشهر التالي" }).click();
+    await day.click();
     const none = page.getByText("لا توجد فترات في هذا اليوم.");
     const slot = page.locator("button.rounded-xl", { hasText: /م|ص/ }).first();
     await expect(none.or(slot)).toBeVisible();
