@@ -40,7 +40,7 @@ export async function Header({ locale }: { locale: string }) {
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
         <Link href="/" className="flex items-center gap-2 font-bold text-ink">
           {hasLogo() ? <Image src="/brand/logo.png" alt="" width={36} height={36} className="rounded" /> :
-            <Image src="/brand/avatar.png" alt="" width={44} height={44} className="h-11 w-11 rounded-full object-cover ring-2 ring-blush" />}
+            <Image src="/brand/avatar-v2.png" alt="" width={44} height={44} className="h-11 w-11 rounded-full object-cover ring-2 ring-blush" />}
           <span className="whitespace-nowrap text-sm leading-tight sm:text-base">{locale === "en" ? clinic.identity.doctorEn : clinic.identity.doctorAr}</span>
         </Link>
         <nav aria-label="main" className="hidden items-center gap-1 lg:flex">
