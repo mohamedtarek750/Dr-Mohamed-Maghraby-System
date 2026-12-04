@@ -7,7 +7,7 @@ import { normalizeEmail } from "../auth/core";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
-import { affectedBookings, futureSessionsOfTemplate, ensureSessions, takenSeats } from "./schedule";
+import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, takenSeats } from "./schedule";
 import { cairoDate, cairoToUtc, addDays } from "../lib/time";
 import { getSetting, setSetting, type SettingKey, DEFAULTS } from "./settings";
 import { notifyBooking } from "./notify";
@@ -104,6 +104,7 @@ export async function setUserOverride(a: Actor, userId: string, permission: Perm
   need(a, "roles.manage");
   await guardTargetUser(a, userId, { notSelf: true });
   await guardPermission(a, permission);
+  { const { forgetPermissions } = await import("../auth/core"); forgetPermissions(); }
   await db.delete(schema.userPermissionOverrides).where(and(eq(schema.userPermissionOverrides.userId, userId), eq(schema.userPermissionOverrides.permission, permission)));
   if (mode !== "inherit") await db.insert(schema.userPermissionOverrides).values({ userId, permission, granted: mode === "grant" });
   await audit(a.id, "permission.user_override", "user", userId, { permission, mode });
@@ -123,6 +124,7 @@ export async function setRolePermission(a: Actor, roleId: string, permission: Pe
   if (!r) fail("not_found", 404);
   if (r!.isOwner) fail("forbidden", 403); // Owner always has everything
   await guardPermission(a, permission);
+  const { forgetPermissions } = await import("../auth/core"); forgetPermissions();
   if (on) await db.insert(schema.rolePermissions).values({ roleId, permission }).onConflictDoNothing();
   else await db.delete(schema.rolePermissions).where(and(eq(schema.rolePermissions.roleId, roleId), eq(schema.rolePermissions.permission, permission)));
   await audit(a.id, "permission.role_changed", "role", roleId, { permission, on });
@@ -150,7 +152,7 @@ export async function addTemplate(a: Actor, input: { branchId: string; weekday: 
   const [t] = await db.insert(schema.scheduleTemplates).values(input).returning();
   await audit(a.id, "schedule.template_added", "template", t.id, input);
   const p = await getSetting("policy"); const today = cairoDate();
-  await ensureSessions(today, addDays(today, p.bookingWindowDays), [input.branchId]);
+  forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [input.branchId]);
   return t;
 }
 
@@ -187,7 +189,7 @@ export async function updateTemplate(a: Actor, id: string, input: { startTime: s
   });
   await audit(a.id, "schedule.template_updated", "template", id, { before: t, after: input });
   const p = await getSetting("policy"); const today = cairoDate();
-  await ensureSessions(today, addDays(today, p.bookingWindowDays), [t!.branchId]);
+  forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [t!.branchId]);
 }
 
 /**
@@ -253,7 +255,7 @@ async function moveTemplateWithBookings(
   for (const m of moved) await notifyBooking(m.bookingId, "schedule_changed", { note: "تم تغيير موعد الفترة بواسطة العيادة، وتم نقل حجزك تلقائيًا للموعد الجديد في نفس اليوم دون أي تكلفة. / The clinic changed this period's time and your booking was moved to the new time on the same day at no cost." });
   await notifyStaffScheduleMove(moved.map((m) => m.bookingId), `${t.startTime}–${t.endTime}`, `${input.startTime}–${input.endTime}`);
   const p = await getSetting("policy"); const today = cairoDate();
-  await ensureSessions(today, addDays(today, p.bookingWindowDays), [t.branchId]);
+  forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [t.branchId]);
   return { moved: moved.length };
 }
 
@@ -314,7 +316,7 @@ export async function addExtraPeriod(a: Actor, input: { branchId: string; date: 
   need(a, "schedule.manage_exceptions");
   if (input.startTime >= input.endTime) fail("invalid_input");
   const [e] = await db.insert(schema.scheduleExceptions).values({ ...input, kind: "extra" }).returning();
-  await ensureSessions(input.date, input.date, [input.branchId]);
+  forgetSessionsMemo(); await ensureSessions(input.date, input.date, [input.branchId]);
   await audit(a.id, "schedule.extra_period", "branch", input.branchId, input);
   return e;
 }
@@ -347,7 +349,7 @@ export async function removeException(a: Actor, id: string) {
   await db.delete(schema.scheduleExceptions).where(eq(schema.scheduleExceptions.id, id));
   if (e!.kind === "closed") {
     await db.update(schema.sessions).set({ status: "open" }).where(and(eq(schema.sessions.branchId, e!.branchId), eq(schema.sessions.date, e!.date), gte(schema.sessions.startsAt, new Date())));
-    await ensureSessions(e!.date, e!.date, [e!.branchId]);
+    forgetSessionsMemo(); await ensureSessions(e!.date, e!.date, [e!.branchId]);
   }
   await audit(a.id, "schedule.exception_removed", "exception", id, { kind: e!.kind, date: e!.date });
 }

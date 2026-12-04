@@ -56,8 +56,19 @@ export async function alertPermissions(user: Pick<User, "id" | "kind" | "roleId"
   return role?.isOwner ? new Set() : permissionsOf(user);
 }
 
+/** Short per-server cache of a staff member's permissions (saves 3 queries on every page). */
+const permMemo = new Map<string, { at: number; perms: Set<Permission> }>();
+export function forgetPermissions() { permMemo.clear(); }
 export async function permissionsOf(user: Pick<User, "id" | "kind" | "roleId">): Promise<Set<Permission>> {
   if (user.kind !== "staff" || !user.roleId) return new Set();
+  const mk = `${user.id}|${user.roleId}`; const hit = permMemo.get(mk);
+  if (hit && hit.at > Date.now()) return new Set(hit.perms);
+  const perms = await loadPermissions(user);
+  permMemo.set(mk, { at: Date.now() + 30_000, perms });
+  return new Set(perms);
+}
+async function loadPermissions(user: Pick<User, "id" | "kind" | "roleId">): Promise<Set<Permission>> {
+  if (!user.roleId) return new Set();
   const [role] = await db.select().from(schema.roles).where(eq(schema.roles.id, user.roleId));
   let perms: Set<string>;
   if (role?.isOwner) perms = new Set(ALL_PERMISSIONS);

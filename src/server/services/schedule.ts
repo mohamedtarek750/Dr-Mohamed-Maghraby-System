@@ -26,7 +26,13 @@ export async function takenSeats(tx: DbOrTx, sessionId: string, visitType: strin
 }
 
 /** Make sure session rows exist for every planned period in [from, to] (Cairo dates). Idempotent. */
+/** Periods already generated recently on this server: skip regenerating them on every page view. */
+const sessionsMemo = new Map<string, number>();
+export function forgetSessionsMemo() { sessionsMemo.clear(); }
 export async function ensureSessions(from: string, to: string, branchIds?: string[], tx: DbOrTx = db) {
+  const key = `${from}|${to}|${branchIds?.slice().sort().join(",") ?? "*"}`;
+  if (tx === db && (sessionsMemo.get(key) ?? 0) > Date.now()) return;
+  if (tx === db) sessionsMemo.set(key, Date.now() + 2 * 60_000);
   const branches = await tx.select().from(schema.branches).where(and(eq(schema.branches.active, true), branchIds ? inArray(schema.branches.id, branchIds) : undefined));
   if (!branches.length) return;
   const ids = branches.map((b) => b.id);

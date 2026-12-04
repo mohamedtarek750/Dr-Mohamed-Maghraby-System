@@ -18,8 +18,11 @@ export default async function Calendar({ params, searchParams }: { params: Promi
   const base = sp.start && /^\d{4}-\d{2}-\d{2}$/.test(sp.start) ? sp.start : today;
   const start = addDays(base, -((weekdayOf(base) + 1) % 7)); // week starts Saturday
   const end = addDays(start, 6);
-  if (branch) await ensureSessions(start, end, [branch.id]);
-  const sessions = branch ? await sessionsWithCounts({ from: start, to: end, branchId: branch.id }) : [];
+  // never generate periods for past days (that would mix today's schedule into old days)
+  if (branch && end >= today) await ensureSessions(start > today ? start : today, end, [branch.id]);
+  // past days: show only the periods that actually had bookings
+  const sessions = (branch ? await sessionsWithCounts({ from: start, to: end, branchId: branch.id }) : [])
+    .filter((x) => x.date >= today || Number(x.takenRegular) + Number(x.takenUrgent) > 0);
   const occ = v.perms.has("bookings.view_occupancy");
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   return (
