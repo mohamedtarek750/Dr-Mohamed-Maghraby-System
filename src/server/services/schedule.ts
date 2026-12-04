@@ -125,7 +125,7 @@ export async function branchAvailability(branchId: string, now = new Date()) {
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
   for (const s of list) {
-    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours, onlineRules?.sameDayUrgentFrom ? cairoToUtc(s.date, onlineRules.sameDayUrgentFrom) : null);
+    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours, null);
     days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
   }
   for (const d of Object.values(days)) {

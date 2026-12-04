@@ -65,7 +65,7 @@ export async function releaseHoursFor(tx: Tx | typeof db, branchId: string) {
 export async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, excludeBookingId?: string) {
   const takenU = await takenSeats(tx, s.id, "urgent", excludeBookingId);
   const [br] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s.branchId));
-  const cutoff = br?.isOnline ? (await getSetting("onlineRules", tx)).sameDayUrgentFrom : "";
+  const cutoff = ""; // same-day cutoff removed: urgent opens only when regular places are full
   const urgentOnly = cutoff ? { from: cairoToUtc(s.date, cutoff), takenRegular: await takenSeats(tx, s.id, "regular", excludeBookingId) } : undefined;
   const cap = effectiveCapacity(s, takenU, await releaseHoursFor(tx, s.branchId), new Date(), urgentOnly);
   return vt === "urgent" ? cap.urgent : cap.regular;
