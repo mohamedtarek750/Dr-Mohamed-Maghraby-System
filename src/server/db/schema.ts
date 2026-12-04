@@ -403,6 +403,8 @@ export const waitlist = pgTable("waitlist", {
   sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
   email: text("email").notNull(),
   userId: uuid("user_id"),
+  residenceCountry: text("residence_country"), // online: who is waiting decides which freed place suits them
+  nationality: text("nationality"),
   notifiedAt: ts("notified_at"),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("waitlist_session_email_uq").on(t.sessionId, t.email)]);

@@ -6,7 +6,7 @@ import { Phone, MessageCircle, FileText, X } from "lucide-react";
 import { useRun, ActionButton, Occ } from "./kit";
 import {
   confirmTransferAction, rejectTransferAction, receiptReceivedAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
-  staffCancelAction, staffRescheduleAction, returnDifferenceAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
+  staffCancelAction, staffRescheduleAction, returnDifferenceAction, refundReturnedAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
 } from "@/app/actions/staff";
 import { CALL_STATUS } from "@/lib/status";
 import { L, cn } from "@/lib/l";
@@ -107,6 +107,16 @@ export function MeetingLinkEditor({ bookingId, link }: { bookingId: string; link
   );
 }
 
+/** Warn when another online patient already has this time that day; go ahead only if staff confirm. */
+async function withClashCheck<T extends { ok: boolean; error?: string; details?: Record<string, unknown> }>(locale: string, call: (force: boolean) => Promise<T>): Promise<T> {
+  const r = await call(false);
+  if (!r.ok && r.error === "time_clash") {
+    const d = r.details as { name?: string; code?: string } | undefined;
+    if (confirm(L(locale, `هذه الساعة محددة بالفعل لمريض آخر في نفس اليوم (${d?.name ?? ""} ${d?.code ?? ""}). هل تريدين الحفظ رغم ذلك؟`, `This time is already given to another patient that day (${d?.name ?? ""} ${d?.code ?? ""}). Save anyway?`))) return call(true);
+  }
+  return r;
+}
+
 export function OnlineAppointmentEditor({ bookingId, time, link, byPhone: phone0 = false }: { bookingId: string; time: string; link: string; byPhone?: boolean }) {
   const locale = useLocale(); const [t, setT] = useState(time); const [v, setV] = useState(link); const [phone, setPhone] = useState(phone0); const { run, pending, view, ok } = useRun();
   return (
@@ -122,21 +132,51 @@ export function OnlineAppointmentEditor({ bookingId, time, link, byPhone: phone0
         : <label className="block text-sm">{L(locale, "رابط زووم", "Zoom link")}
         <input className="input mt-1" dir="ltr" placeholder="https://zoom.us/j/…" value={v} onChange={(e) => setV(e.target.value)} /></label>}
       {view}{ok && <p className="text-xs text-ok">{L(locale, "تم الحفظ وإرسال الموعد للمريض بالبريد.", "Saved and emailed to the patient.")}</p>}
-      <button className="btn btn-primary btn-sm" disabled={pending || !t} onClick={() => run(() => setOnlineAppointmentAction(bookingId, t, phone ? "" : v, phone))}>{L(locale, "حفظ وإرسال للمريض", "Save and send to patient")}</button>
+      <button className="btn btn-primary btn-sm" disabled={pending || !t} onClick={() => run(() => withClashCheck(locale, (force) => setOnlineAppointmentAction(bookingId, t, phone ? "" : v, phone, force)))}>{L(locale, "حفظ وإرسال للمريض", "Save and send to patient")}</button>
     </div>
   );
 }
 
-export function StaffCancel({ bookingId }: { bookingId: string }) {
+const RETURN_METHODS: [string, string, string][] = [["instapay", "إنستاباي", "InstaPay"], ["vodafone_cash", "فودافون كاش", "Vodafone Cash"], ["cash", "نقدًا", "Cash"], ["bank_transfer", "تحويل بنكي", "Bank transfer"], ["other", "أخرى", "Other"]];
+function ReturnFields({ max, v, set }: { max: number; v: { amount: number; method: string; reference: string }; set: (x: { amount: number; method: string; reference: string }) => void }) {
+  const locale = useLocale();
+  return (
+    <div className="grid gap-2 sm:grid-cols-3">
+      <label className="text-sm">{L(locale, "المبلغ الذي أرجعته", "Amount returned")}<input type="number" min={0} max={max} className="input mt-1" value={v.amount} onChange={(e) => set({ ...v, amount: Math.max(0, Math.min(max, Number(e.target.value) || 0)) })} /></label>
+      <label className="text-sm">{L(locale, "طريقة الإرجاع", "Method")}<select className="input mt-1" value={v.method} onChange={(e) => set({ ...v, method: e.target.value })}>{RETURN_METHODS.map(([k, ar, en]) => <option key={k} value={k}>{L(locale, ar, en)}</option>)}</select></label>
+      <label className="text-sm">{L(locale, "رقم العملية (اختياري)", "Reference (optional)")}<input className="input mt-1" value={v.reference} onChange={(e) => set({ ...v, reference: e.target.value })} /></label>
+    </div>
+  );
+}
+export function StaffCancel({ bookingId, paid = 0, canReturn = false }: { bookingId: string; paid?: number; canReturn?: boolean }) {
   const locale = useLocale(); const [open, setOpen] = useState(false); const [reason, setReason] = useState(""); const [clinic, setClinic] = useState(false);
+  const [ret, setRet] = useState({ amount: paid, method: "instapay", reference: "" });
   const { run, pending, view } = useRun();
   if (!open) return <button className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "إلغاء الحجز", "Cancel booking")}</button>;
+  const withReturn = paid > 0 && canReturn;
   return (
     <div className="space-y-2 rounded-lg border border-line p-3">
       <input className="input" placeholder={L(locale, "السبب (مطلوب)", "Reason (required)")} value={reason} onChange={(e) => setReason(e.target.value)} />
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clinic} onChange={(e) => setClinic(e.target.checked)} className="accent-[#a32035]" />{L(locale, "العيادة هي التي ألغت (يستحق المريض نقلًا مجانيًا أو استردادًا كاملًا)", "Cancelled by the clinic (patient gets a free move or a full refund)")}</label>
+      {withReturn && <>
+        <p className="rounded-lg bg-paper p-2 text-sm">{L(locale, `المريض دفع ${paid} جنيه. حوّلي له المبلغ المتفق عليه أولًا، ثم اكتبيه هنا. اكتبي 0 إذا لن يُرجَع شيء.`, `The patient paid ${paid} EGP. Send the agreed amount first, then enter it here. Enter 0 if nothing is returned.`)}</p>
+        <ReturnFields max={paid} v={ret} set={setRet} />
+      </>}
       {view}
-      <div className="flex gap-2"><button className="btn btn-primary btn-sm" disabled={pending || !reason.trim()} onClick={() => run(() => staffCancelAction(bookingId, reason, clinic), () => setOpen(false))}>{L(locale, "تأكيد الإلغاء", "Confirm")}</button><button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button></div>
+      <div className="flex gap-2"><button className="btn btn-primary btn-sm" disabled={pending || !reason.trim()} onClick={() => run(() => staffCancelAction(bookingId, reason, clinic, withReturn ? { amount: ret.amount, method: ret.method, reference: ret.reference || undefined } : undefined), () => setOpen(false))}>{withReturn ? L(locale, "تأكيد الإلغاء وتسجيل المبلغ المُرجَع", "Cancel and record the amount returned") : L(locale, "تأكيد الإلغاء", "Confirm")}</button><button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button></div>
+    </div>
+  );
+}
+
+/** A pending refund the staff member has sent by hand: record it in one step. */
+export function RefundReturned({ refundId, amount }: { refundId: string; amount: number }) {
+  const locale = useLocale(); const [ret, setRet] = useState({ amount, method: "instapay", reference: "" });
+  const { run, pending, view } = useRun();
+  return (
+    <div className="mt-2 space-y-2">
+      <ReturnFields max={1_000_000} v={ret} set={setRet} />
+      {view}
+      <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(() => refundReturnedAction(refundId, { amount: ret.amount, method: ret.method, reference: ret.reference || undefined }))}>{L(locale, "تم تحويل المبلغ للمريض", "Money sent to the patient")}</button>
     </div>
   );
 }
@@ -182,7 +222,8 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
       {sel && auto && (
         <p className={cn("rounded-xl p-3 text-sm", autoVt === "urgent" ? "bg-blush text-crimson" : autoVt ? "bg-paper" : "bg-blush text-crimson")}>{autoVt === "regular" ? L(locale, `سيُنقل ككشف عادي · ${data?.prices.regular}`, `Will move as regular · ${data?.prices.regular}`) : autoVt === "urgent" ? L(locale, `الأماكن العادية ممتلئة في هذه الفترة، فسيُنقل كمستعجل · ${data?.prices.urgent}. لإبقائه عاديًا اختاري يومًا آخر.`, `Regular places are full here, so it moves as urgent · ${data?.prices.urgent}. To keep it regular, pick another day.`) : L(locale, "هذه الفترة ممتلئة بالكامل، اختاري يومًا آخر.", "This period is completely full; pick another day.")}</p>
       )}
-      {sel && !em && !auto && (
+      {sel && !em && !auto && data?.isOnline && <p className="rounded-xl bg-paper p-3 text-sm">{L(locale, "الأونلاين: السعر والمكان يتحددان من إقامة المريض وجنسيته في الخطوة التالية.", "Online: price and place follow the patient's residence and nationality below.")}</p>}
+      {sel && !em && !auto && !data?.isOnline && (
         <div className="grid grid-cols-2 gap-2">
           {(["regular", "urgent"] as const).filter((t) => t === "regular" || data?.prices.urgent != null).map((t) => (
             <button key={t} type="button" onClick={() => setVt(t)} className={cn("btn", vt === t ? "btn-primary" : "btn-secondary")}>
@@ -219,7 +260,7 @@ export function StaffReschedule({ bookingId, branches, past, defaultBranch }: { 
       {past && <input className="input" placeholder={L(locale, "سبب نقل حجز بدأت فترته (مطلوب)", "Reason for moving a started booking (required)")} value={reason} onChange={(e) => setReason(e.target.value)} />}
       {view}
       <div className="flex gap-2">
-        <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim()) || (!!pick?.isOnline && !time)} onClick={() => run(() => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType as "regular" | "urgent", reason || undefined, pick!.isOnline ? { time, byPhone } : undefined), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
+        <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim()) || (!!pick?.isOnline && !time)} onClick={() => run(() => withClashCheck(locale, (force) => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType as "regular" | "urgent", reason || undefined, pick!.isOnline ? { time, byPhone, force } : undefined)), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
         <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button>
       </div>
     </div>

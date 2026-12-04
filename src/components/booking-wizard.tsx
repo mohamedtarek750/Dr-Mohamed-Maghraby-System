@@ -74,11 +74,16 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
     try { sessionStorage.setItem(KEY, JSON.stringify({ branchId, date, visitType, step: step === "payment" ? "review" : step, period })); } catch { /* ignore */ }
   }, [branchId, date, visitType, step, period]);
 
+  const whoReady = !!residence.country && !!residence.nationality;
+  const onlineBranch = !!branches.find((b) => b.id === branchId)?.isOnline;
+  const loadDays = (id: string) => availabilityAction(id, onlineBranch && whoReady ? { residence: residence.country, nationality: residence.nationality } : undefined);
   useEffect(() => {
     if (!branchId) return;
     setDays(null);
-    availabilityAction(branchId).then((r) => { if (r.ok) setDays((r.data as { days: Days }).days); else setError(r.error); });
-  }, [branchId]);
+    if (onlineBranch && !whoReady) return; // online: ask where the patient lives first, then show only days they can book
+    loadDays(branchId).then((r) => { if (r.ok) setDays((r.data as { days: Days }).days); else setError(r.error); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchId, onlineBranch, whoReady, residence.country, residence.nationality]);
   const refreshAccount = () => wizardStateAction().then((r) => { if (r.ok) setAccount(r.data as typeof account); });
   useEffect(() => { refreshAccount(); }, []);
   useEffect(() => { if (branchId && step === "payment" && !methods) paymentOptionsAction(branchId).then((r) => r.ok && setMethods(r.data as Method[])); }, [branchId, step, methods]);
@@ -134,8 +139,12 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
           </div>
         )}
 
-        {step === "date" && (
+        {step === "date" && branch?.isOnline && !whoReady && (
+          <WhereFrom value={residence} onChange={(c, n) => setResidence({ ...residence, country: c, nationality: n, price: null })} />
+        )}
+        {step === "date" && (!branch?.isOnline || whoReady) && (
           <div>
+            {branch?.isOnline && <button type="button" className="btn btn-secondary btn-sm mb-3" onClick={() => setResidence({ ...residence, country: "", nationality: "", price: null })}>{L(locale, "تغيير مكان الإقامة أو الجنسية", "Change residence or nationality")}</button>}
             {!days ? <p className="py-10 text-center text-muted">{L(locale, "جارٍ تحميل المواعيد…", "Loading availability…")}</p> : (
               <>
                 <div className="mb-3 flex flex-wrap gap-3 text-xs text-ink-soft">
@@ -151,7 +160,8 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                         onClick={() => {
                           setDate(d); setPeriod(null);
                           const only = info.periods.filter((p) => p.state === "available");
-                          if (branch?.isOnline && only.length) { setPeriod(only[0]); setVisitType("regular"); setFullHint(null); go("patient"); } else go("period");
+                          const open = info.periods.filter((p) => p.state === "available" || p.state === "urgent_only");
+                          if (branch?.isOnline && open.length) { setPeriod(only[0] ?? open[0]); setVisitType("regular"); setFullHint(null); go("patient"); } else go("period");
                         }}
                         className={cn("rounded-xl border p-3 text-center", full ? "cursor-not-allowed border-line bg-line/60 text-muted line-through" : "border-ok/30 bg-ok-soft text-ink hover:border-ok", date === d && "ring-2 ring-crimson")}>
                         <span className="block text-xs">{dayLabel(d, locale, { weekday: "long" })}</span>
@@ -186,7 +196,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                 </button>
               );
             })}
-            {days[date]?.periods.some((p) => p.state === "full") && <WaitlistBox periods={days[date].periods.filter((p) => p.state === "full")} signedIn={!!account?.signedIn} />}
+            {days[date]?.periods.some((p) => p.state === "full") && <WaitlistBox periods={days[date].periods.filter((p) => p.state === "full")} signedIn={!!account?.signedIn} who={branch?.isOnline && whoReady ? { residence: residence.country, nationality: residence.nationality } : undefined} />}
             {period && (
               <div className="card mt-4 space-y-3 p-4">
                 {fullHint && (
@@ -287,7 +297,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                   ...(branch.isOnline ? { residenceCountry: residence.country, nationality: residence.nationality, passportDocId: residence.country === "EG" ? null : residence.passportDocId } : {}) });
                 if (!r.ok) {
                   setError(r.error);
-                  if (r.error === "period_full" || r.error === "period_closed") { availabilityAction(branch.id).then((x) => x.ok && setDays((x.data as { days: Days }).days)); setTimeout(() => go("period"), 1200); }
+                  if (r.error === "period_full" || r.error === "period_closed") { loadDays(branch.id).then((x) => x.ok && setDays((x.data as { days: Days }).days)); setTimeout(() => go("period"), 1200); }
                   return;
                 }
                 try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
@@ -532,7 +542,7 @@ function ResidenceStep({ branchId, sessionId, patientId, visitType, setVisitType
 }
 
 /** Full periods: leave an email and get told once a place frees up. */
-function WaitlistBox({ periods, signedIn }: { periods: Period[]; signedIn: boolean }) {
+function WaitlistBox({ periods, signedIn, who }: { periods: Period[]; signedIn: boolean; who?: { residence: string; nationality: string } }) {
   const locale = useLocale();
   const [sid, setSid] = useState(periods[0].id); const [done, setDone] = useState(false); const [err, setErr] = useState<string | null>(null); const [pending, start] = useTransition();
   if (done) return <Alert kind="ok">{L(locale, "تم. سنرسل لك بريدًا فور توفر مكان في هذه الفترة.", "Done. We will email you as soon as a place opens up in this period.")}</Alert>;
@@ -544,8 +554,36 @@ function WaitlistBox({ periods, signedIn }: { periods: Period[]; signedIn: boole
         <a className="btn btn-secondary btn-sm" href={`/${locale}/login`}>{L(locale, "سجّل الدخول لتنضم لقائمة الانتظار", "Sign in to join the waitlist")}</a>
       ) : (<>
         {err && <Alert>{L(locale, "تعذر التسجيل، حاول مرة أخرى.", "Could not join, try again.")}</Alert>}
-        <button type="button" className="btn btn-secondary btn-sm" disabled={pending} onClick={() => start(async () => { const r = await joinWaitlistAction({ sessionId: sid }); if (r.ok) setDone(true); else setErr(r.error); })}>{L(locale, "أبلغني عند توفر مكان", "Notify me")}</button>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={pending} onClick={() => start(async () => { const r = await joinWaitlistAction({ sessionId: sid, ...(who ?? {}) }); if (r.ok) setDone(true); else setErr(r.error); })}>{L(locale, "أبلغني عند توفر مكان", "Notify me")}</button>
       </>)}
+    </div>
+  );
+}
+
+/** Online: where the patient lives decides the price and which places they can take, so ask it before showing days. */
+function WhereFrom({ value, onChange }: { value: { country: string; nationality: string }; onChange: (country: string, nationality: string) => void }) {
+  const locale = useLocale();
+  const countries = useMemo(() => sortedCountries(locale), [locale]);
+  const [c, setC] = useState(value.country); const [eg, setEg] = useState<boolean | null>(value.nationality ? value.nationality === "EG" : null); const [n, setN] = useState(value.nationality && value.nationality !== "EG" ? value.nationality : "");
+  const nat = eg ? "EG" : n;
+  return (
+    <div className="space-y-4">
+      <p className="text-ink-soft">{L(locale, "قبل اختيار اليوم: أين تقيم وما جنسيتك؟ نعرض لك بعدها الأيام المتاحة لك وسعرك.", "Before picking a day: where do you live and what is your nationality? We then show the days open to you and your price.")}</p>
+      <label className="block"><span className="label">{L(locale, "أين تقيم الآن؟", "Where do you live now?")}</span>
+        <select className="input mt-1 text-lg" value={c} onChange={(e) => setC(e.target.value)}><option value="">{L(locale, "اختر الدولة", "Choose the country")}</option>{countries.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select></label>
+      <fieldset>
+        <legend className="label mb-2">{L(locale, "ما جنسيتك؟", "What is your nationality?")}</legend>
+        <div className="grid grid-cols-2 gap-2">
+          {[true, false].map((x) => (
+            <label key={String(x)} className={cn("card flex cursor-pointer items-center gap-2 p-3", eg === x && "border-crimson ring-2 ring-crimson/20")}>
+              <input type="radio" name="wf-nat" className="h-4 w-4 accent-[#a32035]" checked={eg === x} onChange={() => setEg(x)} />
+              {x ? L(locale, "مصري", "Egyptian") : L(locale, "جنسية أخرى", "Other nationality")}
+            </label>
+          ))}
+        </div>
+        {eg === false && <select className="input mt-2" value={n} onChange={(e) => setN(e.target.value)} aria-label={L(locale, "الجنسية", "Nationality")}><option value="">{L(locale, "اختر الجنسية", "Choose the nationality")}</option>{countries.filter((x) => x.code !== "EG").map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>}
+      </fieldset>
+      <button type="button" className="btn btn-primary w-full" disabled={!c || !nat} onClick={() => onChange(c, nat)}>{L(locale, "عرض الأيام المتاحة", "Show available days")}</button>
     </div>
   );
 }

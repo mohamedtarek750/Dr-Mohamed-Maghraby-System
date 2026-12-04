@@ -117,7 +117,7 @@ export function periodState(s: SessionWithCounts, closeBeforeMin: number, urgent
 }
 
 /** Public availability for a branch: never exposes counts. */
-export async function branchAvailability(branchId: string, now = new Date()) {
+export async function branchAvailability(branchId: string, now = new Date(), who?: { residence: string; nationality: string }) {
   const policy = await getSetting("policy");
   const from = cairoDate(now);
   const to = addDays(from, policy.bookingWindowDays);
@@ -130,8 +130,16 @@ export async function branchAvailability(branchId: string, now = new Date()) {
   const list = await sessionsWithCounts({ from, to, branchId });
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
+  const { onlineTier } = await import("./bookings");
+  const tier = onlineRules && who ? onlineTier(who.residence, who.nationality) : null;
   for (const s of list) {
-    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours, null);
+    let st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours, null);
+    if (onlineRules && tier && st !== "closed") {
+      // online: show only what this patient can actually book (their group and the places left)
+      const regOk = onlineRules.regularTiers[tier] && s.takenRegular < s.capacityRegular;
+      const urgOk = onlineRules.urgentTiers[tier] && urgentOffered && s.takenUrgent < s.capacityUrgent;
+      st = regOk ? "available" : urgOk ? (onlineRules.regularTiers[tier] ? "urgent_only" : "available") : "full";
+    }
     days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
   }
   for (const d of Object.values(days)) {

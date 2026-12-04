@@ -48,7 +48,13 @@ export async function sendMorningDigest(date: string) {
   const discText = disc.length
     ? `\n\nحجوزات بخصم أمس: ${disc.length} — إجمالي الخصم ${disc.reduce((n, d) => n + Number(d.price) - Number(d.amount_paid), 0)} جنيه\n${disc.map((d) => `• ${d.code} — ${d.full_name}: دفع ${d.amount_paid} من ${d.price}${d.by_name ? ` (سجّلها ${d.by_name})` : ""}`).join("\n")}`
     : "";
-  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
+  const rets = (await db.execute(sql`select b.code, p.full_name, r.amount, r.method, coalesce(u.name, '') as by_name
+    from refunds r join bookings b on b.id = r.booking_id join patient_profiles p on p.id = b.patient_id left join users u on u.id = r.approved_by
+    where r.status = 'sent' and (r.sent_at at time zone 'Africa/Cairo')::date = (${date}::date - 1) order by r.sent_at`)) as unknown as { code: string; full_name: string; amount: number; method: string | null; by_name: string }[];
+  const retText = rets.length
+    ? `\n\nمبالغ أُرجعت للمرضى أمس: ${rets.length} — الإجمالي ${rets.reduce((n, r) => n + Number(r.amount), 0)} جنيه\n${rets.map((r) => `• ${r.code} — ${r.full_name}: ${r.amount} جنيه${r.method ? ` (${r.method})` : ""}${r.by_name ? ` — ${r.by_name}` : ""}`).join("\n")}`
+    : "";
+  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}${retText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
   for (const o of owners) await sendEmail({ to: o.email, subject: `ملخص اليوم: ${total} مريض`, text });
   return owners.length;
 }

@@ -102,6 +102,9 @@
     "online_regular_not_for_you": "The regular place is not available for where you live; choose an urgent consultation.",
     "online_urgent_not_for_you": "Urgent consultations are not available for where you live.",
     "not_started_yet": "This appointment has not started yet.",
-    "already_booked_that_day": "This patient already has a booking on that day."
+    "already_booked_that_day": "This patient already has a booking on that day.",
+    "time_clash": "This time is already given to another patient that day.",
+    "contact_clinic_to_cancel": "To cancel a paid booking, contact the clinic team.",
+    "contact_clinic_to_reschedule": "To change the appointment, contact the clinic team."
   }
 }

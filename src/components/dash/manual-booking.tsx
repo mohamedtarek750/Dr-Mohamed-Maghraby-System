@@ -1,18 +1,23 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
 import { SlotPicker } from "./booking-actions";
 import { DatePicker } from "./date-picker";
 import { useRun } from "./kit";
 import { findPatientsAction, manualBookingAction, staffUploadAction } from "@/app/actions/staff";
+import { onlineQuoteAction } from "@/app/actions/booking";
+import { sortedCountries } from "@/lib/countries";
 import { Field, Alert } from "../ui/form";
 import { L, cn, fileNo } from "@/lib/l";
 
 /** Designed to take under a minute on a phone: slot → type → patient by phone → payment → save. */
 export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean }) {
   const locale = useLocale(); const router = useRouter();
-  const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number } | null>(null);
+  const countries = useMemo(() => sortedCountries(locale), [locale]);
+  const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number; isOnline?: boolean } | null>(null);
+  const [res, setRes] = useState<{ country: string; nationality: string }>({ country: "EG", nationality: "EG" });
+  const [quote, setQuote] = useState<{ available: boolean; visitType?: "regular" | "urgent"; urgentOnly?: boolean; price?: number } | null>(null);
   const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean; cameBefore: boolean; noShows: number; fileNo: number; upcoming: { id: string; code: string; date: string; start_time: string; name_ar: string; name_en: string; status: string }[] }[]>([]);
   const [followUp, setFollowUp] = useState(false);
   const [patientId, setPatientId] = useState<string | null>(null);
@@ -23,13 +28,24 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const todayC = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
   const [em, setEm] = useState<{ on: boolean; branchId: string; date: string; time: string }>({ on: false, branchId: branches[0]?.id ?? "", date: todayC, time: "" });
   useEffect(() => { if (em.on) setSlot(em.time ? { sessionId: "", visitType: "emergency", price: 0 } : null); else setSlot(null); }, [em.on, em.time]);
-  const onPick = useCallback((s: { sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number }) => setSlot(s), []);
+  const onPick = useCallback((s: { sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number; isOnline?: boolean }) => setSlot(s), []);
+  const onlineSid = slot?.isOnline && slot.visitType !== "emergency" ? slot.sessionId : null;
+  // online: the place and price follow the patient's residence, exactly like booking on the site
+  useEffect(() => {
+    setQuote(null);
+    if (!onlineSid || !res.country || !res.nationality) return;
+    onlineQuoteAction(onlineSid, res.country, res.nationality).then((r) => {
+      if (!r.ok) return; const q = r.data as NonNullable<typeof quote>; setQuote(q);
+      if (q.available) { setSlot((x) => (x ? { ...x, visitType: q.visitType!, price: q.price! } : x)); setAmount(q.price!); }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlineSid, res.country, res.nationality, slot?.visitType === "emergency" ? "" : slot?.sessionId]);
   useEffect(() => {
     if (q.replace(/\D/g, "").length < 4 && q.length < 3) { setFound([]); return; }
     const t = setTimeout(() => findPatientsAction(q).then((r) => r.ok && setFound(r.data as typeof found)), 250);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => { if (slot) setAmount(slot.price); }, [slot]);
+  useEffect(() => { if (slot && !slot.isOnline) setAmount(slot.price); }, [slot]);
   useEffect(() => { if (/^01\d{9}$/.test(q.trim()) && !np.phone) setNp((x) => ({ ...x, phone: q.trim() })); }, [q, np.phone]);
 
   const [sameDay, setSameDay] = useState<{ saveAs: "confirmed" | "awaiting_transfer"; code: string } | null>(null);
@@ -37,7 +53,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
     let receiptFileId: string | null = null;
     if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
     return manualBookingAction({
-      ...(em.on ? { emergency: { branchId: em.branchId, date: em.date, time: em.time } } : { sessionId: slot!.sessionId }), visitType: slot!.visitType, isFollowUp: followUp,
+      ...(em.on ? { emergency: { branchId: em.branchId, date: em.date, time: em.time } } : { sessionId: slot!.sessionId }), visitType: slot!.visitType, isFollowUp: followUp, ...(onlineSid ? { residenceCountry: res.country, nationality: res.nationality } : {}),
       patient: patientId ? { id: patientId } : { fullName: np.fullName, age: np.age ? Number(np.age) : null, phone: np.phone },
       payment: saveAs === "confirmed" ? { method: method as "cash", amount: amount ?? undefined, reference: ref || undefined, receiptFileId } : null,
       saveAs, allowSameDay,
@@ -73,8 +89,16 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
             <label className="block text-sm">{L(locale, "الساعة", "Time")}<input type="time" className="input mt-1" value={em.time} onChange={(e) => setEm({ ...em, time: e.target.value })} /></label>
           </div>
         ) : <SlotPicker branches={branches} onPick={onPick} />}
+        {onlineSid && (
+          <div className="space-y-2 rounded-xl border border-line bg-white p-3">
+            <label className="block text-sm">{L(locale, "المريض يقيم في", "Patient lives in")}<select className="input mt-1" value={res.country} onChange={(e) => setRes({ ...res, country: e.target.value })}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
+            <label className="block text-sm">{L(locale, "جنسية المريض", "Patient's nationality")}<select className="input mt-1" value={res.nationality} onChange={(e) => setRes({ ...res, nationality: e.target.value })}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
+            {quote?.available && <p className={cn("rounded-lg p-2 text-sm", quote.urgentOnly ? "bg-blush text-crimson" : "bg-paper")}>{quote.urgentOnly ? L(locale, `المكان العادي محجوز في هذا اليوم؛ متاح كمستعجل فقط · ${quote.price}`, `Regular place taken this day; urgent only · ${quote.price}`) : L(locale, `السعر: ${quote.price}`, `Price: ${quote.price}`)}</p>}
+            {quote && !quote.available && <p className="rounded-lg bg-blush p-2 text-sm text-crimson">{L(locale, "لا يوجد مكان متاح لهذا المريض في هذا اليوم. اختاري يومًا آخر.", "No place for this patient on this day. Pick another day.")}</p>}
+          </div>
+        )}
       </section>
-      {slot && (
+      {slot && (!onlineSid || quote?.available) && (
         <section className="card space-y-3 p-4">
           <h2 className="font-bold">2. {L(locale, "المريض", "Patient")}</h2>
           <input className="input" dir="ltr" inputMode="tel" placeholder={L(locale, "ابحث برقم الموبايل أو الاسم", "Search by mobile or name")} value={q} onChange={(e) => { setQ(e.target.value); setPatientId(null); }} />

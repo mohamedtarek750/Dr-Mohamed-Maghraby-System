@@ -1,6 +1,6 @@
 "use server";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { act, currentViewer } from "@/server/web/current";
 import { fail } from "@/server/lib/errors";
 import { env } from "@/server/lib/env";
@@ -54,6 +54,7 @@ const ManualInput = z.object({
   patient: z.union([z.object({ id: uuid }), z.object({ fullName: z.string().trim().min(3).max(150), age: z.coerce.number().int().min(0).max(120).nullable(), phone: z.string().max(30) })]),
   payment: z.object({ method: z.enum(["instapay", "vodafone_cash", "cash", "bank_transfer", "other"]), amount: z.coerce.number().int().min(0).optional(), reference: z.string().max(120).optional(), receiptFileId: uuid.nullable().optional() }).nullable(),
   saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(),
+  residenceCountry: z.string().regex(/^[A-Z]{2}$/).optional(), nationality: z.string().regex(/^[A-Z]{2}$/).optional(),
 });
 export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
   return act(async () => {
@@ -69,7 +70,7 @@ export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
     if (d.visitType === "emergency" && !em) fail("invalid_input");
     if (d.visitType !== "emergency" && !d.sessionId) fail("invalid_input");
     const sessionId = em ? await B.emergencySession(em.branchId, em.date) : d.sessionId!;
-    const b = await B.createManualBooking(a, { sessionId, emergencyTime: em?.time, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay });
+    const b = await B.createManualBooking(a, { sessionId, emergencyTime: em?.time, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay, residenceCountry: d.residenceCountry, nationality: d.nationality });
     return { id: b.id, code: b.code };
   });
 }
@@ -109,15 +110,20 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
   });
 }
 
-export async function staffRescheduleAction(bookingId: string, sessionId: string, visitType: "regular" | "urgent", reason?: string, online?: { time?: string; byPhone?: boolean }) {
+export async function staffRescheduleAction(bookingId: string, sessionId: string, visitType: "regular" | "urgent", reason?: string, online?: { time?: string; byPhone?: boolean; force?: boolean }) {
   return act(async () => {
     const a = await staff("bookings.reschedule");
     const time = online?.time ? z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).parse(online.time) : undefined;
+    if (time && !online?.force) { const c = await onlineClash(uuid.parse(sessionId), time, uuid.parse(bookingId)); if (c) fail("time_clash", 409, { name: c.name, code: c.code }); }
     await B.rescheduleBooking({ id: a.id, isPatient: false, perms: a.perms }, uuid.parse(bookingId), { sessionId: uuid.parse(sessionId), visitType, reason, appointmentTime: time, callByPhone: online?.byPhone });
   });
 }
-export async function staffCancelAction(bookingId: string, reason: string, byClinic: boolean) {
-  return act(async () => { const a = await staff("bookings.cancel"); await B.cancelByStaff(a, uuid.parse(bookingId), z.string().max(500).parse(reason), byClinic); });
+const ReturnedInput = z.object({ amount: z.number().int().min(0), method: z.enum(["cash", "instapay", "vodafone_cash", "bank_transfer", "other"]), reference: z.string().max(120).optional() });
+export async function staffCancelAction(bookingId: string, reason: string, byClinic: boolean, returned?: { amount: number; method: string; reference?: string }) {
+  return act(async () => { const a = await staff("bookings.cancel"); await B.cancelByStaff(a, uuid.parse(bookingId), z.string().max(500).parse(reason), byClinic, returned ? ReturnedInput.parse(returned) : undefined); });
+}
+export async function refundReturnedAction(refundId: string, returned: { amount: number; method: string; reference?: string }) {
+  return act(async () => { const a = await staff(["payments.record_manual", "payments.refund"]); await B.recordRefundReturned(a, uuid.parse(refundId), ReturnedInput.parse(returned)); });
 }
 export async function setCallStatusAction(bookingId: string, status: string, note?: string) {
   return act(async () => {
@@ -150,10 +156,22 @@ export async function setMeetingLinkAction(bookingId: string, link: string) {
   });
 }
 /** Online consultations have no fixed hours: booking staff set the exact time (and the Zoom link) per booking. */
-export async function setOnlineAppointmentAction(bookingId: string, time: string, link: string, byPhone = false) {
+/** Another online patient already given the same time that day (not counting this booking). */
+async function onlineClash(sessionId: string, time: string, exceptId: string) {
+  const [x] = await db.select({ name: schema.patientProfiles.fullName, code: schema.bookings.code }).from(schema.bookings)
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(and(eq(schema.bookings.sessionId, sessionId), eq(schema.bookings.appointmentTime, time), eq(schema.bookings.status, "confirmed"), ne(schema.bookings.id, exceptId))).limit(1);
+  return x ?? null;
+}
+export async function setOnlineAppointmentAction(bookingId: string, time: string, link: string, byPhone = false, force = false) {
   return act(async () => {
     const a = await staff("bookings.set_meeting_link");
     const t = time ? z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).parse(time) : null;
+    if (t && !force) {
+      const [bk] = await db.select({ sessionId: schema.bookings.sessionId }).from(schema.bookings).where(eq(schema.bookings.id, uuid.parse(bookingId)));
+      const c = bk ? await onlineClash(bk.sessionId, t, bookingId) : null;
+      if (c) fail("time_clash", 409, { name: c.name, code: c.code });
+    }
     const url = link ? z.string().url().max(500).parse(link) : null;
     await db.update(schema.bookings).set({ appointmentTime: t, meetingLink: byPhone ? null : url, callByPhone: !!byPhone }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
     await db.insert(schema.bookingEvents).values({ bookingId, type: "online_appointment_set", data: { time: t, link: !!url, byPhone: !!byPhone }, actorId: a.id });

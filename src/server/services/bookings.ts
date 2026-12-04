@@ -282,6 +282,8 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
   saveAs: "confirmed" | "awaiting_transfer"; notes?: string; allowSameDay?: boolean;
   /** emergency agreed by phone: any time, no place limit; the amount is what was agreed */
   emergencyTime?: string;
+  /** online consultations: price and place follow where the patient lives */
+  residenceCountry?: string | null; nationality?: string | null;
 }) {
   if (!actor.perms.has("bookings.create_manual")) fail("forbidden", 403);
   const policy = await getSetting("policy");
@@ -293,7 +295,17 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
     // emergencies are agreed by phone and only recorded here: no place limit, and today's finished periods are allowed
     if (!emergency && s.status !== "open") fail("period_closed");
     if (!emergency && s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
-    const price = emergency ? (input.payment?.amount ?? 0) : await priceFor(tx, s.branchId, input.visitType);
+    const [sbr] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s.branchId));
+    const online = !!sbr?.isOnline && !emergency;
+    if (online) {
+      if (!input.residenceCountry || !input.nationality) fail("residence_required");
+      const rules = await getSetting("onlineRules", tx);
+      const tier = onlineTier(input.residenceCountry, input.nationality);
+      if (input.visitType === "regular" && !rules.regularTiers[tier]) fail("online_regular_not_for_you");
+      if (input.visitType === "urgent" && !rules.urgentTiers[tier]) fail("online_urgent_not_for_you");
+      if (input.visitType === "urgent" && rules.regularTiers[tier] && (await takenSeats(tx, s.id, "regular")) < (await capacityNow(tx, s, "regular"))) fail("urgent_only_when_full");
+    }
+    const price = emergency ? (input.payment?.amount ?? 0) : online ? await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality) : await priceFor(tx, s.branchId, input.visitType);
     const { full } = emergency ? { full: false } : await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
@@ -314,6 +326,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
       holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff",
       isFollowUp: !!input.isFollowUp || (await cameBefore(tx, patient.id)), createdBy: actor.id, confirmedAt: confirmed ? new Date() : null, overbooked: full,
       internalNotes: input.notes || null, appointmentTime: emergency ? input.emergencyTime ?? null : null,
+      residenceCountry: online ? input.residenceCountry : null, nationality: online ? input.nationality : null,
     }).returning();
     if (confirmed && input.payment) {
       await tx.insert(schema.payments).values({
@@ -458,24 +471,35 @@ export async function cancelByPatient(accountId: string, bookingId: string) {
   return res;
 }
 
-export async function cancelByStaff(actor: { id: string; perms: Set<string> }, bookingId: string, reason: string, byClinic = false) {
+export type Returned = { amount: number; method: string; reference?: string };
+export async function cancelByStaff(actor: { id: string; perms: Set<string> }, bookingId: string, reason: string, byClinic = false, returned?: Returned) {
   if (!actor.perms.has("bookings.cancel")) fail("forbidden", 403);
   if (!reason.trim()) fail("reason_required");
+  if (returned && !actor.perms.has("payments.record_manual") && !actor.perms.has("payments.refund")) fail("forbidden", 403);
+  let sentAmount = 0;
   await db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
     if (!["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status)) fail("invalid_status");
     const [cs] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
     if (cs && cs.startsAt <= new Date()) fail("booking_locked");
-    const to = b.amountPaid > 0 ? "refund_pending" : "cancelled";
+    if (returned && (!Number.isInteger(returned.amount) || returned.amount < 0 || returned.amount > b.amountPaid)) fail("invalid_amount");
+    // staff already sent the money back by hand: record it now (no separate approval step)
+    const to = b.amountPaid > 0 ? (returned ? (returned.amount > 0 ? "refunded" : "cancelled") : "refund_pending") : "cancelled";
     await tx.update(schema.bookings).set({ status: to, holdExpiresAt: null, cancelReason: reason, cancelledBy: byClinic ? "clinic" : "staff", pendingSessionId: null, pendingHoldExpiresAt: null }).where(eq(schema.bookings.id, b.id));
     if (b.amountPaid > 0) {
       const [pay] = await tx.select().from(schema.payments).where(and(eq(schema.payments.bookingId, b.id), eq(schema.payments.status, "succeeded"))).orderBy(desc(schema.payments.createdAt)).limit(1);
       const [open] = await tx.select().from(schema.refunds).where(and(eq(schema.refunds.bookingId, b.id), inArray(schema.refunds.status, ["requested", "approved"])));
-      if (!open) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: b.amountPaid, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}` });
+      if (returned) {
+        if (open) await tx.update(schema.refunds).set({ status: "rejected" }).where(eq(schema.refunds.id, open.id));
+        if (returned.amount > 0) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: returned.amount, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}`,
+          status: "sent", method: returned.method, reference: returned.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() });
+        sentAmount = returned.amount;
+      } else if (!open) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: b.amountPaid, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}` });
     }
-    await logEvent(tx, b.id, byClinic ? "cancelled_by_clinic" : "cancelled_by_staff", b.status, to, actor.id, { reason });
-    await audit(actor.id, "booking.cancelled", "booking", b.id, { reason, byClinic }, tx);
+    await logEvent(tx, b.id, byClinic ? "cancelled_by_clinic" : "cancelled_by_staff", b.status, to, actor.id, { reason, returned });
+    await audit(actor.id, "booking.cancelled", "booking", b.id, { reason, byClinic, returned }, tx);
   });
+  if (sentAmount > 0) await notifyBooking(bookingId, "refund_sent", { amount: sentAmount });
   await notifyBooking(bookingId, "cancelled", { note: byClinic ? "يمكنك نقل موعدك مجانًا أو استرداد المبلغ كاملًا — تواصل مع العيادة. / You can move your appointment for free or get a full refund — contact the clinic." : undefined });
   await freed(bookingId);
 }
@@ -652,4 +676,24 @@ export async function onlineQuote(sessionId: string, residence: string, national
       return { available: true as const, visitType: "urgent" as const, urgentOnly: rules.regularTiers[tier], price: await onlineOrBranchPrice(tx, s.branchId, "urgent", residence, nationality) };
     return { available: false as const };
   });
+}
+
+/** Staff sent a pending refund by hand (e.g. a late payer who lost the last place): approve and record it in one step. */
+export async function recordRefundReturned(actor: { id: string; perms: Set<string> }, refundId: string, input: Returned) {
+  if (!actor.perms.has("payments.record_manual") && !actor.perms.has("payments.refund")) fail("forbidden", 403);
+  const r = await db.transaction(async (tx) => {
+    await tx.execute(sql`select id from refunds where id = ${refundId} for update`);
+    const [r] = await tx.select().from(schema.refunds).where(eq(schema.refunds.id, refundId));
+    if (!r || !["requested", "approved"].includes(r.status)) fail("invalid_status");
+    if (!Number.isInteger(input.amount) || input.amount < 0) fail("invalid_amount");
+    await tx.update(schema.refunds).set({ status: "sent", amount: input.amount, method: input.method, reference: input.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() }).where(eq(schema.refunds.id, r!.id));
+    const b = await lockBooking(tx, r!.bookingId);
+    if (b.status === "refund_pending" || b.status === "needs_resolution") {
+      await tx.update(schema.bookings).set({ status: "refunded" }).where(eq(schema.bookings.id, b.id));
+      await logEvent(tx, b.id, "refunded", b.status, "refunded", actor.id, { amount: input.amount });
+    }
+    await audit(actor.id, "refund.returned_by_staff", "refund", r!.id, { ...input }, tx);
+    return { ...r!, amount: input.amount };
+  });
+  if (r.amount > 0) await notifyBooking(r.bookingId, "refund_sent", { amount: r.amount });
 }

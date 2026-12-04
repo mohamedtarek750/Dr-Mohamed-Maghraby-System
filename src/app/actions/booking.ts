@@ -21,8 +21,9 @@ async function patient() {
   return v!;
 }
 
-export async function availabilityAction(branchId: string) {
-  return act(async () => branchAvailability(z.string().uuid().parse(branchId)));
+export async function availabilityAction(branchId: string, who?: { residence: string; nationality: string }) {
+  const cc = z.string().regex(/^[A-Z]{2}$/);
+  return act(async () => branchAvailability(z.string().uuid().parse(branchId), new Date(), who ? { residence: cc.parse(who.residence), nationality: cc.parse(who.nationality) } : undefined));
 }
 
 export async function wizardStateAction() {
@@ -170,14 +171,16 @@ export async function cancelPendingRescheduleAction(bookingId: string) {
   });
 }
 
-export async function joinWaitlistAction(input: { sessionId: string; email?: string }) {
+export async function joinWaitlistAction(input: { sessionId: string; email?: string; residence?: string; nationality?: string }) {
   return act(async () => {
     const v = await currentViewer();
     const mine = v?.user.kind === "patient" ? v.user : null;
     if (!mine?.email) throw new ServiceError("unauthorized", 401); // only verified account holders can join
     const email = mine.email;
     const { joinWaitlist } = await import("@/server/services/waitlist");
-    await joinWaitlist(z.string().uuid().parse(input.sessionId), email, mine.id, await clientIp());
+    const cc = z.string().regex(/^[A-Z]{2}$/);
+    const who = input.residence && input.nationality ? { residence: cc.parse(input.residence), nationality: cc.parse(input.nationality) } : undefined;
+    await joinWaitlist(z.string().uuid().parse(input.sessionId), email, mine.id, await clientIp(), who);
   });
 }
 
