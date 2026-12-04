@@ -47,6 +47,8 @@ export async function onlineOrBranchPrice(tx: Tx | typeof db, branchId: string, 
   if (!br?.isOnline) return base;
   const p = await getSetting("onlinePricing", tx as Tx);
   const tier = onlineTier(residence, nationality);
+  // groups that never take the regular place use the shared place at their normal price
+  if (visitType === "urgent" && !(await getSetting("onlineRules", tx as Tx)).regularTiers[tier]) return p[tier];
   const key = visitType === "urgent" ? (`urgent${tier[0].toUpperCase()}${tier.slice(1)}` as keyof typeof p) : tier;
   return p[key];
 }
@@ -633,5 +635,21 @@ export async function returnDifference(actor: { id: string; perms: Set<string> }
     await tx.update(schema.bookings).set({ amountPaid: b.amountPaid - input.amount }).where(eq(schema.bookings.id, b.id));
     await logEvent(tx, b.id, "difference_returned", b.status, b.status, actor.id, { amount: input.amount, method: input.method });
     await audit(actor.id, "booking.difference_returned", "booking", b.id, { amount: input.amount, method: input.method, reference: input.reference }, tx);
+  });
+}
+
+/** Online: which place this patient gets in a period and at what price (they never choose regular/urgent). */
+export async function onlineQuote(sessionId: string, residence: string, nationality: string) {
+  return db.transaction(async (tx) => {
+    const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
+    if (!s) fail("not_found", 404);
+    const rules = await getSetting("onlineRules", tx);
+    const tier = onlineTier(residence, nationality);
+    const free = async (vt: string) => (await takenSeats(tx, s.id, vt)) < (await capacityNow(tx, s, vt));
+    if (rules.regularTiers[tier] && (await free("regular")))
+      return { available: true as const, visitType: "regular" as const, urgentOnly: false, price: await onlineOrBranchPrice(tx, s.branchId, "regular", residence, nationality) };
+    if (rules.urgentTiers[tier] && (await free("urgent")))
+      return { available: true as const, visitType: "urgent" as const, urgentOnly: rules.regularTiers[tier], price: await onlineOrBranchPrice(tx, s.branchId, "urgent", residence, nationality) };
+    return { available: false as const };
   });
 }

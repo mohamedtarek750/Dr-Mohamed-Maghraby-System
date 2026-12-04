@@ -54,16 +54,19 @@ describe("online consultations", () => {
     const png = await sharp({ create: { width: 20, height: 20, channels: 3, background: "#ffffff" } }).png().toBuffer();
     const fileId = await storeUpload(png, p.user.id);
     const doc = await addDocument({ patientId: p.patient.id, fileId, docType: "passport", uploadedBy: p.user.id });
-    const b = await hold(p, s.id, "regular", { residenceCountry: "AE", nationality: "EG", passportDocId: doc.id });
+    const b = await hold(p, s.id, "urgent", { residenceCountry: "AE", nationality: "EG", passportDocId: doc.id });
     expect(b.price).toBe(5000);
     expect(b.residenceCountry).toBe("AE");
     const q = await makePatient();
     const doc2 = await addDocument({ patientId: q.patient.id, fileId, docType: "passport", uploadedBy: q.user.id });
-    expect((await hold(q, s.id, "regular", { residenceCountry: "DE", nationality: "DE", passportDocId: doc2.id })).price).toBe(10000);
+    expect((await hold(q, s.id, "urgent", { residenceCountry: "DE", nationality: "DE", passportDocId: doc2.id })).price).toBe(10000);
     const eg = await makePatient(); // living in Egypt (any nationality) books without a passport
     expect((await hold(eg, s.id, "regular", { residenceCountry: "EG", nationality: "SA" })).price).toBe(3000);
     const ab = await makePatient(); // an Egyptian living abroad still needs one
     await expect(hold(ab, s.id, "regular", { residenceCountry: "SA", nationality: "EG" })).rejects.toThrow("passport_required");
+    // abroad patients take the shared place at their normal price; Egypt residents get the regular place
+    const { onlineQuote } = await import("@/server/services/bookings");
+    expect(await onlineQuote(s.id, "EG", "EG")).toMatchObject({ available: true, visitType: "regular", urgentOnly: false, price: 3000 });
     const byCountry = await patientsByCountry();
     void byCountry;
   });

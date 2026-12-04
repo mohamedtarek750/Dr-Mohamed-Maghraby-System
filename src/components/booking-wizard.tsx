@@ -7,7 +7,7 @@ import { useRouter, Link } from "@/i18n/navigation";
 import { StepTransition } from "./motion";
 import { Alert, Field, Submit, useErr } from "./ui/form";
 import { LoginForm, SignupForm, VerifyEmailStep, TwoFactorChoice } from "./auth-forms";
-import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction, onlinePriceAction, joinWaitlistAction, lastResidenceAction } from "@/app/actions/booking";
+import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction, onlinePriceAction, joinWaitlistAction, lastResidenceAction, onlineQuoteAction } from "@/app/actions/booking";
 import { signOutAction } from "@/app/actions/auth";
 import { sortedCountries } from "@/lib/countries";
 import { L, cn, money } from "@/lib/l";
@@ -210,7 +210,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
         )}
 
         {step === "residence" && branch && patientId && (
-          <ResidenceStep branchId={branch.id} patientId={patientId} visitType={visitType} value={residence} onChange={setResidence} onNext={() => go("review")} />
+          <ResidenceStep branchId={branch.id} sessionId={period?.id ?? null} patientId={patientId} visitType={visitType} setVisitType={setVisitType} value={residence} onChange={setResidence} onNext={() => go("review")} onOtherDay={() => { setPeriod(null); setDate(null); go("date"); }} />
         )}
 
         {step === "review" && branch && period && patient && (
@@ -220,7 +220,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                 [L(locale, "العيادة", "Clinic"), en ? branch.nameEn : branch.nameAr],
                 [L(locale, "اليوم", "Day"), dayLabel(date!, locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
                 [L(locale, "الفترة", "Period"), branch.isOnline ? L(locale, "يحدد فريق العيادة الساعة بالتنسيق معك بعد الحجز", "The clinic team will arrange the time with you after booking") : `${fmtT(period.startTime, locale)} – ${fmtT(period.endTime, locale)}`],
-                [L(locale, "نوع الكشف", "Visit type"), visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")],
+                ...(branch.isOnline && !(visitType === "urgent" && residence.country === "EG") ? [] : [[L(locale, "نوع الكشف", "Visit type"), visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")]]),
                 [L(locale, "المريض", "Patient"), patient.fullName],
                 [L(locale, "السعر", "Price"), money(price, locale)],
               ].map(([k, v]) => <div key={k} className="flex justify-between gap-4 px-4 py-3"><dt className="text-muted">{k}</dt><dd className="text-end font-semibold">{v}</dd></div>)}
@@ -436,8 +436,8 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
   );
 }
 
-function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext }: {
-  branchId: string; patientId: string; visitType: "regular" | "urgent";
+function ResidenceStep({ branchId, sessionId, patientId, visitType, setVisitType, value, onChange, onNext, onOtherDay }: {
+  branchId: string; sessionId: string | null; patientId: string; visitType: "regular" | "urgent"; setVisitType: (v: "regular" | "urgent") => void; onOtherDay: () => void;
   value: { country: string; nationality: string; passportDocId: string | null; price: number | null };
   onChange: (v: { country: string; nationality: string; passportDocId: string | null; price: number | null }) => void; onNext: () => void;
 }) {
@@ -447,6 +447,7 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
   const [e, setE] = useState<string | null>(null); const [uploading, startUp] = useTransition();
   const [fileName, setFileName] = useState<string | null>(null);
   const [savedPassport, setSavedPassport] = useState<string | null>(null);
+  const [quote, setQuote] = useState<{ available: boolean; urgentOnly?: boolean } | null>(null);
   useEffect(() => {
     // returning patient: prefill where they live and reuse the passport already on file
     lastResidenceAction(patientId).then((r) => {
@@ -459,9 +460,16 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
   }, [patientId]);
   useEffect(() => {
     if (!value.country || !value.nationality) return;
-    onlinePriceAction(branchId, visitType, value.country, value.nationality).then((r) => r.ok && onChange({ ...value, price: r.data as number }));
+    setQuote(null);
+    if (!sessionId) { onlinePriceAction(branchId, visitType, value.country, value.nationality).then((r) => r.ok && onChange({ ...value, price: r.data as number })); return; }
+    // the place and price follow where the patient lives; they never pick regular/urgent
+    onlineQuoteAction(sessionId, value.country, value.nationality).then((r) => {
+      if (!r.ok) return; const q = r.data as { available: boolean; visitType?: "regular" | "urgent"; urgentOnly?: boolean; price?: number };
+      setQuote(q);
+      if (q.available) { setVisitType(q.visitType!); onChange({ ...value, price: q.price! }); } else onChange({ ...value, price: null });
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value.country, value.nationality, branchId, visitType]);
+  }, [value.country, value.nationality, branchId, sessionId]);
   const needPassport = !!value.country && value.country !== "EG"; // only patients living outside Egypt upload a passport
   const ready = !!value.country && !!value.nationality && (!needPassport || !!value.passportDocId) && value.price != null;
   return (
@@ -511,7 +519,14 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
           <span className="font-semibold">{L(locale, "سعر الاستشارة", "Consultation price")}</span><b className="text-xl text-crimson">{money(value.price, locale)}</b>
         </div>
       )}
-      <button type="button" className="btn btn-primary w-full" disabled={!ready} onClick={onNext}>{L(locale, "التالي", "Next")}</button>
+      {quote && !quote.available && (
+        <Alert kind="warn">{L(locale, "هذا اليوم لم يعد متاحًا لك. اختر يومًا آخر.", "This day is no longer available for you. Please pick another day.")}</Alert>
+      )}
+      {quote?.urgentOnly && (
+        <Alert kind="warn">{L(locale, "يمكنك الحجز في هذا اليوم كمستعجل فقط بالسعر الموضح، أو اختيار يوم آخر.", "You can book this day as urgent only at the price shown, or pick another day.")}</Alert>
+      )}
+      <button type="button" className="btn btn-primary w-full" disabled={!ready} onClick={onNext}>{quote?.urgentOnly ? L(locale, "احجز كمستعجل", "Book as urgent") : L(locale, "التالي", "Next")}</button>
+      {quote && (!quote.available || quote.urgentOnly) && <button type="button" className="btn btn-secondary w-full" onClick={onOtherDay}>{L(locale, "اختر يومًا آخر", "Pick another day")}</button>}
     </div>
   );
 }

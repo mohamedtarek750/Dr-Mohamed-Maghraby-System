@@ -195,3 +195,10 @@ export async function lastResidenceAction(patientId: string) {
     return { country: b?.country ?? "", nationality: b?.nationality ?? "", passportDocId: d?.id ?? null };
   });
 }
+
+export async function onlineQuoteAction(sessionId: string, residence: string, nationality: string) {
+  return act(async () => {
+    const { onlineQuote } = await import("@/server/services/bookings");
+    return onlineQuote(z.string().uuid().parse(sessionId), z.string().regex(/^[A-Z]{2}$/).parse(residence), z.string().regex(/^[A-Z]{2}$/).parse(nationality));
+  });
+}
