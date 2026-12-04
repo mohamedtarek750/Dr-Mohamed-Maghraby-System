@@ -5,7 +5,7 @@ import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { fmtDate, fmtTime12 } from "../lib/time";
 
-type Kind = "confirmed" | "awaiting_transfer" | "hold_expired" | "cancelled" | "refund_approved" | "refund_sent" | "rescheduled" | "schedule_changed" | "meeting_link" | "reminder";
+type Kind = "confirmed" | "awaiting_transfer" | "hold_expired" | "cancelled" | "refund_approved" | "refund_sent" | "rescheduled" | "schedule_changed" | "meeting_link" | "reminder" | "no_seat_refund";
 
 const SUBJECTS: Record<Kind, [string, string]> = {
   confirmed: ["تم تأكيد موعدك", "Your appointment is confirmed"],
@@ -18,6 +18,7 @@ const SUBJECTS: Record<Kind, [string, string]> = {
   schedule_changed: ["تغيير في موعدك", "A change to your appointment"],
   meeting_link: ["رابط موعدك الأونلاين", "Your online appointment link"],
   reminder: ["تذكير بموعدك", "Appointment reminder"],
+  no_seat_refund: ["اكتمل الموعد قبل إتمام دفعك — سنرد المبلغ كاملًا", "The period filled before your payment completed — full refund"],
 };
 
 /** Neutral emails: never mention the specialty, a diagnosis or documents. */
@@ -52,6 +53,12 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
     if ((kind === "confirmed" || kind === "meeting_link" || kind === "reminder") && br.isOnline && b.status === "confirmed") {
       const link = b.meetingLink || s.meetingLink;
       if (link) out.push((l === "ar" ? "رابط الجلسة: " : "Session link: ") + link);
+    }
+    if (kind === "no_seat_refund") {
+      out.unshift(l === "ar"
+        ? "حجز مريض آخر المكان الأخير في هذه الفترة قبل اكتمال دفعك بلحظات، لذلك لم يُؤكَّد حجزك. نعتذر عن ذلك.\nسيُرد المبلغ كاملًا تلقائيًا إلى نفس البطاقة أو المحفظة التي دفعت بها، ويظهر عادةً خلال أيام عمل قليلة حسب البنك. لا تحتاج أن تفعل أي شيء."
+        : "Another patient took the last place in this period moments before your payment completed, so your booking was not confirmed. We apologise.\nThe full amount is refunded automatically to the same card or wallet, usually within a few working days depending on your bank. You do not need to do anything.");
+      out.push((l === "ar" ? "احجز موعدًا آخر: " : "Book another time: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/book`);
     }
     if (extra?.note) out.push(extra.note);
     out.push((l === "ar" ? "تفاصيل الحجز: " : "Booking details: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/account/bookings/${b.id}`);

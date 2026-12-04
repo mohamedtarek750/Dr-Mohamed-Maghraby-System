@@ -23,8 +23,10 @@ export default async function PayReturn({ params, searchParams }: { params: Prom
   if (row!.p.status === "succeeded" && row!.b.status === "confirmed") redirect(`${prefix}/account/bookings/${row!.b.id}?paid=1`);
   return (
     <div className="mx-auto max-w-md space-y-4 px-4 py-12">
-      {row!.p.status === "failed" ? (
-        <Alert>{L(locale, "لم يكتمل الدفع. مكانك ما زال محجوزًا حتى انتهاء المهلة، ويمكنك المحاولة مرة أخرى.", "The payment did not go through. Your place stays held until the hold ends; you can try again.")}</Alert>
+      {row!.b.status === "refunded" || row!.b.status === "needs_resolution" ? (
+        <Alert kind="warn">{L(locale, "حجز مريض آخر المكان الأخير قبل اكتمال دفعك بلحظات، فلم يُؤكَّد حجزك. سيُرد المبلغ كاملًا تلقائيًا إلى نفس البطاقة أو المحفظة خلال أيام عمل قليلة حسب البنك، ولا تحتاج أن تفعل شيئًا. يمكنك اختيار موعد آخر الآن.", "Another patient took the last place moments before your payment completed, so your booking was not confirmed. The full amount is refunded automatically to the same card or wallet within a few working days. You can pick another time now.")}</Alert>
+      ) : row!.p.status === "failed" ? (
+        <Alert>{L(locale, "لم يكتمل الدفع ولم يُخصم منك شيء. يمكنك المحاولة مرة أخرى.", "The payment did not go through and nothing was charged. You can try again.")}</Alert>
       ) : row!.p.status === "succeeded" ? (
         <Alert kind="warn">{L(locale, "تم استلام الدفع ونراجع حجزك الآن. سيتواصل معك فريق العيادة إذا لزم الأمر.", "Payment received; we are reviewing your booking. The clinic team will contact you if needed.")}</Alert>
       ) : (

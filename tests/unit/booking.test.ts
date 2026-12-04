@@ -245,6 +245,12 @@ describe("webhook", () => {
     expect(alerts.length).toBe(1);
     const refunds = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, h.id));
     expect(refunds[0].amount).toBe(2000);
+    // the late payer is refunded automatically (no approval) and told by email
+    expect(refunds[0].status).toBe("sent");
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, h.id));
+    expect(after.status).toBe("refunded");
+    const mails = await db.select().from(schema.emailOutbox);
+    expect(mails.some((m) => m.subject.includes("سنرد المبلغ كاملًا"))).toBe(true);
   });
 });
 
