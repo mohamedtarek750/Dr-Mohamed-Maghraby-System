@@ -48,7 +48,7 @@ function WeeklyClinic({ branchId, templates, urgentOffered }: { branchId: string
             <div key={d} className="py-3">
               <div className="flex items-center justify-between gap-2">
                 <p className={cn("font-bold", !list.length && "text-muted")}>{dayName(d, locale)}</p>
-                <button type="button" className="btn btn-ghost btn-sm text-crimson" onClick={() => setEdit({ weekday: d })}><Plus size={16} />{L(locale, "إضافة فترة", "Add period")}</button>
+                <button type="button" className="btn btn-secondary btn-sm border-crimson text-crimson" onClick={() => setEdit({ weekday: d })}><Plus size={16} />{L(locale, "إضافة فترة", "Add period")}</button>
               </div>
               {!list.length && <p className="text-sm text-muted">{L(locale, "لا توجد عيادة في هذا اليوم", "No clinic on this day")}</p>}
               <ul className="mt-1 space-y-2">

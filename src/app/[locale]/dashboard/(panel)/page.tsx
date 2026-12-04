@@ -113,7 +113,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
                   <span className="flex gap-2">
                     <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "عادي", "Regular")} />
                     {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "مستعجل", "Urgent")} />}
-                    {v.perms.has("bookings.view") && <Link className="btn btn-ghost btn-sm" href={`/dashboard/bookings?session=${s.id}`}>{L(locale, "المرضى", "Patients")}</Link>}
+                    {v.perms.has("bookings.view") && <Link className="btn btn-secondary btn-sm border-crimson text-crimson" href={`/dashboard/bookings?session=${s.id}`}>{L(locale, "عرض المرضى", "View patients")}</Link>}
                   </span>
                   {(emBy.get(s.id) ?? []).length > 0 && (
                     <span className="w-full rounded-lg bg-err-soft p-2 text-err">

@@ -181,7 +181,7 @@ function Methods({ methods, transfer }: { methods: Method[]; transfer: Transfer 
         <p className="text-xs text-muted">{L(locale, "خارج هذه الساعات يظهر للمرضى الدفع الإلكتروني فقط (Paymob)، لأنه يتأكد من الدفع ويؤكد الحجز تلقائيًا.", "Outside these hours patients only see online payment (Paymob), which confirms automatically.")}</p>
         {manual.map((m) => <Toggle key={m.key} label={locale === "en" ? m.nameEn : m.nameAr} checked={m.enabled} disabled={pending} onChange={(v) => on(m, v)}
           hint={m.key === "international_transfer" ? L(locale, "للاستشارات الأونلاين فقط", "Online consultations only") : undefined} />)}
-        {im && <button type="button" className="btn btn-ghost btn-sm text-crimson" onClick={() => setIntl(true)}>{L(locale, "تعديل بيانات التحويل الدولي", "Edit international transfer details")}</button>}
+        {im && <button type="button" className="btn btn-secondary btn-sm border-crimson text-crimson" onClick={() => setIntl(true)}>{L(locale, "تعديل بيانات التحويل الدولي", "Edit international transfer details")}</button>}
       </section>
       <section className="card space-y-2 p-4 sm:p-5">
         <h2 className="text-lg font-bold">{L(locale, "الدفع الإلكتروني (Paymob)", "Online payment (Paymob)")}</h2>

@@ -28,7 +28,7 @@ export default async function AccountLayout({ children, params }: { children: Re
         </Link>
       )}
       <nav className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-paper p-1" aria-label="account">
-        {items.map(([h, l]) => <Link key={h} href={h} className="btn btn-ghost btn-sm whitespace-nowrap">{l}</Link>)}
+        {items.map(([h, l]) => <Link key={h} href={h} className="btn btn-secondary btn-sm whitespace-nowrap">{l}</Link>)}
       </nav>
       {children}
     </div>

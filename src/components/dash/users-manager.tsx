@@ -158,7 +158,7 @@ function RolePerms({ roles, perms, areas }: { roles: Role[]; perms: Perm[]; area
       <p className="text-sm text-muted">{L(locale, "اختر الوظيفة، ثم فعّل أو أوقف ما تستطيع فعله. كل تغيير يُحفظ فورًا ويطبق على كل الموظفين في هذه الوظيفة. المالك (الدكتور) لديه كل الصلاحيات دائمًا.", "Pick a role, then switch what it can do. Changes save immediately for everyone with that role. The Owner always has everything.")}</p>
       <div className="flex flex-wrap gap-2">
         {editable.map((r) => <button key={r.id} type="button" onClick={() => setRid(r.id)} className={cn("btn btn-sm", rid === r.id ? "btn-primary" : "btn-secondary")}>{locale === "en" ? r.nameEn : r.nameAr}</button>)}
-        <button type="button" className="btn btn-ghost btn-sm text-crimson" onClick={() => setNewOpen(true)}>+ {L(locale, "وظيفة جديدة", "New role")}</button>
+        <button type="button" className="btn btn-secondary btn-sm border-crimson text-crimson" onClick={() => setNewOpen(true)}>+ {L(locale, "وظيفة جديدة", "New role")}</button>
       </div>
       {view}{del.view}
       {role && (
