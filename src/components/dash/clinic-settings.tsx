@@ -230,9 +230,7 @@ function Policies({ policy }: { policy: Policy }) {
     { k: "closeBeforeMin", label: L(locale, "يتوقف الحجز الأونلاين قبل بداية الفترة بـ", "Online booking closes before the period"), value: L(locale, `${policy.closeBeforeMin} دقيقة`, `${policy.closeBeforeMin} minutes`), unit: ["دقيقة", "minutes"], max: 1440 },
     { k: "holdOnlineMin", label: L(locale, "مدة صلاحية رابط الدفع أونلاين (المكان لا يُحجز إلا بعد الدفع)", "Online payment link validity (the place is booked only after payment)"), value: L(locale, `${policy.holdOnlineMin} دقيقة`, `${policy.holdOnlineMin} minutes`), unit: ["دقيقة", "minutes"], min: 5, max: 120 },
     { k: "holdTransferMin", label: L(locale, "مدة انتظار التحويل (داخل مواعيد التواصل)", "Waiting for a transfer (within contact hours)"), value: L(locale, `${policy.holdTransferMin} دقيقة`, `${policy.holdTransferMin} minutes`), unit: ["دقيقة", "minutes"], min: 15, max: 1440 },
-    { k: "cancelCutoffHours", label: L(locale, "المريض يقدر يلغي حتى قبل الموعد بـ", "Patients can cancel until"), value: L(locale, `${policy.cancelCutoffHours} ساعة`, `${policy.cancelCutoffHours} hours before`), unit: ["ساعة", "hours"], max: 336 },
     { k: "urgentReleaseHours", label: L(locale, "الكشف المستعجل متاح حتى قبل الموعد بـ (بعدها يتحول لعادي)", "Urgent places sold until (then they become regular)"), value: L(locale, `${policy.urgentReleaseHours} ساعة`, `${policy.urgentReleaseHours} hours before`), unit: ["ساعة", "hours"], max: 168 },
-    { k: "refundPercent", label: L(locale, "نسبة الاسترداد عند الإلغاء في الوقت المسموح", "Refund when cancelled in time"), value: `${policy.refundPercent}%`, unit: ["%", "%"], max: 100 },
     { k: "maxUnpaidHolds", label: L(locale, "عدد الحجوزات غير المدفوعة المسموح بها للمريض في نفس الوقت", "Unpaid bookings allowed per patient at once"), value: String(policy.maxUnpaidHolds), unit: ["", ""], min: 1, max: 5 },
   ];
   const row = rows.find((r) => r.k === edit);

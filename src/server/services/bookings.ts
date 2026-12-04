@@ -438,6 +438,7 @@ export async function cancelByPatient(accountId: string, bookingId: string) {
       return { refund: 0 };
     }
     if (b.status !== "confirmed") fail("invalid_status");
+    fail("contact_clinic_to_cancel", 403); // paid bookings are cancelled by the clinic team, who return the money by hand
     const clinicClosed = s.status === "cancelled";
     if (!clinicClosed && s.startsAt.getTime() - policy.cancelCutoffHours * 3600_000 <= Date.now()) fail("cancel_cutoff_passed");
     const refund = clinicClosed ? b.amountPaid : Math.floor((b.amountPaid * policy.refundPercent) / 100);
@@ -491,12 +492,7 @@ export async function approveRefund(actor: { id: string; perms: Set<string> }, r
     return { refund: { ...r!, amount: amt }, payment: p };
   });
   await notifyBooking(refund.bookingId, "refund_approved", { amount: refund.amount });
-  // gateway payments are refunded through the gateway right away
-  if (payment && payment.channel === "gateway" && payment.providerTxnId && refund.amount > 0) {
-    const { paymentProvider } = await import("../providers/payment");
-    const r = await paymentProvider(payment.provider as "mock" | "paymob").refund(payment.providerTxnId, refund.amount);
-    await markRefundSent(actor, refund.id, { method: payment.method, reference: r.ref, providerRef: r.ref });
-  }
+  void payment; // refunds are sent by hand (InstaPay, cash...) and then marked as sent
   if (refund.amount === 0) await markRefundSent(actor, refund.id, { method: "none" });
 }
 

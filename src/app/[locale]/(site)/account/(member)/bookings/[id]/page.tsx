@@ -109,11 +109,9 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
       {b.status === "confirmed" && (s.startsAt > now || closedByClinic) && (
         <div className="card space-y-3 p-5">
           <h2 className="font-bold">{L(locale, "تغيير أو إلغاء الموعد", "Change or cancel")}</h2>
-          {closedByClinic && <Alert kind="warn">{L(locale, "نعتذر، أغلقت العيادة هذا اليوم. تواصل معنا لنقل موعدك مجانًا، أو ألغِ الحجز واسترد المبلغ كاملًا.", "Sorry, the clinic closed this day. Contact us to move your appointment for free, or cancel for a full refund.")}</Alert>}
-          <p className="text-sm">{L(locale, "لتغيير موعدك تواصل مع فريق العيادة، وسيتولى نقله لك وإبلاغك بأي فرق في السعر.", "To change your appointment, contact the clinic team; they will move it and tell you about any price difference.")}</p>
-          <WhatsAppButtons numbers={["01055011901"]} message={L(locale, `أريد تغيير موعد الحجز رقم ${b.code}`, `I would like to change booking ${b.code}`)} />
-          {canCancel ? <CancelBooking bookingId={b.id} refund={closedByClinic ? b.amountPaid : Math.floor((b.amountPaid * policy.refundPercent) / 100)} />
-            : <p className="text-sm">{L(locale, "انتهى وقت الإلغاء. للإلغاء ", "The cancellation window has passed. To cancel, ")}<a href={`tel:${c.contact.numbers[0]}`} className="font-semibold text-crimson underline">{L(locale, "تواصل مع العيادة", "contact the clinic")}</a>.</p>}
+          {closedByClinic && <Alert kind="warn">{L(locale, "نعتذر، أغلقت العيادة هذا اليوم. تواصل معنا لنقل موعدك مجانًا أو لإلغائه واسترداد المبلغ كاملًا.", "Sorry, the clinic closed this day. Contact us to move it for free or cancel it for a full refund.")}</Alert>}
+          <p className="text-sm">{L(locale, "لتغيير موعدك أو إلغائه تواصل مع فريق العيادة، وسيتولى ذلك لك ويتفق معك على أي فرق أو مبلغ مسترد.", "To change or cancel your appointment, contact the clinic team; they will handle it and arrange any difference or refund with you.")}</p>
+          <WhatsAppButtons numbers={["01055011901"]} message={L(locale, `أريد تغيير أو إلغاء الحجز رقم ${b.code}`, `I would like to change booking ${b.code}`)} />
         </div>
       )}
       {(b.status === "pending_payment" || b.status === "awaiting_transfer") && holdActive(b) && <CancelBooking bookingId={b.id} refund={0} />}

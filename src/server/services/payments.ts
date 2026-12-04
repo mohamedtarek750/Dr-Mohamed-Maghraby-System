@@ -176,16 +176,7 @@ export async function autoRefundNoSeat(bookingId: string, paymentId: string) {
   const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.id, paymentId));
   const [ref] = await db.select().from(schema.refunds).where(and(eq(schema.refunds.bookingId, bookingId), eq(schema.refunds.status, "requested")));
   await notifyBooking(bookingId, "no_seat_refund", { amount: ref?.amount });
-  if (!pay || !ref || pay.channel !== "gateway" || !pay.providerTxnId) return;
-  try {
-    const r = await paymentProvider(pay.provider as "mock" | "paymob").refund(pay.providerTxnId, ref.amount);
-    await db.transaction(async (tx) => {
-      await tx.update(schema.refunds).set({ status: "sent", approvedAt: new Date(), method: pay.method, reference: r.ref, providerRef: r.ref, sentAt: new Date() }).where(eq(schema.refunds.id, ref.id));
-      await tx.update(schema.bookings).set({ status: "refunded" }).where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.status, "needs_resolution")));
-      await logEvent(tx as never, bookingId, "refunded", "needs_resolution", "refunded", null, { amount: ref.amount, auto: true });
-      await audit(null, "refund.auto_no_seat", "refund", ref.id, { amount: ref.amount }, tx as never);
-    });
-  } catch (e) {
-    await db.insert(schema.staffAlerts).values({ kind: "auto_refund_failed", bookingId, message: `Automatic refund failed (${String((e as Error).message)}) — approve it from Refunds` });
-  }
+  // refunds are manual: the team sends the money back and records it (no automatic gateway refund)
+  void pay;
+  await db.insert(schema.staffAlerts).values({ kind: "no_seat_refund", bookingId, message: `Paid but the last place was taken — return ${ref?.amount ?? ""} EGP to the patient, then record it from Refunds` });
 }

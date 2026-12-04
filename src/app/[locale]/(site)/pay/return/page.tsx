@@ -24,7 +24,7 @@ export default async function PayReturn({ params, searchParams }: { params: Prom
   return (
     <div className="mx-auto max-w-md space-y-4 px-4 py-12">
       {row!.b.status === "refunded" || row!.b.status === "needs_resolution" ? (
-        <Alert kind="warn">{L(locale, "حجز مريض آخر المكان الأخير قبل اكتمال دفعك بلحظات، فلم يُؤكَّد حجزك. سيُرد المبلغ كاملًا تلقائيًا إلى نفس البطاقة أو المحفظة خلال أيام عمل قليلة حسب البنك، ولا تحتاج أن تفعل شيئًا. يمكنك اختيار موعد آخر الآن.", "Another patient took the last place moments before your payment completed, so your booking was not confirmed. The full amount is refunded automatically to the same card or wallet within a few working days. You can pick another time now.")}</Alert>
+        <Alert kind="warn">{L(locale, "حجز مريض آخر المكان الأخير قبل اكتمال دفعك بلحظات، فلم يُؤكَّد حجزك. سيتواصل معك فريق العيادة لإرجاع المبلغ كاملًا. يمكنك اختيار موعد آخر الآن.", "Another patient took the last place moments before your payment completed, so your booking was not confirmed. The clinic team will contact you to return the full amount. You can pick another time now.")}</Alert>
       ) : row!.p.status === "failed" ? (
         <Alert>{L(locale, "لم يكتمل الدفع ولم يُخصم منك شيء. يمكنك المحاولة مرة أخرى.", "The payment did not go through and nothing was charged. You can try again.")}</Alert>
       ) : row!.p.status === "succeeded" ? (

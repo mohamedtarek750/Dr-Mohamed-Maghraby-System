@@ -265,7 +265,7 @@ export function RefundControls({ id, status, amount, gateway }: { id: string; st
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <input type="number" min={0} className="input w-32" value={amt} onChange={(e) => setAmt(Number(e.target.value))} aria-label={L(locale, "المبلغ", "Amount")} />
-        <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(() => approveRefundAction(id, amt))}>{gateway ? L(locale, "موافقة واسترداد عبر البوابة", "Approve & refund via gateway") : L(locale, "موافقة", "Approve")}</button>
+        <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(() => approveRefundAction(id, amt))}>{void gateway}{L(locale, "موافقة", "Approve")}</button>
         <button className="btn btn-ghost btn-sm" disabled={pending} onClick={() => confirm(L(locale, "رفض الاسترداد؟", "Reject refund?")) && run(() => rejectRefundAction(id))}>{L(locale, "رفض", "Reject")}</button>
       </div>{view}
     </div>

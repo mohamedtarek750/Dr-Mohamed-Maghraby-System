@@ -62,8 +62,8 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
     }
     if (kind === "no_seat_refund") {
       out.unshift(l === "ar"
-        ? "حجز مريض آخر المكان الأخير في هذه الفترة قبل اكتمال دفعك بلحظات، لذلك لم يُؤكَّد حجزك. نعتذر عن ذلك.\nسيُرد المبلغ كاملًا تلقائيًا إلى نفس البطاقة أو المحفظة التي دفعت بها، ويظهر عادةً خلال أيام عمل قليلة حسب البنك. لا تحتاج أن تفعل أي شيء."
-        : "Another patient took the last place in this period moments before your payment completed, so your booking was not confirmed. We apologise.\nThe full amount is refunded automatically to the same card or wallet, usually within a few working days depending on your bank. You do not need to do anything.");
+        ? "حجز مريض آخر المكان الأخير في هذه الفترة قبل اكتمال دفعك بلحظات، لذلك لم يُؤكَّد حجزك. نعتذر عن ذلك.\nسيتواصل معك فريق العيادة لإرجاع المبلغ كاملًا لك."
+        : "Another patient took the last place in this period moments before your payment completed, so your booking was not confirmed. We apologise.\nThe clinic team will contact you to return the full amount.");
       out.push((l === "ar" ? "احجز موعدًا آخر: " : "Book another time: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/book`);
     }
     if (extra?.note) out.push(extra.note);

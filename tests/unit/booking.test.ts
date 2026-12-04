@@ -134,24 +134,19 @@ describe("reschedule", () => {
 });
 
 describe("cancellation and refunds", () => {
-  it("cancel before the cutoff opens a refund that the owner approves; after the cutoff it is refused", async () => {
+  it("patients cannot cancel a paid booking themselves; refunds are approved then sent by hand", async () => {
     const { user, booking } = await paidBooking(200);
-    const r = await cancelByPatient(user.id, booking.id);
-    expect(r.refund).toBe(2000);
-    const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
-    expect(b.status).toBe("refund_pending");
-    const [ref] = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, booking.id));
-    const yara = await staffActor("booking_staff");
-    await expect(approveRefund(yara, ref.id)).rejects.toThrow("forbidden");
+    await expect(cancelByPatient(user.id, booking.id)).rejects.toThrow("contact_clinic_to_cancel");
     const owner = await staffActor("owner");
+    const { cancelByStaff } = await import("@/server/services/bookings");
+    await cancelByStaff(owner, booking.id, "patient request");
+    const [ref] = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, booking.id));
     await approveRefund(owner, ref.id);
     const [ref2] = await db.select().from(schema.refunds).where(eq(schema.refunds.id, ref.id));
-    expect(ref2.status).toBe("sent"); // gateway (mock) refunds immediately
+    expect(ref2.status).toBe("approved"); // no automatic gateway refund
+    await markRefundSent(owner, ref.id, { method: "instapay", reference: "x" });
     const [b2] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
     expect(b2.status).toBe("refunded");
-
-    const late = await paidBooking(100); // inside the 7-day window
-    await expect(cancelByPatient(late.user.id, late.booking.id)).rejects.toThrow("cancel_cutoff_passed");
   });
 
   it("manual refunds are approved then recorded as sent", async () => {
@@ -214,13 +209,13 @@ describe("webhook", () => {
     await fill(s.id, "regular", 1);
     expect(await processGatewayResult({ paymentId: pay.paymentId, txnId: "t-b", amountCents: 200000, currency: "EGP", success: true, pending: false, raw: {} })).toBe("needs_resolution");
     const alerts = await db.select().from(schema.staffAlerts).where(eq(schema.staffAlerts.bookingId, h.id));
-    expect(alerts.length).toBe(1);
+    expect(alerts.length).toBe(2); // needs resolution + return the money by hand
     const refunds = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, h.id));
     expect(refunds[0].amount).toBe(2000);
-    // the late payer is refunded automatically (no approval) and told by email
-    expect(refunds[0].status).toBe("sent");
+    // refunds are manual: the team returns the money and records it
+    expect(refunds[0].status).toBe("requested");
     const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, h.id));
-    expect(after.status).toBe("refunded");
+    expect(after.status).toBe("needs_resolution");
     const mails = await db.select().from(schema.emailOutbox);
     expect(mails.some((m) => m.subject.includes("سنرد المبلغ كاملًا"))).toBe(true);
   });
