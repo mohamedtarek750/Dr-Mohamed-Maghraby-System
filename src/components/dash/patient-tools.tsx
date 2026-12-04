@@ -17,6 +17,7 @@ export function PatientEdit({ p }: { p: { id: string; fullName: string; age: num
         <Field label={L(locale, "الموبايل", "Mobile")}>{(id) => <input id={id} dir="ltr" className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />}</Field>
       </div>
       <Field label={L(locale, "ملاحظات", "Notes")}>{(id) => <textarea id={id} className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />}</Field>
+      <p className="-mt-2 text-xs text-muted">🔒 {L(locale, "هذه الملاحظات لا يراها المريض أبدًا، وتظهر لفريق العيادة فقط.", "Patients never see these notes; only the clinic team does.")}</p>
       {view}{ok && <p className="text-sm text-ok">✓</p>}
       <button className="btn btn-primary btn-sm justify-self-start" disabled={pending}>{L(locale, "حفظ", "Save")}</button>
     </form>

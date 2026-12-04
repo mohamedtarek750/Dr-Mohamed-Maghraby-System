@@ -7,6 +7,9 @@ import { fail } from "@/server/lib/errors";
 import { db, schema } from "@/server/db";
 import { branchAvailability } from "@/server/services/schedule";
 import { createProfile, myProfiles, updateProfile } from "@/server/services/patients";
+/** Only these fields ever reach the patient's browser (never staff notes or internal flags). */
+const safeProfile = (p: { id: string; fullName: string; age: number | null; phone: string; gender: string | null; fileNo?: number }) =>
+  ({ id: p.id, fullName: p.fullName, age: p.age, phone: p.phone, gender: p.gender });
 import { createPatientHold, cancelByPatient, rescheduleBooking, cancelPendingReschedule, onlineOrBranchPrice } from "@/server/services/bookings";
 import { availableMethods, startGatewayPayment, mockCheckoutOutcome } from "@/server/services/payments";
 import { storeUpload, addDocument } from "@/server/services/documents";
@@ -26,7 +29,7 @@ export async function wizardStateAction() {
   return act(async () => {
     const v = await currentViewer();
     if (!v || v.user.kind !== "patient") return { signedIn: false as const, staff: v?.user.kind === "staff" };
-    return { signedIn: true as const, verified: !!v.user.emailVerifiedAt, profiles: await myProfiles(v.user.id), email: v.user.email };
+    return { signedIn: true as const, verified: !!v.user.emailVerifiedAt, profiles: (await myProfiles(v.user.id)).map(safeProfile), email: v.user.email };
   });
 }
 
@@ -36,14 +39,15 @@ export async function createProfileAction(input: z.infer<typeof ProfileInput>) {
   return act(async () => {
     const v = await patient();
     const d = ProfileInput.parse(input);
-    return createProfile({ accountId: v.user.id, fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null, createdBy: v.user.id });
+    return safeProfile(await createProfile({ accountId: v.user.id, fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null, createdBy: v.user.id }));
   });
 }
 export async function updateProfileAction(id: string, input: z.infer<typeof ProfileInput>) {
   return act(async () => {
     const v = await patient();
     const d = ProfileInput.parse(input);
-    return updateProfile(v.user.id, z.string().uuid().parse(id), { fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null });
+    const r = await updateProfile(v.user.id, z.string().uuid().parse(id), { fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null });
+    return r && typeof r === "object" && "id" in r ? safeProfile(r as Parameters<typeof safeProfile>[0]) : r;
   });
 }
 

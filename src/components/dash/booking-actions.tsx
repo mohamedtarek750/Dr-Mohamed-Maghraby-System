@@ -89,6 +89,7 @@ export function NotesEditor({ bookingId, notes }: { bookingId: string; notes: st
   return (
     <div className="space-y-2">
       <textarea className="input" value={v} onChange={(e) => setV(e.target.value)} aria-label={L(locale, "ملاحظات داخلية", "Internal notes")} />
+      <p className="text-xs text-muted">🔒 {L(locale, "هذه الملاحظات لا يراها المريض أبدًا، وتظهر لفريق العيادة فقط.", "Patients never see these notes; only the clinic team does.")}</p>
       {view}{ok && <p className="text-xs text-ok">{L(locale, "تم الحفظ", "Saved")}</p>}
       <button className="btn btn-secondary btn-sm" disabled={pending} onClick={() => run(() => editNotesAction(bookingId, v))}>{L(locale, "حفظ الملاحظات", "Save notes")}</button>
     </div>
