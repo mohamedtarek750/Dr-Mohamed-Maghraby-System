@@ -90,7 +90,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
 
   const stepTitle: Record<Step, string> = {
     branch: L(locale, "اختر العيادة", "Choose a clinic"), date: L(locale, "اختر اليوم", "Choose a day"),
-    period: L(locale, "اختر الفترة ونوع الكشف", "Choose the period and visit type"), patient: L(locale, "بيانات المريض", "Patient details"), residence: L(locale, "مكان الإقامة والجواز", "Residence and passport"),
+    period: L(locale, "اختر الفترة ونوع الكشف", "Choose the period and visit type"), patient: L(locale, "بيانات المريض", "Patient details"), residence: L(locale, "مكان الإقامة والجنسية", "Residence and nationality"),
     review: L(locale, "مراجعة الحجز", "Review"), payment: L(locale, "الدفع", "Payment"),
   };
 
@@ -284,7 +284,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
               setError(null);
               start(async () => {
                 const r = await createHoldAction({ sessionId: period.id, visitType, patientId, isFollowUp: !!followUp, consents, method: method!,
-                  ...(branch.isOnline ? { residenceCountry: residence.country, nationality: residence.nationality, passportDocId: residence.passportDocId } : {}) });
+                  ...(branch.isOnline ? { residenceCountry: residence.country, nationality: residence.nationality, passportDocId: residence.nationality === "EG" ? null : residence.passportDocId } : {}) });
                 if (!r.ok) {
                   setError(r.error);
                   if (r.error === "period_full" || r.error === "period_closed") { availabilityAction(branch.id).then((x) => x.ok && setDays((x.data as { days: Days }).days)); setTimeout(() => go("period"), 1200); }
@@ -451,7 +451,8 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
     onlinePriceAction(branchId, visitType, value.country, value.nationality).then((r) => r.ok && onChange({ ...value, price: r.data as number }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value.country, value.nationality, branchId, visitType]);
-  const ready = !!value.country && !!value.nationality && !!value.passportDocId && value.price != null;
+  const needPassport = !!value.nationality && value.nationality !== "EG"; // Egyptians do not upload a passport
+  const ready = !!value.country && !!value.nationality && (!needPassport || !!value.passportDocId) && value.price != null;
   return (
     <div className="space-y-4">
       <p className="text-ink-soft">{L(locale, "سعر الاستشارة الأونلاين يتحدد حسب مكان إقامتك وجنسيتك.", "The online consultation price depends on where you live and your nationality.")}</p>
@@ -481,7 +482,7 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
           </select>
         )}
       </fieldset>
-      <div className="card space-y-2 p-4">
+      {needPassport && <div className="card space-y-2 p-4">
         <p className="label">{L(locale, "صورة جواز السفر (مطلوبة)", "Passport photo (required)")}</p>
         <p className="text-xs text-muted">{L(locale, "صورة واضحة لصفحة البيانات. تراها إدارة العيادة فقط للتأكد من الحجز.", "A clear photo of the data page. Only the clinic team sees it, to confirm the booking.")}</p>
         <input type="file" accept="image/*,application/pdf" className="block w-full text-sm" disabled={uploading} onChange={(x) => {
@@ -492,7 +493,7 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
         {uploading && <p className="text-xs text-muted">{L(locale, "جارٍ الرفع…", "Uploading…")}</p>}
         {value.passportDocId && <p className="text-xs text-ok"><Check size={12} className="inline" /> {fileName ?? L(locale, "تم رفع الجواز", "Passport uploaded")}</p>}
         {e && <Alert>{err(e)}</Alert>}
-      </div>
+      </div>}
       {value.price != null && (
         <div className="flex items-center justify-between rounded-2xl bg-blush p-4">
           <span className="font-semibold">{L(locale, "سعر الاستشارة", "Consultation price")}</span><b className="text-xl text-crimson">{money(value.price, locale)}</b>

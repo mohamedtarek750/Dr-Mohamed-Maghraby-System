@@ -43,13 +43,13 @@ describe("urgent places", () => {
 });
 
 describe("online consultations", () => {
-  it("price follows residence and nationality and a passport is required", async () => {
+  it("price follows residence and nationality; only non-Egyptians upload a passport", async () => {
     expect(onlineTier("EG", "SA")).toBe("egypt");
     expect(onlineTier("AE", "EG")).toBe("egyptianAbroad");
     expect(onlineTier("DE", "DE")).toBe("foreignAbroad");
     const s = await makeSession("online", 100, [13, 2]);
     const p = await makePatient();
-    await expect(hold(p, s.id, "regular", { residenceCountry: "AE", nationality: "EG" })).rejects.toThrow("passport_required");
+    await expect(hold(p, s.id, "regular", { residenceCountry: "DE", nationality: "DE" })).rejects.toThrow("passport_required"); // only non-Egyptians need a passport
     const sharp = (await import("sharp")).default;
     const png = await sharp({ create: { width: 20, height: 20, channels: 3, background: "#ffffff" } }).png().toBuffer();
     const fileId = await storeUpload(png, p.user.id);
@@ -60,6 +60,8 @@ describe("online consultations", () => {
     const q = await makePatient();
     const doc2 = await addDocument({ patientId: q.patient.id, fileId, docType: "passport", uploadedBy: q.user.id });
     expect((await hold(q, s.id, "regular", { residenceCountry: "DE", nationality: "DE", passportDocId: doc2.id })).price).toBe(10000);
+    const eg = await makePatient(); // an Egyptian abroad books without a passport
+    expect((await hold(eg, s.id, "regular", { residenceCountry: "SA", nationality: "EG" })).price).toBe(5000);
     const byCountry = await patientsByCountry();
     void byCountry;
   });

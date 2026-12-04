@@ -126,7 +126,7 @@ export async function createPatientHold(input: {
     if (s.status !== "open" || !branch.active) fail("period_closed");
     if (branch.isOnline && !input.consents.telemedicine) fail("consent_required");
     if (branch.isOnline && (!input.residenceCountry || !input.nationality)) fail("residence_required");
-    if (branch.isOnline && !input.passportDocId) fail("passport_required");
+    if (branch.isOnline && input.nationality !== "EG" && !input.passportDocId) fail("passport_required"); // only non-Egyptians upload a passport
     if (input.passportDocId) {
       const [d] = await tx.select().from(schema.documents).where(and(eq(schema.documents.id, input.passportDocId), eq(schema.documents.patientId, input.patientId), eq(schema.documents.docType, "passport")));
       if (!d) fail("passport_required");
