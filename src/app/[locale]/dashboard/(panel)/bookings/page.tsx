@@ -67,8 +67,8 @@ export default async function Bookings({ params, searchParams }: { params: Promi
               const st = displayStatus(b, s.startsAt);
               return (
                 <tr key={b.id}>
-                  <td><Link href={`/dashboard/bookings/${b.id}`} className="font-mono text-crimson" dir="ltr">{b.code}</Link></td>
-                  <td>{p.fullName}{contact && <span className="block text-xs text-muted" dir="ltr">{p.phone}</span>}</td>
+                  <td><Link href={`/dashboard/bookings/${b.id}`} className="btn btn-secondary btn-sm whitespace-nowrap border-crimson font-mono text-crimson" dir="ltr">{b.code}</Link></td>
+                  <td><Link href={`/dashboard/bookings/${b.id}`} className="font-semibold text-crimson underline underline-offset-4">{p.fullName}</Link>{contact && <span className="block text-xs text-muted" dir="ltr">{p.phone}</span>}</td>
                   <td className="whitespace-nowrap">{fmtShortDate(s.date, locale)} · {b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") + (b.appointmentTime ? ` ${fmtTime12(b.appointmentTime, locale)}` : "") : br.isOnline ? L(locale, "أونلاين", "online") + (b.appointmentTime ? ` ${fmtTime12(b.appointmentTime, locale)}` : "") : fmtTime12(s.startTime, locale)}<span className="block text-xs text-muted">{locale === "en" ? br.nameEn : br.nameAr}</span></td>
                   <td>{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}{b.source === "staff" && <span className="block text-xs text-muted">{L(locale, "موظف", "staff")}</span>}</td>
                   <td><span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span></td>

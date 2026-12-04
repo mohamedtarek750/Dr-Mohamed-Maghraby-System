@@ -43,12 +43,13 @@ export default async function Calendar({ params, searchParams }: { params: Promi
               <p className="mb-2 text-xs font-bold">{fmtShortDate(d, locale)}</p>
               <div className="space-y-2">
                 {list.map((s) => (
-                  <Link key={s.id} href={`/dashboard/bookings?session=${s.id}`} className="block rounded-lg bg-paper p-2 text-xs hover:bg-blush">
+                  <Link key={s.id} href={`/dashboard/bookings?session=${s.id}`} className="block rounded-lg border border-crimson/40 bg-white p-2 text-xs shadow-sm hover:border-crimson hover:bg-blush">
                     <p className="font-semibold">{branch?.isOnline ? L(locale, "مواعيد مرنة", "Flexible") : fmtTime12(s.startTime, locale)}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
                       <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "ع", "R")} />
                       {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "م", "U")} />}
                     </div>
+                    <p className="mt-1 font-semibold text-crimson">{L(locale, "عرض المرضى ‹", "View patients ›")}</p>
                   </Link>
                 ))}
                 {!list.length && <p className="text-xs text-muted">—</p>}
