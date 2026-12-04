@@ -230,8 +230,6 @@ function Policies({ policy }: { policy: Policy }) {
     { k: "closeBeforeMin", label: L(locale, "يتوقف الحجز الأونلاين قبل بداية الفترة بـ", "Online booking closes before the period"), value: L(locale, `${policy.closeBeforeMin} دقيقة`, `${policy.closeBeforeMin} minutes`), unit: ["دقيقة", "minutes"], max: 1440 },
     { k: "holdOnlineMin", label: L(locale, "مدة صلاحية رابط الدفع أونلاين (المكان لا يُحجز إلا بعد الدفع)", "Online payment link validity (the place is booked only after payment)"), value: L(locale, `${policy.holdOnlineMin} دقيقة`, `${policy.holdOnlineMin} minutes`), unit: ["دقيقة", "minutes"], min: 5, max: 120 },
     { k: "holdTransferMin", label: L(locale, "مدة انتظار التحويل (داخل مواعيد التواصل)", "Waiting for a transfer (within contact hours)"), value: L(locale, `${policy.holdTransferMin} دقيقة`, `${policy.holdTransferMin} minutes`), unit: ["دقيقة", "minutes"], min: 15, max: 1440 },
-    { k: "rescheduleCutoffHours", label: L(locale, "المريض يقدر يغيّر موعده حتى قبل الموعد بـ", "Patients can change their time until"), value: L(locale, `${policy.rescheduleCutoffHours} ساعة`, `${policy.rescheduleCutoffHours} hours before`), unit: ["ساعة", "hours"], max: 168 },
-    { k: "maxReschedules", label: L(locale, "أقصى عدد مرات لتغيير الموعد", "Maximum changes per booking"), value: L(locale, `${policy.maxReschedules} مرة`, `${policy.maxReschedules} times`), unit: ["مرة", "times"], max: 10 },
     { k: "cancelCutoffHours", label: L(locale, "المريض يقدر يلغي حتى قبل الموعد بـ", "Patients can cancel until"), value: L(locale, `${policy.cancelCutoffHours} ساعة`, `${policy.cancelCutoffHours} hours before`), unit: ["ساعة", "hours"], max: 336 },
     { k: "urgentReleaseHours", label: L(locale, "الكشف المستعجل متاح حتى قبل الموعد بـ (بعدها يتحول لعادي)", "Urgent places sold until (then they become regular)"), value: L(locale, `${policy.urgentReleaseHours} ساعة`, `${policy.urgentReleaseHours} hours before`), unit: ["ساعة", "hours"], max: 168 },
     { k: "refundPercent", label: L(locale, "نسبة الاسترداد عند الإلغاء في الوقت المسموح", "Refund when cancelled in time"), value: `${policy.refundPercent}%`, unit: ["%", "%"], max: 100 },
@@ -245,8 +243,7 @@ function Policies({ policy }: { policy: Policy }) {
       <p className="mb-2 text-sm text-muted">{L(locale, "هذه القواعد تظهر للمرضى في صفحة سياسة الحجز تلقائيًا.", "These rules appear on the booking policy page automatically.")}</p>
       {view}
       {rows.map((r) => <SettingRow key={r.k} label={r.label} value={r.value} onEdit={() => setEdit(r.k)} />)}
-      <div className="pt-3"><Toggle label={L(locale, "استرداد الفرق عند النقل لموعد أرخص", "Refund the difference when moving to a cheaper slot")} checked={policy.refundDifference} disabled={pending}
-        onChange={(x) => save(() => S.savePolicyAction({ ...policy, refundDifference: x }))} /></div>
+
       {row && <PolicySheet row={row} policy={policy} onClose={() => setEdit(null)} />}
     </section>
   );

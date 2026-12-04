@@ -14,7 +14,7 @@ import { STATUS } from "@/lib/status";
 import { L, money } from "@/lib/l";
 import { DrawnCheck } from "@/components/motion";
 import { Alert } from "@/components/ui/form";
-import { Countdown, WhatsAppButtons, ReceiptUpload, CancelBooking, RescheduleFlow, PayDifference, PayAgain } from "@/components/account-client";
+import { Countdown, WhatsAppButtons, ReceiptUpload, CancelBooking, PayDifference, PayAgain } from "@/components/account-client";
 
 export default async function BookingPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ new?: string; paid?: string }> }) {
   const { locale, id } = await params;
@@ -109,10 +109,9 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
       {b.status === "confirmed" && (s.startsAt > now || closedByClinic) && (
         <div className="card space-y-3 p-5">
           <h2 className="font-bold">{L(locale, "تغيير أو إلغاء الموعد", "Change or cancel")}</h2>
-          {closedByClinic && <Alert kind="warn">{L(locale, "نعتذر، أغلقت العيادة هذا اليوم. اختر موعدًا بديلًا مجانًا (حتى لو كان أعلى سعرًا)، أو ألغِ الحجز واسترد المبلغ كاملًا.", "Sorry, the clinic closed this day. Pick a new time for free (even if it costs more), or cancel for a full refund.")}</Alert>}
-          {canReschedule ? <RescheduleFlow bookingId={b.id} currentBranchId={br.id} branches={c.branches.map((x) => ({ id: x.id, name: en ? x.nameEn : x.nameAr, urgentOffered: x.prices.urgentOffered, regular: x.prices.regular, urgent: x.prices.urgent }))} paid={b.amountPaid} />
-            : <p className="text-sm text-muted">{L(locale, "لم يعد تغيير الموعد متاحًا لهذا الحجز. تواصل مع العيادة.", "Changing this appointment is no longer possible. Please contact the clinic.")}</p>}
-          <p className="text-xs text-muted">{L(locale, `تم تغيير الموعد ${b.rescheduleCount} من ${policy.maxReschedules} مرات.`, `Changed ${b.rescheduleCount} of ${policy.maxReschedules} times.`)}</p>
+          {closedByClinic && <Alert kind="warn">{L(locale, "نعتذر، أغلقت العيادة هذا اليوم. تواصل معنا لنقل موعدك مجانًا، أو ألغِ الحجز واسترد المبلغ كاملًا.", "Sorry, the clinic closed this day. Contact us to move your appointment for free, or cancel for a full refund.")}</Alert>}
+          <p className="text-sm">{L(locale, "لتغيير موعدك تواصل مع فريق العيادة، وسيتولى نقله لك وإبلاغك بأي فرق في السعر.", "To change your appointment, contact the clinic team; they will move it and tell you about any price difference.")}</p>
+          <WhatsAppButtons numbers={["01055011901"]} message={L(locale, `أريد تغيير موعد الحجز رقم ${b.code}`, `I would like to change booking ${b.code}`)} />
           {canCancel ? <CancelBooking bookingId={b.id} refund={closedByClinic ? b.amountPaid : Math.floor((b.amountPaid * policy.refundPercent) / 100)} />
             : <p className="text-sm">{L(locale, "انتهى وقت الإلغاء. للإلغاء ", "The cancellation window has passed. To cancel, ")}<a href={`tel:${c.contact.numbers[0]}`} className="font-semibold text-crimson underline">{L(locale, "تواصل مع العيادة", "contact the clinic")}</a>.</p>}
         </div>

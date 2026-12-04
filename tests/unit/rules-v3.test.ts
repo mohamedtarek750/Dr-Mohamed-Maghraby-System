@@ -146,9 +146,8 @@ describe("round 4: receipt hold, closing a booked day, attendance", () => {
     expect(r.affected).toBe(1);
     const [cs] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, s.id));
     expect(cs.status).toBe("cancelled");
-    // patient moves for free, not counted against the limit
-    await db.update(schema.bookings).set({ rescheduleCount: 2 }).where(eq(schema.bookings.id, b.id));
-    const m = await rescheduleBooking({ id: p.user.id, isPatient: true, perms: new Set() }, b.id, { sessionId: next.id, visitType: "regular" });
+    // staff move the patient (patients contact the clinic to change a time)
+    const m = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: next.id, visitType: "regular" });
     expect(m.kind).toBe("moved");
     expect(await attendanceFor(next.date)).toHaveLength(1);
   });

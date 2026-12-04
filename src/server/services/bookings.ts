@@ -337,8 +337,8 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
   let fromDate = "", fromSession = "";
   const result = await db.transaction(async (tx): Promise<RescheduleResult> => {
     const b = await lockBooking(tx, bookingId);
-    if (actor.isPatient && b.accountId !== actor.id) fail("not_found", 404);
-    if (!actor.isPatient && !actor.perms.has("bookings.reschedule")) fail("forbidden", 403);
+    if (actor.isPatient) fail("contact_clinic_to_reschedule", 403); // changes go through the clinic team
+    if (!actor.perms.has("bookings.reschedule")) fail("forbidden", 403);
     if (b.status !== "confirmed") fail("invalid_status");
     if (b.sessionId === target.sessionId && b.visitType === target.visitType) fail("same_slot");
     const [cur] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
@@ -623,4 +623,19 @@ export async function sameDayBooking(tx: Tx | typeof db, patientId: string, date
       and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"}
       and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now())) limit 1`)) as unknown as { code: string }[];
   return rows[0]?.code ?? null;
+}
+
+/** Staff moved a booking to a cheaper slot and handed the patient the extra money: record it (already sent). */
+export async function returnDifference(actor: { id: string; perms: Set<string> }, bookingId: string, input: { amount: number; method: string; reference?: string }) {
+  if (!actor.perms.has("payments.record_manual")) fail("forbidden", 403);
+  await db.transaction(async (tx) => {
+    const b = await lockBooking(tx, bookingId);
+    const extra = b.amountPaid - b.price;
+    if (b.status !== "confirmed" || extra <= 0) fail("invalid_status");
+    if (!Number.isInteger(input.amount) || input.amount <= 0 || input.amount > extra) fail("invalid_amount");
+    await tx.insert(schema.refunds).values({ bookingId: b.id, amount: input.amount, reason: "reschedule_difference_returned", status: "sent", method: input.method, reference: input.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() });
+    await tx.update(schema.bookings).set({ amountPaid: b.amountPaid - input.amount }).where(eq(schema.bookings.id, b.id));
+    await logEvent(tx, b.id, "difference_returned", b.status, b.status, actor.id, { amount: input.amount, method: input.method });
+    await audit(actor.id, "booking.difference_returned", "booking", b.id, { amount: input.amount, method: input.method, reference: input.reference }, tx);
+  });
 }

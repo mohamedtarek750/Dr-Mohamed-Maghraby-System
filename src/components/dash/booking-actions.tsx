@@ -6,7 +6,7 @@ import { Phone, MessageCircle, FileText, X } from "lucide-react";
 import { useRun, ActionButton, Occ } from "./kit";
 import {
   confirmTransferAction, rejectTransferAction, receiptReceivedAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
-  staffCancelAction, staffRescheduleAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
+  staffCancelAction, staffRescheduleAction, returnDifferenceAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
 } from "@/app/actions/staff";
 import { CALL_STATUS } from "@/lib/status";
 import { L, cn } from "@/lib/l";
@@ -222,6 +222,22 @@ export function StaffReschedule({ bookingId, branches, past, defaultBranch }: { 
         <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim()) || (!!pick?.isOnline && !time)} onClick={() => run(() => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType as "regular" | "urgent", reason || undefined, pick!.isOnline ? { time, byPhone } : undefined), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
         <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button>
       </div>
+    </div>
+  );
+}
+
+export function ReturnDifference({ bookingId, extra }: { bookingId: string; extra: number }) {
+  const locale = useLocale(); const [m, setM] = useState("cash"); const [amt, setAmt] = useState(extra); const [ref, setRef] = useState("");
+  const { run, pending, view } = useRun();
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-2 sm:grid-cols-3">
+        <select className="input" value={m} onChange={(e) => setM(e.target.value)}>{["cash", "instapay", "vodafone_cash", "bank_transfer", "other"].map((k) => <option key={k} value={k}>{k}</option>)}</select>
+        <input type="number" className="input" min={1} max={extra} value={amt} onChange={(e) => setAmt(Number(e.target.value))} />
+        <input className="input" placeholder={L(locale, "المرجع", "Reference")} value={ref} onChange={(e) => setRef(e.target.value)} />
+      </div>
+      {view}
+      <button className="btn btn-primary btn-sm" disabled={pending || amt <= 0 || amt > extra} onClick={() => run(() => returnDifferenceAction(bookingId, { amount: amt, method: m, reference: ref || undefined }))}>{L(locale, "تم إرجاع المبلغ للمريض", "Money returned to the patient")}</button>
     </div>
   );
 }

@@ -173,6 +173,14 @@ export async function recordPaymentAction(bookingId: string, input: { method: st
   return act(async () => { const a = await staff("payments.record_manual"); await recordManualPayment(a, uuid.parse(bookingId), input); });
 }
 
+export async function returnDifferenceAction(bookingId: string, input: { amount: number; method: string; reference?: string }) {
+  return act(async () => {
+    const a = await staff("payments.record_manual");
+    const d = z.object({ amount: z.number().int().positive(), method: z.enum(["cash", "instapay", "vodafone_cash", "bank_transfer", "other"]), reference: z.string().max(120).optional() }).parse(input);
+    await B.returnDifference(a, uuid.parse(bookingId), d);
+  });
+}
+
 /* ---------- refunds ---------- */
 export async function approveRefundAction(refundId: string, amount?: number) {
   return act(async () => { const a = await staff("payments.refund"); await B.approveRefund(a, uuid.parse(refundId), amount); });

@@ -75,7 +75,7 @@ describe("patient isolation", () => {
     await expect(mockCheckoutOutcome(b.user.id, paymentId, "succeed")).rejects.toThrow("not_found");
     const t = await makeSession("mohandessin", 100);
     await mockCheckoutOutcome(a.user.id, paymentId, "succeed");
-    await expect(rescheduleBooking({ id: b.user.id, isPatient: true, perms: new Set() }, hold.id, { sessionId: t.id, visitType: "regular" })).rejects.toThrow("not_found");
+    await expect(rescheduleBooking({ id: b.user.id, isPatient: true, perms: new Set() }, hold.id, { sessionId: t.id, visitType: "regular" })).rejects.toThrow("contact_clinic_to_reschedule");
     void approveRefund;
   });
 });

@@ -36,10 +36,8 @@ async function bookingPolicyText(locale: string) {
 - في كشف العيادات: الدخول بأسبقية الحضور داخل الفترة. الاستشارة الأونلاين لها ساعة محددة يرسلها لك فريق العيادة.
 
 ## تغيير الموعد
-- يمكن تغيير الموعد حتى ${p.rescheduleCutoffHours} ساعات قبل بداية الفترة، بحد أقصى ${p.maxReschedules} مرات لكل حجز.
-- إذا كان الموعد الجديد بنفس السعر أو أقل يتم النقل مجانًا${p.refundDifference ? " ويُسترد الفرق" : " ولا يُسترد الفرق"}.
-- إذا كان الموعد الجديد أعلى سعرًا تدفع الفرق فقط.
-- بعد بداية الفترة لا يمكن تغيير الموعد.
+- لتغيير موعدك تواصل مع فريق العيادة، وسيتولى نقله لك.
+- إذا كان الموعد الجديد أعلى سعرًا تدفع الفرق، وإذا كان أقل سعرًا يتفق معك الفريق على الباقي.
 
 ## الإلغاء والاسترداد
 - يمكن الإلغاء حتى ${p.cancelCutoffHours} ساعة قبل بداية الفترة، ويُسترد ${p.refundPercent}% من المبلغ المدفوع.
@@ -56,10 +54,8 @@ async function bookingPolicyText(locale: string) {
 - Clinic visits: entry is in order of arrival within the period. Online consultations have a set time that the clinic team sends you.
 
 ## Changing your appointment
-- You can change your appointment until ${p.rescheduleCutoffHours} hours before the period starts, at most ${p.maxReschedules} times per booking.
-- Moving to a slot with the same or a lower price is free${p.refundDifference ? " and the difference is refunded" : "; the difference is not refunded"}.
-- Moving to a slot with a higher price: you pay only the difference.
-- Once the period has started the booking can no longer be moved.
+- To change your appointment, contact the clinic team and they will move it for you.
+- If the new time costs more you pay the difference; if it costs less the team arranges the remainder with you.
 
 ## Cancellation and refunds
 - You can cancel until ${p.cancelCutoffHours} hours before the period starts and get ${p.refundPercent}% of the amount paid back.
