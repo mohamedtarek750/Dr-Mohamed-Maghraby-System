@@ -80,7 +80,7 @@ export async function findPatientsAction(q: string) {
     return Promise.all(rows.map(async (p) => ({ id: p.id, fileNo: p.fileNo, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId, cameBefore: await B.cameBefore(db, p.id), noShows: await B.noShowCount(db, p.id), upcoming: await B.upcomingFor(db, p.id) })));
   });
 }
-export async function sessionsForDateAction(branchId: string, date: string, includeEnded = false) {
+export async function sessionsForDateAction(branchId: string, date: string, includeEnded = false, bookingId?: string) {
   return act(async () => {
     const a = await staff(["bookings.create_manual", "bookings.reschedule", "schedule.view"]);
     z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(date);
@@ -90,17 +90,30 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
     const [pu] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
     const [pe] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "emergency")));
     const occ = a.perms.has("bookings.view_occupancy");
+    const prices = { regular: pr?.price ?? 0, urgent: pu?.offered ? pu.price : null as number | null, emergency: pe?.offered ? pe.price : null };
+    const [brow] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
+    let paid: number | null = null;
+    if (bookingId) {
+      // moving an existing booking: show the price this patient would really pay (online tiers by residence)
+      const [bk] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, uuid.parse(bookingId)));
+      if (bk) {
+        paid = bk.amountPaid;
+        prices.regular = await B.onlineOrBranchPrice(db, branchId, "regular", bk.residenceCountry, bk.nationality).catch(() => prices.regular);
+        if (prices.urgent != null) prices.urgent = await B.onlineOrBranchPrice(db, branchId, "urgent", bk.residenceCountry, bk.nationality).catch(() => null);
+      }
+    }
     return {
-      prices: { regular: pr?.price ?? 0, urgent: pu?.offered ? pu.price : null, emergency: pe?.offered ? pe.price : null },
+      prices, paid, isOnline: !!brow?.isOnline,
       sessions: list.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime, capR: s.capacityRegular, capU: s.capacityUrgent, takenR: occ ? s.takenRegular : null, takenU: occ ? s.takenUrgent : null })),
     };
   });
 }
 
-export async function staffRescheduleAction(bookingId: string, sessionId: string, visitType: "regular" | "urgent", reason?: string) {
+export async function staffRescheduleAction(bookingId: string, sessionId: string, visitType: "regular" | "urgent", reason?: string, online?: { time?: string; byPhone?: boolean }) {
   return act(async () => {
     const a = await staff("bookings.reschedule");
-    await B.rescheduleBooking({ id: a.id, isPatient: false, perms: a.perms }, uuid.parse(bookingId), { sessionId: uuid.parse(sessionId), visitType, reason });
+    const time = online?.time ? z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).parse(online.time) : undefined;
+    await B.rescheduleBooking({ id: a.id, isPatient: false, perms: a.perms }, uuid.parse(bookingId), { sessionId: uuid.parse(sessionId), visitType, reason, appointmentTime: time, callByPhone: online?.byPhone });
   });
 }
 export async function staffCancelAction(bookingId: string, reason: string, byClinic: boolean) {

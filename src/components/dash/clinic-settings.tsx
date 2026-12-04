@@ -53,7 +53,7 @@ function Prices({ branches, prices, online, rules }: { branches: Branch[]; price
           {([["egypt", "مقيم داخل مصر (أي جنسية)", "Living in Egypt (any nationality)"], ["egyptianAbroad", "مصري مقيم خارج مصر", "Egyptian living abroad"], ["foreignAbroad", "غير مصري مقيم خارج مصر", "Non-Egyptian living abroad"],
             ["urgentEgypt", "مستعجل — داخل مصر", "Urgent — in Egypt"], ["urgentEgyptianAbroad", "مستعجل — مصري بالخارج", "Urgent — Egyptian abroad"], ["urgentForeignAbroad", "مستعجل — غير مصري بالخارج", "Urgent — non-Egyptian abroad"]] as [keyof OnlinePricing, string, string][])
             .map(([k, ar, en]) => <SettingRow key={k} label={L(locale, ar, en)} value={money(online[k], locale)} onEdit={() => setTierEdit(k)} />)}
-          {(() => { const u = get(b.id, "urgent"); return <SettingRow label={L(locale, "الاستشارة المستعجلة متاحة", "Urgent online consultations")} value={u?.offered ? L(locale, "نعم", "Yes") : L(locale, "لا", "No")} onEdit={() => setEdit({ b, vt: "urgent" })} />; })()}
+          <div className="border-b border-line py-3"><p className="text-sm text-muted">{L(locale, "الطوارئ", "Emergencies")}</p><p className="text-sm">{L(locale, "تُتفق بالهاتف خارج النظام، وتسجلها يارا من «حجز يدوي» في أي يوم ووقت بالمبلغ المتفق عليه.", "Agreed by phone outside the system; recorded by staff from Manual booking at any day and time with the agreed amount.")}</p></div>
           <SettingRow label={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} value={<span className="text-sm font-normal">{rulesSummary(rules, locale)}</span>} onEdit={() => setRulesOpen(true)} />
         </div>
       ))}
@@ -75,12 +75,11 @@ function Prices({ branches, prices, online, rules }: { branches: Branch[]; price
 }
 const TIERS: [keyof Tiers, string, string][] = [["egypt", "مقيم داخل مصر", "Living in Egypt"], ["egyptianAbroad", "مصري مقيم خارج مصر", "Egyptian abroad"], ["foreignAbroad", "غير مصري مقيم خارج مصر", "Non-Egyptian abroad"]];
 function rulesSummary(r: OnlineRules, locale: string) {
-  const rel = r.urgentReleaseHours > 0 ? L(locale, `المكان المستعجل يفتح كعادي قبل الموعد بـ ${r.urgentReleaseHours} ساعة`, `Urgent place opens as regular ${r.urgentReleaseHours}h before`) : L(locale, "المكان المستعجل لا يفتح كعادي أبدًا", "Urgent place never opens as regular");
-  return rel;
+  const all = (t: Tiers) => Object.values(t).every(Boolean);
+  return all(r.regularTiers) && all(r.urgentTiers) ? L(locale, "الجميع يحق له المكان العادي والمستعجل", "Everyone can take regular and urgent places") : L(locale, "بعض الفئات مقيدة", "Some groups are restricted");
 }
 function RulesSheet({ rules, onClose }: { rules: OnlineRules; onClose: () => void }) {
   const locale = useLocale(); const { v, setV, dirty } = useDirty(rules); const { save, pending, view } = useSave();
-  const release = v.urgentReleaseHours > 0;
   return (
     <Sheet open title={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} onClose={onClose} dirty={dirty}
       footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveOnlineRulesAction(v), onClose)} />}>
@@ -90,9 +89,6 @@ function RulesSheet({ rules, onClose }: { rules: OnlineRules; onClose: () => voi
       <p className="text-xs text-muted">{L(locale, "من لا يحق له المكان العادي يُعرض عليه المكان المستعجل مباشرة.", "Anyone not allowed the regular place is offered the urgent place directly.")}</p>
       <p className="mt-2 font-semibold">{L(locale, "من يحق له المكان المستعجل؟", "Who can take the urgent place?")}</p>
       {TIERS.map(([k, ar, en]) => <Toggle key={k} label={L(locale, ar, en)} checked={v.urgentTiers[k]} onChange={(o) => setV({ ...v, urgentTiers: { ...v.urgentTiers, [k]: o } })} />)}
-      <p className="mt-2 font-semibold">{L(locale, "لو لم يُحجز المكان المستعجل", "If the urgent place is not booked")}</p>
-      <Toggle label={L(locale, "افتحه كمكان عادي قبل الموعد بفترة", "Open it as a regular place some time before")} checked={release} onChange={(o) => setV({ ...v, urgentReleaseHours: o ? 48 : 0 })} />
-      {release && <Stepper label={L(locale, "قبل الموعد بكم ساعة", "Hours before")} value={v.urgentReleaseHours} onChange={(x) => setV({ ...v, urgentReleaseHours: x })} min={1} max={720} />}
       {view}
     </Sheet>
   );

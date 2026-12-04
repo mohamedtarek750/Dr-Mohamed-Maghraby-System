@@ -60,7 +60,7 @@ export async function priceFor(tx: Tx | typeof db, branchId: string, visitType: 
 /** Capacity right now for a visit type, applying the urgent-release rule. */
 export async function releaseHoursFor(tx: Tx | typeof db, branchId: string) {
   const [br] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
-  return br?.isOnline ? (await getSetting("onlineRules", tx as Tx)).urgentReleaseHours : (await getSetting("policy", tx as Tx)).urgentReleaseHours;
+  return br?.isOnline ? 0 /* online places are fixed: urgent never becomes regular */ : (await getSetting("policy", tx as Tx)).urgentReleaseHours;
 }
 export async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, excludeBookingId?: string) {
   const takenU = await takenSeats(tx, s.id, "urgent", excludeBookingId);
@@ -332,7 +332,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
 /* ------------------------------------------------------------------ */
 export type RescheduleResult = { kind: "moved"; booking: Booking } | { kind: "needs_payment"; booking: Booking; difference: number };
 
-export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string }): Promise<RescheduleResult> {
+export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string; appointmentTime?: string; callByPhone?: boolean }): Promise<RescheduleResult> {
   const policy = await getSetting("policy");
   let fromDate = "", fromSession = "";
   const result = await db.transaction(async (tx): Promise<RescheduleResult> => {
@@ -371,8 +371,10 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       await logEvent(tx, b.id, "reschedule_pending_payment", b.status, b.status, actor.id, { to: tgt.id, difference: diff });
       return { kind: "needs_payment", booking: u, difference: diff };
     }
+    const [tbr] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, tgt.branchId));
+    const keepTime = !actor.isPatient && tbr?.isOnline && target.appointmentTime ? { appointmentTime: target.appointmentTime, callByPhone: !!target.callByPhone } : { appointmentTime: null };
     const [u] = await tx.update(schema.bookings).set({
-      sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed ? 1 : 0),
+      ...keepTime, sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed ? 1 : 0),
       pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null, meetingLink: null, callStatus: "not_called", noShowAt: null,
     }).where(eq(schema.bookings.id, b.id)).returning();
     await logEvent(tx, b.id, "rescheduled", b.status, b.status, actor.id, { from: b.sessionId, to: tgt.id, reason: target.reason, staffDifference: !actor.isPatient ? diff : undefined });

@@ -143,14 +143,14 @@ export function StaffCancel({ bookingId }: { bookingId: string }) {
 
 type Sess = { id: string; startTime: string; endTime: string; capR: number; capU: number; takenR: number | null; takenU: number | null };
 type PickVt = "regular" | "urgent" | "emergency";
-export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: PickVt; price: number }) => void; defaultBranch?: string; allowEmergency?: boolean }) {
+export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bookingId }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: PickVt; price: number; isOnline?: boolean }) => void; defaultBranch?: string; allowEmergency?: boolean; bookingId?: string }) {
   const locale = useLocale();
   const [branchId, setBranchId] = useState(defaultBranch ?? branches[0]?.id); const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()); const [date, setDate] = useState(today);
-  const [data, setData] = useState<{ prices: { regular: number; urgent: number | null; emergency: number | null }; sessions: Sess[] } | null>(null);
+  const [data, setData] = useState<{ prices: { regular: number; urgent: number | null; emergency: number | null }; paid?: number | null; isOnline?: boolean; sessions: Sess[] } | null>(null);
   const [sel, setSel] = useState<string | null>(null); const [vt, setVt] = useState<PickVt>("regular");
   const em = vt === "emergency";
-  useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date, em).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date, em]);
-  useEffect(() => { if (sel && data) onPick({ sessionId: sel, visitType: vt, price: vt === "urgent" ? data.prices.urgent ?? 0 : vt === "emergency" ? data.prices.emergency ?? 0 : data.prices.regular }); }, [sel, vt, data, onPick]);
+  useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date, em, bookingId).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date, em, bookingId]);
+  useEffect(() => { if (sel && data) onPick({ sessionId: sel, visitType: vt, price: vt === "urgent" ? data.prices.urgent ?? 0 : vt === "emergency" ? data.prices.emergency ?? 0 : data.prices.regular, isOnline: data.isOnline }); }, [sel, vt, data, onPick]);
   const fmt = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${locale === "ar" ? (h < 12 ? "ص" : "م") : h < 12 ? "AM" : "PM"}`; };
   return (
     <div className="space-y-3">
@@ -184,21 +184,35 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency }: 
           ))}
         </div>
       )}
+      {sel && !em && data?.paid != null && (() => { const d = (vt === "urgent" ? data.prices.urgent ?? 0 : data.prices.regular) - data.paid; return (
+        <p className="rounded-xl bg-paper p-3 text-sm">{L(locale, `المدفوع: ${data.paid}`, `Paid: ${data.paid}`)} · {d > 0 ? L(locale, `فرق مطلوب: ${d}`, `Difference due: ${d}`) : d < 0 ? L(locale, `أقل من المدفوع بـ ${-d}`, `${-d} less than paid`) : L(locale, "لا فرق في السعر", "No price difference")}</p>
+      ); })()}
     </div>
   );
 }
 
 export function StaffReschedule({ bookingId, branches, past, defaultBranch }: { bookingId: string; branches: { id: string; name: string }[]; past: boolean; defaultBranch: string }) {
-  const locale = useLocale(); const [open, setOpen] = useState(false); const [pick, setPick] = useState<{ sessionId: string; visitType: PickVt } | null>(null); const [reason, setReason] = useState("");
+  const locale = useLocale(); const [open, setOpen] = useState(false); const [pick, setPick] = useState<{ sessionId: string; visitType: PickVt; isOnline?: boolean } | null>(null); const [reason, setReason] = useState("");
+  const [time, setTime] = useState(""); const [byPhone, setByPhone] = useState(false);
   const { run, pending, view } = useRun();
   if (!open) return <button className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "نقل الموعد", "Move booking")}</button>;
   return (
     <div className="space-y-3 rounded-lg border border-line p-3">
-      <SlotPicker branches={branches} defaultBranch={defaultBranch} onPick={(p) => setPick(p)} />
+      <SlotPicker branches={branches} defaultBranch={defaultBranch} bookingId={bookingId} onPick={(p) => setPick(p)} />
+      {pick?.isOnline && (
+        <div className="space-y-2 rounded-xl border border-line bg-white p-3">
+          <label className="block text-sm font-semibold">{L(locale, "الساعة الجديدة للاستشارة", "New consultation time")}<input type="time" className="input mt-1" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className={cn("btn btn-sm", !byPhone ? "btn-primary" : "btn-secondary")} onClick={() => setByPhone(false)}>{L(locale, "رابط فيديو", "Video link")}</button>
+            <button type="button" className={cn("btn btn-sm", byPhone ? "btn-primary" : "btn-secondary")} onClick={() => setByPhone(true)}>{L(locale, "مكالمة هاتفية", "Phone call")}</button>
+          </div>
+          {!byPhone && <p className="text-xs text-muted">{L(locale, "بعد النقل أضف رابط الفيديو الجديد من صفحة الحجز.", "After moving, add the new video link on the booking page.")}</p>}
+        </div>
+      )}
       {past && <input className="input" placeholder={L(locale, "سبب نقل حجز بدأت فترته (مطلوب)", "Reason for moving a started booking (required)")} value={reason} onChange={(e) => setReason(e.target.value)} />}
       {view}
       <div className="flex gap-2">
-        <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim())} onClick={() => run(() => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType as "regular" | "urgent", reason || undefined), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
+        <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim()) || (!!pick?.isOnline && !time)} onClick={() => run(() => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType as "regular" | "urgent", reason || undefined, pick!.isOnline ? { time, byPhone } : undefined), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
         <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button>
       </div>
     </div>

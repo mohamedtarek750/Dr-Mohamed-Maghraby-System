@@ -120,7 +120,7 @@ export async function branchAvailability(branchId: string, now = new Date()) {
   const urgentOffered = !!urgent?.offered;
   const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
   const onlineRules = br?.isOnline ? await getSetting("onlineRules") : null;
-  const releaseHours = onlineRules ? onlineRules.urgentReleaseHours : policy.urgentReleaseHours;
+  const releaseHours = onlineRules ? 0 : policy.urgentReleaseHours;
   const list = await sessionsWithCounts({ from, to, branchId });
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
