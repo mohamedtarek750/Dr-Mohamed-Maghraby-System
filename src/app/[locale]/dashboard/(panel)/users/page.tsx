@@ -14,6 +14,9 @@ export default async function Users({ params }: { params: Promise<{ locale: stri
   const rp = await db.select().from(schema.rolePermissions);
   const users = await db.select().from(schema.users).where(eq(schema.users.kind, "staff")).orderBy(asc(schema.users.createdAt));
   const ov = await db.select().from(schema.userPermissionOverrides);
+  const meOwner = !!roles.find((r) => r.id === v.user.roleId)?.isOwner;
+  // non-owners only see (and can hand out) permissions they hold themselves
+  const grantable = PERMISSIONS.filter(([, key]) => meOwner || v.perms.has(key));
   return (
     <div className="space-y-4">
       <div>
@@ -21,7 +24,7 @@ export default async function Users({ params }: { params: Promise<{ locale: stri
         <p className="text-sm text-muted">{L(locale, "اضغط على أي موظف لتعديل بياناته أو وظيفته.", "Tap a staff member to edit their details or role.")}</p>
       </div>
       <UsersManager canUsers={v.perms.has("users.manage")} canRoles={v.perms.has("roles.manage")} areas={AREA_NAMES}
-        perms={PERMISSIONS.map(([area, key, ar, en]) => ({ area, key, ar, en }))}
+        perms={grantable.map(([area, key, ar, en]) => ({ area, key, ar, en }))}
         roles={roles.map((r) => ({ id: r.id, nameAr: r.nameAr, nameEn: r.nameEn, isOwner: r.isOwner, isSystem: r.isSystem, perms: rp.filter((x) => x.roleId === r.id).map((x) => x.permission) }))}
         users={users.map((u) => ({ id: u.id, name: u.name, email: u.email, roleId: u.roleId, active: u.active, totp: u.totpEnabled, mustChange: u.mustChangePassword,
           overrides: ov.filter((o) => o.userId === u.id).map((o) => ({ permission: o.permission, granted: o.granted })) }))} />

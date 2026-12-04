@@ -15,9 +15,34 @@ import { notifyBooking } from "./notify";
 type Actor = { id: string; perms: Set<string> };
 const need = (a: Actor, p: Permission) => { if (!a.perms.has(p)) fail("forbidden", 403); };
 
+/* No one can hand out more than they have: only the Owner (doctor) may grant permissions they hold
+   and others don't; other managers can grant/revoke only permissions they hold themselves,
+   never touch an Owner account or their own permissions, and never assign a role above their own. */
+async function isOwner(userId: string) {
+  const [r] = await db.select({ o: schema.roles.isOwner }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(eq(schema.users.id, userId));
+  return !!r?.o;
+}
+async function guardTargetUser(a: Actor, userId: string, opts: { notSelf?: boolean } = {}) {
+  if (await isOwner(a.id)) return;
+  if (opts.notSelf && userId === a.id) fail("cannot_change_own_permissions", 403);
+  if (await isOwner(userId)) fail("forbidden", 403);
+}
+async function guardRoleAssign(a: Actor, roleId: string) {
+  if (await isOwner(a.id)) return;
+  const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, roleId));
+  if (!r || r.isOwner) fail("forbidden", 403);
+  const perms = await db.select({ p: schema.rolePermissions.permission }).from(schema.rolePermissions).where(eq(schema.rolePermissions.roleId, roleId));
+  if (perms.some((x) => !a.perms.has(x.p))) fail("role_above_yours", 403);
+}
+async function guardPermission(a: Actor, permission: string) {
+  if (await isOwner(a.id)) return;
+  if (!a.perms.has(permission)) fail("permission_not_yours", 403);
+}
+
 /* ---------------- Staff users ---------------- */
 export async function inviteStaff(a: Actor, input: { email: string; name: string; roleId: string }) {
   need(a, "users.manage");
+  await guardRoleAssign(a, input.roleId);
   const email = normalizeEmail(input.email);
   const [exists] = await db.select().from(schema.users).where(eq(schema.users.email, email));
   if (exists) fail("email_taken");
@@ -33,6 +58,11 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
   need(a, "users.manage");
   const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff")));
   if (!u) fail("not_found", 404);
+  await guardTargetUser(a, userId);
+  if (input.roleId != null && input.roleId !== u!.roleId) {
+    if (userId === a.id && !(await isOwner(a.id))) fail("cannot_change_own_permissions", 403);
+    await guardRoleAssign(a, input.roleId);
+  }
   const patch: Partial<typeof schema.users.$inferInsert> = {};
   if (input.name != null) patch.name = input.name;
   if (input.email != null) {
@@ -72,6 +102,8 @@ export async function resetStaff2fa(a: Actor, userId: string) {
 
 export async function setUserOverride(a: Actor, userId: string, permission: Permission, mode: "grant" | "revoke" | "inherit") {
   need(a, "roles.manage");
+  await guardTargetUser(a, userId, { notSelf: true });
+  await guardPermission(a, permission);
   await db.delete(schema.userPermissionOverrides).where(and(eq(schema.userPermissionOverrides.userId, userId), eq(schema.userPermissionOverrides.permission, permission)));
   if (mode !== "inherit") await db.insert(schema.userPermissionOverrides).values({ userId, permission, granted: mode === "grant" });
   await audit(a.id, "permission.user_override", "user", userId, { permission, mode });
@@ -90,6 +122,7 @@ export async function setRolePermission(a: Actor, roleId: string, permission: Pe
   const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, roleId));
   if (!r) fail("not_found", 404);
   if (r!.isOwner) fail("forbidden", 403); // Owner always has everything
+  await guardPermission(a, permission);
   if (on) await db.insert(schema.rolePermissions).values({ roleId, permission }).onConflictDoNothing();
   else await db.delete(schema.rolePermissions).where(and(eq(schema.rolePermissions.roleId, roleId), eq(schema.rolePermissions.permission, permission)));
   await audit(a.id, "permission.role_changed", "role", roleId, { permission, on });

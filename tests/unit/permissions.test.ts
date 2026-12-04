@@ -102,3 +102,25 @@ describe("schedule changes", () => {
     await closeDate(owner, { branchId: br.id, date: sess.date });
   });
 });
+
+describe("no one hands out more than they have", () => {
+  it("a manager can only grant permissions they hold and cannot touch the owner or themselves", async () => {
+    const { setUserOverride: ov, setRolePermission: rp, updateStaff: up } = await import("@/server/services/admin");
+    const owner = await staffActor("owner");
+    const yara = await staffActor("booking_staff");
+    const jana = await staffActor("confirmation_staff");
+    const [bs] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
+    const [cs] = await db.select().from(schema.roles).where(eq(schema.roles.key, "confirmation_staff"));
+    await rp(owner, bs.id, "roles.manage", true);
+    yara.perms.add("roles.manage"); yara.perms.add("users.manage");
+    await expect(ov(yara, jana.id, "reports.profit", "grant")).rejects.toThrow("permission_not_yours");
+    await expect(rp(yara, cs.id, "reports.profit", true)).rejects.toThrow("permission_not_yours");
+    await ov(yara, jana.id, "expenses.manage", "grant");
+    await expect(ov(yara, yara.id, "expenses.manage", "grant")).rejects.toThrow("cannot_change_own_permissions");
+    await expect(ov(yara, owner.id, "expenses.manage", "revoke")).rejects.toThrow("forbidden");
+    const [ownerRole] = await db.select().from(schema.roles).where(eq(schema.roles.isOwner, true));
+    await expect(up(yara, jana.id, { roleId: ownerRole.id })).rejects.toThrow();
+    await rp(owner, cs.id, "reports.profit", true);
+    await ov(owner, jana.id, "reports.profit", "grant");
+  });
+});
