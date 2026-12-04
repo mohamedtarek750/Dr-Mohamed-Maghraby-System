@@ -1,0 +1,1 @@
+ALTER TABLE "bookings" ADD COLUMN "call_by_phone" boolean DEFAULT false NOT NULL;

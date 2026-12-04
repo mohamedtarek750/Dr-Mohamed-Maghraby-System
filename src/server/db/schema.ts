@@ -211,6 +211,7 @@ export const bookings = pgTable("bookings", {
   internalNotes: text("internal_notes"),
   meetingLink: text("meeting_link"),
   appointmentTime: text("appointment_time"), // HH:MM Cairo, set by staff for online consultations
+  callByPhone: boolean("call_by_phone").notNull().default(false), // online consultation done as a phone call instead of a video link
   residenceCountry: text("residence_country"), // ISO-3166 alpha-2, online consultations
   nationality: text("nationality"), // ISO-3166 alpha-2, online consultations
   passportDocId: uuid("passport_doc_id"),

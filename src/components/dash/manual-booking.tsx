@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
 import { SlotPicker } from "./booking-actions";
+import { DatePicker } from "./date-picker";
 import { useRun } from "./kit";
 import { findPatientsAction, manualBookingAction, staffUploadAction } from "@/app/actions/staff";
 import { Field, Alert } from "../ui/form";
@@ -18,6 +19,10 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
   const [method, setMethod] = useState("instapay"); const [amount, setAmount] = useState<number | null>(null); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
   const { run, pending, view } = useRun();
+  // emergency agreed by phone: any branch (or online), any day and time, no place limit, amount as agreed
+  const todayC = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+  const [em, setEm] = useState<{ on: boolean; branchId: string; date: string; time: string }>({ on: false, branchId: branches[0]?.id ?? "", date: todayC, time: "" });
+  useEffect(() => { if (em.on) setSlot(em.time ? { sessionId: "", visitType: "emergency", price: 0 } : null); else setSlot(null); }, [em.on, em.time]);
   const onPick = useCallback((s: { sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number }) => setSlot(s), []);
   useEffect(() => {
     if (q.replace(/\D/g, "").length < 4 && q.length < 3) { setFound([]); return; }
@@ -32,7 +37,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
     let receiptFileId: string | null = null;
     if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
     return manualBookingAction({
-      sessionId: slot!.sessionId, visitType: slot!.visitType, isFollowUp: followUp,
+      ...(em.on ? { emergency: { branchId: em.branchId, date: em.date, time: em.time } } : { sessionId: slot!.sessionId }), visitType: slot!.visitType, isFollowUp: followUp,
       patient: patientId ? { id: patientId } : { fullName: np.fullName, age: np.age ? Number(np.age) : null, phone: np.phone },
       payment: saveAs === "confirmed" ? { method: method as "cash", amount: amount ?? undefined, reference: ref || undefined, receiptFileId } : null,
       saveAs, allowSameDay,
@@ -56,7 +61,19 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const patientReady = !!patientId || (np.fullName.trim().length >= 3 && np.phone.length >= 8);
   return (
     <div className="space-y-4">
-      <section className="card space-y-3 p-4"><h2 className="font-bold">1. {L(locale, "الفرع واليوم والفترة", "Branch, day and period")}</h2><SlotPicker branches={branches} onPick={onPick} /></section>
+      <section className="card space-y-3 p-4"><h2 className="font-bold">1. {L(locale, "الفرع واليوم والفترة", "Branch, day and period")}</h2>
+        <label className="flex items-start gap-2 rounded-xl border border-line bg-white p-3 text-sm">
+          <input type="checkbox" className="mt-1 accent-[#a32035]" checked={em.on} onChange={(e) => setEm({ ...em, on: e.target.checked })} />
+          <span><b>{L(locale, "حالة طوارئ", "Emergency case")}</b><span className="block text-muted">{L(locale, "اتُّفق عليها بالهاتف. بلا فترات ولا عدد: أي يوم وأي ساعة، حتى لو كان اليوم مكتملًا.", "Agreed by phone. No periods or limits: any day and time, even if the day is full.")}</span></span>
+        </label>
+        {em.on ? (
+          <div className="grid gap-2">
+            <select className="input" value={em.branchId} onChange={(e) => setEm({ ...em, branchId: e.target.value })} aria-label={L(locale, "المكان", "Where")}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+            <DatePicker value={em.date} min="2000-01-01" onChange={(d) => setEm({ ...em, date: d })} label={L(locale, "اليوم", "Day")} />
+            <label className="block text-sm">{L(locale, "الساعة", "Time")}<input type="time" className="input mt-1" value={em.time} onChange={(e) => setEm({ ...em, time: e.target.value })} /></label>
+          </div>
+        ) : <SlotPicker branches={branches} onPick={onPick} />}
+      </section>
       {slot && (
         <section className="card space-y-3 p-4">
           <h2 className="font-bold">2. {L(locale, "المريض", "Patient")}</h2>
@@ -107,7 +124,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
                 ))}
               </div>
               <Field label={L(locale, "المبلغ", "Amount")} hint={!canOverride ? L(locale, "تغيير المبلغ يحتاج صلاحية.", "Changing the amount needs a permission.") : undefined}>
-                {(id) => <input id={id} type="number" className="input" value={amount ?? ""} disabled={!canOverride} onChange={(e) => setAmount(Number(e.target.value))} />}
+                {(id) => <input id={id} type="number" className="input" value={amount ?? ""} disabled={!canOverride && !em.on} placeholder={em.on ? L(locale, "المبلغ المتفق عليه", "Agreed amount") : undefined} onChange={(e) => setAmount(Number(e.target.value))} />}
               </Field>
               <div className="grid grid-cols-2 gap-2">
                 <input className="input" placeholder={L(locale, "المرجع (اختياري)", "Reference (optional)")} value={ref} onChange={(e) => setRef(e.target.value)} />

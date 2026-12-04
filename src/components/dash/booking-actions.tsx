@@ -107,16 +107,22 @@ export function MeetingLinkEditor({ bookingId, link }: { bookingId: string; link
   );
 }
 
-export function OnlineAppointmentEditor({ bookingId, time, link }: { bookingId: string; time: string; link: string }) {
-  const locale = useLocale(); const [t, setT] = useState(time); const [v, setV] = useState(link); const { run, pending, view, ok } = useRun();
+export function OnlineAppointmentEditor({ bookingId, time, link, byPhone: phone0 = false }: { bookingId: string; time: string; link: string; byPhone?: boolean }) {
+  const locale = useLocale(); const [t, setT] = useState(time); const [v, setV] = useState(link); const [phone, setPhone] = useState(phone0); const { run, pending, view, ok } = useRun();
   return (
     <div className="space-y-2">
       <label className="block text-sm">{L(locale, "ساعة الاستشارة (بتوقيت القاهرة)", "Consultation time (Cairo time)")}
         <input type="time" className="input mt-1" value={t} onChange={(e) => setT(e.target.value)} /></label>
-      <label className="block text-sm">{L(locale, "رابط زووم", "Zoom link")}
-        <input className="input mt-1" dir="ltr" placeholder="https://zoom.us/j/…" value={v} onChange={(e) => setV(e.target.value)} /></label>
+      <div className="grid grid-cols-2 gap-1">
+        <button type="button" className={cn("btn btn-sm", !phone ? "btn-primary" : "btn-secondary")} onClick={() => setPhone(false)}>{L(locale, "رابط فيديو", "Video link")}</button>
+        <button type="button" className={cn("btn btn-sm", phone ? "btn-primary" : "btn-secondary")} onClick={() => setPhone(true)}>{L(locale, "مكالمة هاتفية", "Phone call")}</button>
+      </div>
+      {phone
+        ? <p className="rounded-xl bg-paper p-3 text-sm">{L(locale, "سيصل المريض بريد: «سيتصل بك فريق العيادة الساعة … على رقمك». في الموعد اتصلي بالمريض ثم أدخلي الدكتور في المكالمة.", "The patient gets an email: “the clinic will call you at … on your number”. At that time call the patient and add the doctor to the call.")}</p>
+        : <label className="block text-sm">{L(locale, "رابط زووم", "Zoom link")}
+        <input className="input mt-1" dir="ltr" placeholder="https://zoom.us/j/…" value={v} onChange={(e) => setV(e.target.value)} /></label>}
       {view}{ok && <p className="text-xs text-ok">{L(locale, "تم الحفظ وإرسال الموعد للمريض بالبريد.", "Saved and emailed to the patient.")}</p>}
-      <button className="btn btn-primary btn-sm" disabled={pending || !t} onClick={() => run(() => setOnlineAppointmentAction(bookingId, t, v))}>{L(locale, "حفظ وإرسال للمريض", "Save and send to patient")}</button>
+      <button className="btn btn-primary btn-sm" disabled={pending || !t} onClick={() => run(() => setOnlineAppointmentAction(bookingId, t, phone ? "" : v, phone))}>{L(locale, "حفظ وإرسال للمريض", "Save and send to patient")}</button>
     </div>
   );
 }

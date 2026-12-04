@@ -333,3 +333,21 @@ function CapacitySheet({ branchId, isOnline, urgentOffered, onClose }: { branchI
     </Sheet>
   );
 }
+
+/** Online: from this time on the day itself, regular booking closes and that day's free places are offered as urgent only. */
+export function OnlineCutoff({ value }: { value: string }) {
+  const locale = useLocale(); const [on, setOn] = useState(!!value); const [t, setT] = useState(value || "15:00");
+  const { save, pending, view } = useSave();
+  return (
+    <section className="card space-y-3 p-4 sm:p-5">
+      <div>
+        <h2 className="text-lg font-bold">{L(locale, "آخر موعد لحجز الأونلاين العادي في نفس اليوم", "Last time for same-day regular online booking")}</h2>
+        <p className="text-sm text-muted">{L(locale, "بعد هذه الساعة يُقفل الحجز العادي لأونلاين اليوم، وأي مكان متبقٍ اليوم يظهر للمرضى «متاح اليوم كمستعجل فقط» بسعر المستعجل. الأيام القادمة لا تتأثر.", "After this time, regular booking for today's online consultations closes and any place left today is shown as “available today as urgent only” at the urgent price. Later days are not affected.")}</p>
+      </div>
+      <Toggle label={L(locale, "تفعيل", "Turn on")} checked={on} onChange={setOn} />
+      {on && <TimeSelect label={L(locale, "الساعة (بتوقيت القاهرة)", "Time (Cairo)")} value={t} onChange={setT} />}
+      {view}
+      <button type="button" className="btn btn-primary btn-sm" disabled={pending || (on === !!value && (!on || t === value))} onClick={() => save(() => S.saveOnlineCutoffAction(on ? t : ""), undefined, L(locale, "تم الحفظ", "Saved"))}>{L(locale, "حفظ", "Save")}</button>
+    </section>
+  );
+}

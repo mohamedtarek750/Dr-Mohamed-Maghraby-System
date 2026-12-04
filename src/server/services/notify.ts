@@ -36,7 +36,7 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
   if (!u?.email && row.p.accountId) [u] = await db.select().from(schema.users).where(eq(schema.users.id, row.p.accountId));
   if (!u?.email) return;
   const { b, s, br } = row;
-  const [sa, se] = SUBJECTS[kind];
+  const [sa, se] = kind === "meeting_link" && row.b.callByPhone ? ["موعد مكالمتك مع الطبيب", "Your call with the doctor"] : SUBJECTS[kind];
   const lines = (l: "ar" | "en") => {
     const name = l === "ar" ? br.nameAr : br.nameEn;
     const when = `${fmtDate(s.date, l)} — ${whenLabel(l, br, s, b)}`;
@@ -51,8 +51,14 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
       if (br.mapUrl) out.push((l === "ar" ? "الخريطة: " : "Map: ") + br.mapUrl);
     }
     if ((kind === "confirmed" || kind === "meeting_link" || kind === "reminder") && br.isOnline && b.status === "confirmed") {
-      const link = b.meetingLink || s.meetingLink;
-      if (link) out.push((l === "ar" ? "رابط الجلسة: " : "Session link: ") + link);
+      if (b.callByPhone) {
+        const t = b.appointmentTime ? fmtTime12(b.appointmentTime, l) : "";
+        out.push(l === "ar" ? `الاستشارة مكالمة هاتفية: سيتصل بك فريق العيادة الساعة ${t} بتوقيت القاهرة على رقمك ${row.p.phone}، ثم ينضم الطبيب إلى المكالمة. من فضلك كن متاحًا على هذا الرقم في الموعد.`
+          : `The consultation is a phone call: the clinic team will call you at ${t} Cairo time on ${row.p.phone}, then the doctor joins the call. Please be available on that number.`);
+      } else {
+        const link = b.meetingLink || s.meetingLink;
+        if (link) out.push((l === "ar" ? "رابط الجلسة: " : "Session link: ") + link);
+      }
     }
     if (kind === "no_seat_refund") {
       out.unshift(l === "ar"

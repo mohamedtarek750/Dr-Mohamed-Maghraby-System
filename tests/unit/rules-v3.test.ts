@@ -186,7 +186,7 @@ describe("gap fixes: unpaid transfer limits and same-day duplicates", () => {
 });
 
 describe("online rules and emergencies", () => {
-  it("emergencies are phone-only (neither the site nor staff can book them); online prices are settings", async () => {
+  it("patients cannot book emergencies on the site; online prices are settings", async () => {
     const { createPatientHold: hold, createManualBooking: manual } = await import("@/server/services/bookings");
     const { makePatient: mk, makeSession: ms, staffActor: sa, CONSENTS: C } = await import("./helpers");
     const { getSetting: gs } = await import("@/server/services/settings");
@@ -197,7 +197,35 @@ describe("online rules and emergencies", () => {
     const yara = await sa("booking_staff");
     const a = await mk();
     await manual(yara, { sessionId: s.id, visitType: "regular", patientId: a.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
-    // emergencies are handled by phone only and never recorded in the system
-    await expect(manual(yara, { sessionId: s.id, visitType: "emergency", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("emergency_by_phone");
+    // an emergency is never attached to a normal period (staff record it with its own day and time)
+    await expect(manual(yara, { sessionId: s.id, visitType: "emergency", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("invalid_input");
+  });
+});
+
+describe("online same-day cut-off, emergencies and phone consultations", () => {
+  it("after the cut-off today's free online places are urgent only", async () => {
+    const { effectiveCapacity: ec } = await import("@/server/services/schedule");
+    const s = { startsAt: new Date(Date.now() + 5 * 3600_000), capacityRegular: 1, capacityUrgent: 1 };
+    expect(ec(s, 0, 0, new Date(), { from: new Date(Date.now() - 60_000), takenRegular: 0 })).toMatchObject({ regular: 0, urgent: 2 });
+    expect(ec(s, 0, 0, new Date(), { from: new Date(Date.now() + 60_000), takenRegular: 0 })).toMatchObject({ regular: 1, urgent: 1 });
+  });
+
+  it("booking staff record an emergency at any time with no place limit and the agreed amount", async () => {
+    const { createManualBooking: manual, emergencySession } = await import("@/server/services/bookings");
+    const { sessionsWithCounts } = await import("@/server/services/schedule");
+    const { makePatient: mk, staffActor: sa, branch: br } = await import("./helpers");
+    const yara = await sa("booking_staff");
+    const b = await br("mohandessin");
+    const { cairoDate } = await import("@/server/lib/time");
+    const day = cairoDate();
+    const sid = await emergencySession(b.id, day);
+    expect(await emergencySession(b.id, day)).toBe(sid);
+    const p = await mk();
+    const e = await manual(yara, { sessionId: sid, visitType: "emergency", emergencyTime: "03:15", patientId: p.patient.id, payment: { method: "instapay", amount: 4000 }, saveAs: "confirmed" });
+    expect(e).toMatchObject({ price: 4000, amountPaid: 4000, appointmentTime: "03:15", status: "confirmed" });
+    const q = await mk();
+    await manual(yara, { sessionId: sid, visitType: "emergency", emergencyTime: "03:20", patientId: q.patient.id, payment: { method: "cash", amount: 5000 }, saveAs: "confirmed" });
+    // the holder row never shows up as a period
+    expect((await sessionsWithCounts({ from: day, to: day })).some((x) => x.id === sid)).toBe(false);
   });
 });

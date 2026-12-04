@@ -29,6 +29,9 @@ export type OnlineRules = {
   urgentReleaseHours: number;
   /** who may take the regular place / the urgent place */
   regularTiers: Tiers; urgentTiers: Tiers;
+  /** "HH:MM" Cairo, or "" = off. From this time on the day itself, regular online booking for that day closes
+   *  and every free place that day is offered as urgent only. */
+  sameDayUrgentFrom: string;
 };
 
 export const DEFAULTS = {
@@ -54,7 +57,7 @@ export const DEFAULTS = {
   } as Identity,
   transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59" } as Transfer,
   onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } as OnlinePricing,
-  onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true } } as OnlineRules,
+  onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "" } as OnlineRules,
 };
 type Defaults = typeof DEFAULTS;
 export type SettingKey = keyof Defaults;

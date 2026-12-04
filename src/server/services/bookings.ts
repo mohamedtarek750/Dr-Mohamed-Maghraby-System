@@ -3,7 +3,7 @@ import { db, schema, type Tx } from "../db";
 import { bookingCode } from "../lib/crypto";
 import { fail, ServiceError } from "../lib/errors";
 import { audit, rateLimit } from "../lib/audit";
-import { expiryWithinHours, cairoTime, cairoDate } from "../lib/time";
+import { expiryWithinHours, cairoTime, cairoDate, cairoToUtc } from "../lib/time";
 
 /** Is `at` inside a daily Cairo-time window like 12:00–23:59? */
 export function insideWindow(at: Date, open: string, close: string) {
@@ -64,7 +64,10 @@ export async function releaseHoursFor(tx: Tx | typeof db, branchId: string) {
 }
 export async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, excludeBookingId?: string) {
   const takenU = await takenSeats(tx, s.id, "urgent", excludeBookingId);
-  const cap = effectiveCapacity(s, takenU, await releaseHoursFor(tx, s.branchId));
+  const [br] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s.branchId));
+  const cutoff = br?.isOnline ? (await getSetting("onlineRules", tx)).sameDayUrgentFrom : "";
+  const urgentOnly = cutoff ? { from: cairoToUtc(s.date, cutoff), takenRegular: await takenSeats(tx, s.id, "regular", excludeBookingId) } : undefined;
+  const cap = effectiveCapacity(s, takenU, await releaseHoursFor(tx, s.branchId), new Date(), urgentOnly);
   return vt === "urgent" ? cap.urgent : cap.regular;
 }
 
@@ -275,39 +278,40 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
   sessionId: string; visitType: VisitType; patientId: string; isFollowUp?: boolean;
   payment: { method: string; amount?: number; reference?: string; receiptFileId?: string | null } | null;
   saveAs: "confirmed" | "awaiting_transfer"; notes?: string; allowSameDay?: boolean;
+  /** emergency agreed by phone: any time, no place limit; the amount is what was agreed */
+  emergencyTime?: string;
 }) {
   if (!actor.perms.has("bookings.create_manual")) fail("forbidden", 403);
   const policy = await getSetting("policy");
   const contact = await getSetting("contact");
   const result = await db.transaction(async (tx) => {
     const s = await lockSession(tx, input.sessionId);
-    if (input.visitType === "emergency") fail("emergency_by_phone"); // emergencies are handled by phone only, outside the system
-    const emergency = false as boolean;
+    const emergency = input.visitType === "emergency";
+    if (emergency && s.status !== "emergency") fail("invalid_input");
     // emergencies are agreed by phone and only recorded here: no place limit, and today's finished periods are allowed
     if (!emergency && s.status !== "open") fail("period_closed");
     if (!emergency && s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
-    if (emergency && s.date < cairoDate()) fail("period_closed");
-    const price = await priceFor(tx, s.branchId, input.visitType);
+    const price = emergency ? (input.payment?.amount ?? 0) : await priceFor(tx, s.branchId, input.visitType);
     const { full } = emergency ? { full: false } : await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
     if (!input.allowSameDay && !emergency) { const dup = await sameDayBooking(tx, patient!.id, s.date); if (dup) fail("already_booked_that_day", 409, { code: dup }); }
     let amount = price;
-    if (input.payment?.amount != null && input.payment.amount !== price) {
+    if (!emergency && input.payment?.amount != null && input.payment.amount !== price) {
       if (!actor.perms.has("payments.override_amount")) fail("forbidden_override_amount", 403);
       amount = input.payment.amount;
     }
     const confirmed = input.saveAs === "confirmed";
     if (confirmed && !input.payment) fail("payment_required");
     if (confirmed && !actor.perms.has("payments.record_manual")) fail("forbidden", 403);
-    const closesAt = s.startsAt;
+    const closesAt = emergency ? s.endsAt : s.startsAt;
     const [b] = await tx.insert(schema.bookings).values({
       code: bookingCode(), sessionId: s.id, visitType: input.visitType, patientId: patient!.id, accountId: patient!.accountId,
       status: confirmed ? "confirmed" : "awaiting_transfer",
       holdExpiresAt: confirmed ? null : expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt),
       holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff",
       isFollowUp: !!input.isFollowUp || (await cameBefore(tx, patient.id)), createdBy: actor.id, confirmedAt: confirmed ? new Date() : null, overbooked: full,
-      internalNotes: input.notes || null,
+      internalNotes: input.notes || null, appointmentTime: emergency ? input.emergencyTime ?? null : null,
     }).returning();
     if (confirmed && input.payment) {
       await tx.insert(schema.payments).values({
@@ -591,6 +595,17 @@ export async function receiptReceived(actorId: string | null, bookingId: string)
 }
 
 /** Does this patient (same file or same phone) already hold or have a booking on that date? */
+/** Emergencies have no periods: each branch/day gets one hidden holder row (never shown to patients or in schedules). */
+export async function emergencySession(branchId: string, date: string) {
+  const [br] = await db.select().from(schema.branches).where(eq(schema.branches.id, branchId));
+  if (!br) fail("not_found", 404);
+  await db.insert(schema.sessions).values({ branchId, date, startTime: "00:00", endTime: "23:59", startsAt: cairoToUtc(date, "00:00"), endsAt: cairoToUtc(date, "23:59"),
+    capacityRegular: 0, capacityUrgent: 0, status: "emergency" }).onConflictDoNothing();
+  const [s] = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, branchId), eq(schema.sessions.date, date), eq(schema.sessions.startTime, "00:00")));
+  if (!s || s.status !== "emergency") fail("invalid_input");
+  return s!.id;
+}
+
 /** Upcoming bookings of this patient (same record or same phone), so staff do not book them twice on another day. */
 export async function upcomingFor(tx: Tx | typeof db, patientId: string) {
   return (await tx.execute(sql`select b.id, b.code, s.date, s.start_time, br.name_ar, br.name_en, b.status from bookings b

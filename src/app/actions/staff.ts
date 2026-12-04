@@ -49,7 +49,8 @@ export async function reviveAction(bookingId: string) {
 }
 
 const ManualInput = z.object({
-  sessionId: uuid, visitType: z.enum(["regular", "urgent", "emergency"]), isFollowUp: z.boolean().optional(), allowSameDay: z.boolean().optional(),
+  sessionId: uuid.optional(), emergency: z.object({ branchId: uuid, date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }).optional(),
+  visitType: z.enum(["regular", "urgent", "emergency"]), isFollowUp: z.boolean().optional(), allowSameDay: z.boolean().optional(),
   patient: z.union([z.object({ id: uuid }), z.object({ fullName: z.string().trim().min(3).max(150), age: z.coerce.number().int().min(0).max(120).nullable(), phone: z.string().max(30) })]),
   payment: z.object({ method: z.enum(["instapay", "vodafone_cash", "cash", "bank_transfer", "other"]), amount: z.coerce.number().int().min(0).optional(), reference: z.string().max(120).optional(), receiptFileId: uuid.nullable().optional() }).nullable(),
   saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(),
@@ -64,7 +65,11 @@ export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
       if (!a.perms.has("patients.create")) fail("forbidden", 403);
       patientId = (await createProfile({ accountId: null, fullName: d.patient.fullName, age: d.patient.age, phone: d.patient.phone, createdBy: a.id })).id;
     }
-    const b = await B.createManualBooking(a, { sessionId: d.sessionId, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay });
+    const em = d.visitType === "emergency" ? d.emergency : undefined;
+    if (d.visitType === "emergency" && !em) fail("invalid_input");
+    if (d.visitType !== "emergency" && !d.sessionId) fail("invalid_input");
+    const sessionId = em ? await B.emergencySession(em.branchId, em.date) : d.sessionId!;
+    const b = await B.createManualBooking(a, { sessionId, emergencyTime: em?.time, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay });
     return { id: b.id, code: b.code };
   });
 }
@@ -132,13 +137,13 @@ export async function setMeetingLinkAction(bookingId: string, link: string) {
   });
 }
 /** Online consultations have no fixed hours: booking staff set the exact time (and the Zoom link) per booking. */
-export async function setOnlineAppointmentAction(bookingId: string, time: string, link: string) {
+export async function setOnlineAppointmentAction(bookingId: string, time: string, link: string, byPhone = false) {
   return act(async () => {
     const a = await staff("bookings.set_meeting_link");
     const t = time ? z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).parse(time) : null;
     const url = link ? z.string().url().max(500).parse(link) : null;
-    await db.update(schema.bookings).set({ appointmentTime: t, meetingLink: url }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
-    await db.insert(schema.bookingEvents).values({ bookingId, type: "online_appointment_set", data: { time: t, link: !!url }, actorId: a.id });
+    await db.update(schema.bookings).set({ appointmentTime: t, meetingLink: byPhone ? null : url, callByPhone: !!byPhone }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
+    await db.insert(schema.bookingEvents).values({ bookingId, type: "online_appointment_set", data: { time: t, link: !!url, byPhone: !!byPhone }, actorId: a.id });
     await audit(a.id, "booking.online_appointment", "booking", bookingId, { time: t });
     if (t) await notifyBooking(bookingId, "meeting_link");
   });
@@ -327,7 +332,18 @@ export async function saveOnlineRulesAction(v: typeof DEFAULTS.onlineRules) {
   return act(async () => {
     const a = await staff("prices.manage");
     const t = z.object({ egypt: z.boolean(), egyptianAbroad: z.boolean(), foreignAbroad: z.boolean() });
-    await A.saveSetting(a, "onlineRules", z.object({ urgentReleaseHours: z.number().int().min(0).max(24 * 30), regularTiers: t, urgentTiers: t }).parse(v));
+    await A.saveSetting(a, "onlineRules", z.object({ urgentReleaseHours: z.number().int().min(0).max(24 * 30), regularTiers: t, urgentTiers: t, sameDayUrgentFrom: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/).default("") }).parse(v));
+  });
+}
+/** The doctor or booking staff set the time after which today's online places are offered as urgent only. */
+export async function saveOnlineCutoffAction(time: string) {
+  return act(async () => {
+    const a = await staff(["schedule.manage", "bookings.set_meeting_link"]);
+    const t = z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/).parse(time);
+    const { getSetting } = await import("@/server/services/settings");
+    const cur = await getSetting("onlineRules");
+    await db.insert(schema.settings).values({ key: "onlineRules", value: { ...cur, sameDayUrgentFrom: t } }).onConflictDoUpdate({ target: schema.settings.key, set: { value: { ...cur, sameDayUrgentFrom: t } } });
+    await audit(a.id, "settings.online_cutoff", "setting", null, { time: t });
   });
 }
 export async function saveIdentityAction(v: typeof DEFAULTS.identity) {

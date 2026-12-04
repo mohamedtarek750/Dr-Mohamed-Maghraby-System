@@ -89,15 +89,20 @@ export async function sessionsWithCounts(where: { from: string; to: string; bran
  * Effective capacity at a moment. Urgent places are sold until `releaseHours` before the period;
  * after that any unsold urgent place becomes a regular place and no more urgent bookings are taken.
  */
-export function effectiveCapacity(s: { startsAt: Date; capacityRegular: number; capacityUrgent: number }, takenUrgent: number, releaseHours: number, now = new Date()) {
+export function effectiveCapacity(s: { startsAt: Date; capacityRegular: number; capacityUrgent: number }, takenUrgent: number, releaseHours: number, now = new Date(), urgentOnly?: { from: Date | null; takenRegular: number }) {
+  // online, same day after the cut-off time: no more regular bookings; every free place is sold as urgent
+  if (urgentOnly?.from && now >= urgentOnly.from) {
+    const total = s.capacityRegular + s.capacityUrgent;
+    return { regular: urgentOnly.takenRegular, urgent: Math.max(0, total - urgentOnly.takenRegular), released: false };
+  }
   const released = s.startsAt.getTime() - releaseHours * 3600_000 <= now.getTime();
   if (!released) return { regular: s.capacityRegular, urgent: s.capacityUrgent, released };
   return { regular: s.capacityRegular + Math.max(0, s.capacityUrgent - takenUrgent), urgent: 0, released };
 }
 
-export function periodState(s: SessionWithCounts, closeBeforeMin: number, urgentOffered: boolean, now = new Date(), releaseHours = 48): PeriodState {
+export function periodState(s: SessionWithCounts, closeBeforeMin: number, urgentOffered: boolean, now = new Date(), releaseHours = 48, urgentOnlyFrom: Date | null = null): PeriodState {
   if (s.startsAt.getTime() - closeBeforeMin * 60_000 <= now.getTime()) return "closed";
-  const cap = effectiveCapacity(s, s.takenUrgent, urgentOffered ? releaseHours : 0, now);
+  const cap = effectiveCapacity(s, s.takenUrgent, urgentOffered ? releaseHours : 0, now, urgentOffered ? { from: urgentOnlyFrom, takenRegular: s.takenRegular } : undefined);
   const reg = s.takenRegular < cap.regular;
   const urg = urgentOffered && s.takenUrgent < cap.urgent;
   if (reg) return "available";
@@ -114,12 +119,13 @@ export async function branchAvailability(branchId: string, now = new Date()) {
   const [urgent] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
   const urgentOffered = !!urgent?.offered;
   const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
-  const releaseHours = br?.isOnline ? (await getSetting("onlineRules")).urgentReleaseHours : policy.urgentReleaseHours;
+  const onlineRules = br?.isOnline ? await getSetting("onlineRules") : null;
+  const releaseHours = onlineRules ? onlineRules.urgentReleaseHours : policy.urgentReleaseHours;
   const list = await sessionsWithCounts({ from, to, branchId });
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
   for (const s of list) {
-    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours);
+    const st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours, onlineRules?.sameDayUrgentFrom ? cairoToUtc(s.date, onlineRules.sameDayUrgentFrom) : null);
     days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
   }
   for (const d of Object.values(days)) {

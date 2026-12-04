@@ -173,7 +173,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
             <p className="text-ink-soft">{dayLabel(date, locale, { weekday: "long", day: "numeric", month: "long" })}</p>
             {days[date]?.periods.map((p) => {
               const disabled = p.state === "full" || p.state === "closed";
-              const label = p.state === "available" ? L(locale, "متاح", "Available") : p.state === "urgent_only" ? L(locale, "الكشف العادي مكتمل — المستعجل متاح", "Regular full — urgent available") : p.state === "closed" ? L(locale, "الحجز مغلق", "Booking closed") : L(locale, "مكتمل", "Full");
+              const label = p.state === "available" ? L(locale, "متاح", "Available") : p.state === "urgent_only" ? (branch?.isOnline && date === new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()) ? L(locale, "متاح اليوم كمستعجل فقط", "Available today as urgent only") : L(locale, "الكشف العادي مكتمل — المستعجل متاح", "Regular full — urgent available")) : p.state === "closed" ? L(locale, "الحجز مغلق", "Booking closed") : L(locale, "مكتمل", "Full");
               return (
                 <button key={p.id} type="button" disabled={disabled}
                   onClick={() => { setPeriod(p); if (p.state === "urgent_only") { setVisitType("urgent"); setFullHint(p); } else { setVisitType("regular"); setFullHint(null); } }}
