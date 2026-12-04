@@ -83,6 +83,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
         )}
         {br.isOnline && has("bookings.set_meeting_link") && (
           <Section title={L(locale, "موعد الاستشارة الأونلاين", "Online consultation time")}>
+            {b.callByPhone && <p className="mb-2 rounded-xl bg-blush p-3 text-sm font-semibold text-crimson">{L(locale, "📞 هذا المريض ستتصل به العيادة هاتفيًا", "📞 The clinic will call this patient by phone")}{b.appointmentTime ? L(locale, ` الساعة ${fmtTime12(b.appointmentTime, locale)}`, ` at ${fmtTime12(b.appointmentTime, locale)}`) : ""}{has("patients.view_contact") && <span className="block" dir="ltr">{p.phone}</span>}</p>}
             <p className="mb-2 text-xs text-muted">{L(locale, "الاستشارة الأونلاين بدون مواعيد ثابتة: حدّد الساعة بالتنسيق مع الدكتور والمريض. يظهر الرابط للمريض فقط بعد تأكيد الحجز.", "Online consultations have no fixed hours: set the time with the doctor and the patient. The link is shown to the patient only once the booking is confirmed.")}</p>
             <OnlineAppointmentEditor bookingId={b.id} time={b.appointmentTime ?? ""} link={b.meetingLink ?? s.meetingLink ?? ""} byPhone={b.callByPhone} />
           </Section>

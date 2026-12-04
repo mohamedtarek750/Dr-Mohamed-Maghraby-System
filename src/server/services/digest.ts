@@ -102,3 +102,24 @@ export async function alertUnscheduledOnline(tomorrow: string) {
   }
   return n;
 }
+
+/** Morning of the session day: tell staff which online patients are to be called by phone, with their numbers. */
+export async function alertPhoneCalls(today: string) {
+  const rows = (await db.execute(sql`
+    select b.code, b.appointment_time, p.full_name, p.phone from bookings b join sessions s on s.id = b.session_id
+    join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
+    where br.is_online and b.status = 'confirmed' and b.call_by_phone and s.date = ${today}
+    order by b.appointment_time nulls last`)) as unknown as { code: string; appointment_time: string | null; full_name: string; phone: string }[];
+  if (!rows.length) return 0;
+  const { permissionsOf } = await import("../auth/core");
+  const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
+  const text = `استشارات اليوم بمكالمة هاتفية (لا يوجد رابط فيديو، العيادة هي التي تتصل بالمريض):\n\n${rows.map((r) => `• ${r.appointment_time ? t12(r.appointment_time) : "بدون ساعة"} — ${r.full_name} — ${r.phone} (${r.code})`).join("\n")}\n\nالتفاصيل: ${env.appUrl()}/dashboard/bookings`;
+  let n = 0;
+  for (const u of staff) {
+    const perms = await permissionsOf(u);
+    if (!perms.has("bookings.set_meeting_link") || !perms.has("patients.view_contact")) continue;
+    await sendEmail({ to: u.email, subject: `تنبيه: ${rows.length} مريض سنتصل به هاتفيًا اليوم`, text });
+    n++;
+  }
+  return n;
+}
