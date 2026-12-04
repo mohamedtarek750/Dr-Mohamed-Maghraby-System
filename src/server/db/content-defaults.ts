@@ -15,14 +15,14 @@ export const CONTENT_DEFAULTS: Record<string, { ar: string; en: string }> = {
 يحرص الدكتور على نشر محتوى توعوي مبسّط عن الصحة النفسية وأمراض المخ والأعصاب على فيسبوك وإنستجرام ويوتيوب وتيك توك، ليساعد الناس على فهم ما يمرّون به ومتى يحتاجون إلى استشارة طبيب.
 
 ## كيف تحجز
-اختر العيادة الأقرب لك أو الاستشارة الأونلاين، ثم اختر اليوم والفترة المناسبين وادفع أونلاين أو بالتحويل. الدخول بأسبقية الحضور داخل الفترة المحجوزة.`,
+اختر العيادة الأقرب لك أو الاستشارة الأونلاين، ثم اختر اليوم والفترة المناسبين وادفع أونلاين أو بالتحويل. في العيادات الدخول بأسبقية الحضور داخل الفترة المحجوزة.`,
     en: `Dr. Mohamed Maghraby is a neuropsychiatrist. He sees patients at his clinics in Mohandessin (Gameat El Dowal) and the Fifth Settlement (CMC), and offers online consultations on Zoom for patients inside and outside Egypt.
 
 ## Mental and neurological health awareness
 The doctor shares simple awareness content about mental health and neurological conditions on Facebook, Instagram, YouTube and TikTok, to help people understand what they are going through and when to see a doctor.
 
 ## How to book
-Choose the clinic nearest to you or the online consultation, pick a day and period, then pay online or by transfer. Entry is in order of arrival within the booked period.`,
+Choose the clinic nearest to you or the online consultation, pick a day and period, then pay online or by transfer. At the clinics, entry is in order of arrival within the booked period.`,
   },
   "faq": {
     ar: [
@@ -42,7 +42,7 @@ Choose the clinic nearest to you or the online consultation, pick a day and peri
       "ج: اختر «تحويل إنستاباي أو فودافون كاش» في خطوة الدفع، حوّل المبلغ الظاهر على الرقم المعروض، ثم أرسل صورة التحويل على واتساب أو ارفعها في الموقع. يتأكد الحجز بعد مراجعة التحويل.",
       "",
       "س: هل الدخول بالدور؟",
-      "ج: نعم، الدخول بأسبقية الحضور داخل الفترة المحجوزة.",
+      "ج: في العيادات نعم، الدخول بأسبقية الحضور داخل الفترة المحجوزة. أما الاستشارة الأونلاين فلها ساعة محددة يرسلها لك فريق العيادة.",
     ].join("\n"),
     en: [
       "Q: How do I book an appointment?",
@@ -61,7 +61,7 @@ Choose the clinic nearest to you or the online consultation, pick a day and peri
       "A: Choose “InstaPay or Vodafone Cash transfer” at the payment step, transfer the amount shown to the number shown, then send the transfer screenshot on WhatsApp or upload it on the site. The booking is confirmed once the transfer is checked.",
       "",
       "Q: Is entry in order of arrival?",
-      "A: Yes. Entry is in order of arrival within the booked period.",
+      "A: At the clinics, yes: entry is in order of arrival within the booked period. Online consultations get a set time from the clinic team.",
     ].join("\n"),
   },
   "legal.privacy": {

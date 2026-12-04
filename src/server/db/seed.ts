@@ -229,6 +229,17 @@ export async function seed() {
       await db.insert(schema.settings).values({ key: "migration_rules_v4", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
+  // one time: "order of arrival" applies to clinic visits only, not online consultations
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_arrival_v1"));
+    if (!mark) {
+      await db.execute(sql`update content_blocks set ar = replace(ar, ${"ج: نعم، الدخول بأسبقية الحضور داخل الفترة المحجوزة."}, ${"ج: في العيادات نعم، الدخول بأسبقية الحضور داخل الفترة المحجوزة. أما الاستشارة الأونلاين فلها ساعة محددة يرسلها لك فريق العيادة."})`);
+      await db.execute(sql`update content_blocks set ar = replace(ar, ${"وادفع أونلاين أو بالتحويل. الدخول بأسبقية الحضور داخل الفترة المحجوزة."}, ${"وادفع أونلاين أو بالتحويل. في العيادات الدخول بأسبقية الحضور داخل الفترة المحجوزة."})`);
+      await db.execute(sql`update content_blocks set en = replace(en, ${"A: Yes. Entry is in order of arrival within the booked period."}, ${"A: At the clinics, yes: entry is in order of arrival within the booked period. Online consultations get a set time from the clinic team."})`);
+      await db.execute(sql`update content_blocks set en = replace(en, ${"then pay online or by transfer. Entry is in order of arrival within the booked period."}, ${"then pay online or by transfer. At the clinics, entry is in order of arrival within the booked period."})`);
+      await db.insert(schema.settings).values({ key: "migration_arrival_v1", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
   // add social links to an existing identity row (keeps any value the doctor already edited)
   {
     const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "identity"));

@@ -33,7 +33,7 @@ async function bookingPolicyText(locale: string) {
 - الكشف المستعجل متاح بعد اكتمال الكشف العادي، وحتى قبل الموعد بـ ${p.urgentReleaseHours} ساعة.
 - حجوزات الطوارئ لا تتم من الموقع، بل بالاتصال أو واتساب على ${c.contact.emergency}.
 - مسموح بحجز واحد غير مدفوع لكل حساب في نفس الوقت.
-- الدخول بأسبقية الحضور داخل الفترة.
+- في كشف العيادات: الدخول بأسبقية الحضور داخل الفترة. الاستشارة الأونلاين لها ساعة محددة يرسلها لك فريق العيادة.
 
 ## تغيير الموعد
 - يمكن تغيير الموعد حتى ${p.rescheduleCutoffHours} ساعات قبل بداية الفترة، بحد أقصى ${p.maxReschedules} مرات لكل حجز.
@@ -53,7 +53,7 @@ async function bookingPolicyText(locale: string) {
 - Urgent visits open once regular places are full, until ${p.urgentReleaseHours} hours before the appointment.
 - Emergency appointments are not booked on the site: call or WhatsApp ${c.contact.emergency}.
 - One unpaid booking per account at a time.
-- Entry is in order of arrival within the period.
+- Clinic visits: entry is in order of arrival within the period. Online consultations have a set time that the clinic team sends you.
 
 ## Changing your appointment
 - You can change your appointment until ${p.rescheduleCutoffHours} hours before the period starts, at most ${p.maxReschedules} times per booking.

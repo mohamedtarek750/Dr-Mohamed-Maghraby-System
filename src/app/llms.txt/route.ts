@@ -19,7 +19,7 @@ export async function GET() {
     "## How to book",
     `- Online: ${base}/en/book — choose a clinic, day, period and visit type, then pay by card, mobile wallet or InstaPay / Vodafone Cash transfer.`,
     `- Phone / WhatsApp: ${c.contact.numbers.join(", ")} (every day ${c.contact.open}–${c.contact.close}, Cairo time).`,
-    "- Entry is in order of arrival within the booked period.",
+    "- Clinic visits: entry is in order of arrival within the booked period. Online consultations get a set time from the clinic.",
     "",
     "## Key pages",
     `- [Payment methods](${base}/en/prices)`,

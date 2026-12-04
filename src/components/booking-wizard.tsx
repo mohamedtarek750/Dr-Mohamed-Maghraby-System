@@ -226,7 +226,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
               ].map(([k, v]) => <div key={k} className="flex justify-between gap-4 px-4 py-3"><dt className="text-muted">{k}</dt><dd className="text-end font-semibold">{v}</dd></div>)}
             </dl>
             <Alert kind="info">
-              <p className="font-semibold">{L(locale, "الدخول بأسبقية الحضور داخل الفترة.", "Entry is in order of arrival within the period.")}</p>
+              {!branch.isOnline && <p className="font-semibold">{L(locale, "الدخول بأسبقية الحضور داخل الفترة.", "Entry is in order of arrival within the period.")}</p>}
               <p className="mt-1">{L(locale,
                 `يمكنك تغيير الموعد حتى ${policy.rescheduleCutoffHours} ساعات قبل بداية الفترة (حتى ${policy.maxReschedules} مرات)، والإلغاء حتى ${policy.cancelCutoffHours} ساعة قبلها مع استرداد ${policy.refundPercent}%.`,
                 `You can change the appointment until ${policy.rescheduleCutoffHours} hours before the period starts (up to ${policy.maxReschedules} times), and cancel until ${policy.cancelCutoffHours} hours before it with a ${policy.refundPercent}% refund.`)}</p>

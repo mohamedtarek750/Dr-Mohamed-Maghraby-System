@@ -67,7 +67,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
           <div><dt className="text-muted">{L(locale, "المريض", "Patient")}</dt><dd className="font-semibold">{p.fullName}</dd></div>
           <div><dt className="text-muted">{L(locale, "نوع الكشف", "Visit type")}</dt><dd className="font-semibold">{visit} · {money(b.price, locale)}</dd></div>
         </dl>
-        <p className="mt-4 text-sm text-ink-soft">{L(locale, "الدخول بأسبقية الحضور داخل الفترة.", "Entry is in order of arrival within the period.")}</p>
+        {!br.isOnline && <p className="mt-4 text-sm text-ink-soft">{L(locale, "الدخول بأسبقية الحضور داخل الفترة.", "Entry is in order of arrival within the period.")}</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           {br.mapUrl && <a href={br.mapUrl} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MapPin size={16} />{L(locale, "الخريطة", "Map")}</a>}
           {b.status === "confirmed" && <a href={`/api/bookings/${b.id}/ics`} className="btn btn-secondary btn-sm"><CalendarPlus size={16} />{L(locale, "أضف إلى التقويم", "Add to calendar")}</a>}

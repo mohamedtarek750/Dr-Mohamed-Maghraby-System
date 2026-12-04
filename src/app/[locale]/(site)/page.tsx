@@ -77,7 +77,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
         <Stagger className="mt-5 grid gap-4 md:grid-cols-3">
           {c.branches.map((b) => <BranchCard key={b.id} b={b} locale={locale} />)}
         </Stagger>
-        <p className="mt-4 text-sm text-muted">{L(locale, "الدخول بأسبقية الحضور داخل الفترة المحجوزة.", "Entry is in order of arrival within the booked period.")}</p>
+        <p className="mt-4 text-sm text-muted">{L(locale, "في العيادات: الدخول بأسبقية الحضور داخل الفترة المحجوزة.", "At the clinics: entry is in order of arrival within the booked period.")}</p>
         <div className="mt-6"><EmergencyNote locale={locale} number={c.contact.emergency} /></div>
       </section>
     </>

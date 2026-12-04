@@ -47,7 +47,7 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
     ];
     if (extra?.amount != null) out.push(l === "ar" ? `المبلغ: ${extra.amount} جنيه` : `Amount: ${extra.amount} EGP`);
     if (kind === "confirmed" || kind === "rescheduled" || kind === "reminder") {
-      out.push(l === "ar" ? "الدخول بأسبقية الحضور داخل الفترة." : "Entry is in order of arrival within the period.");
+      if (!br.isOnline) out.push(l === "ar" ? "الدخول بأسبقية الحضور داخل الفترة." : "Entry is in order of arrival within the period.");
       if (br.mapUrl) out.push((l === "ar" ? "الخريطة: " : "Map: ") + br.mapUrl);
     }
     if ((kind === "confirmed" || kind === "meeting_link" || kind === "reminder") && br.isOnline && b.status === "confirmed") {
