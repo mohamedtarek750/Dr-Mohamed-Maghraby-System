@@ -342,7 +342,7 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   await db.update(schema.paymentMethods).set(input).where(eq(schema.paymentMethods.key, key));
   await audit(a.id, "payment_method.changed", "payment_method", key, input);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage" };
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {
   need(a, SETTING_PERM[key]);
   const before = await getSetting(key);
