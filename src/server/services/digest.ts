@@ -28,6 +28,18 @@ export async function sendMorningDigest(date: string) {
   const lines = rows.length
     ? rows.map((r) => `• ${r.name_ar}${r.is_online ? "" : ` (${t12(r.start_time)} – ${t12(r.end_time)})`}: ${Number(r.regular) + Number(r.urgent)} مريض — ${r.first_visits} كشف أول و${r.follow_ups} متابعة${Number(r.urgent) ? `، منهم ${r.urgent} مستعجل` : ""}${Number(r.emergency) ? `، و${r.emergency} طوارئ` : ""}`)
     : ["لا توجد فترات عمل اليوم."];
+  const pts = (await db.execute(sql`select br.name_ar, br.is_online, s.start_time, b.visit_type, b.is_follow_up, b.appointment_time, b.call_by_phone, p.full_name
+    from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
+    where s.date = ${date} and b.status = 'confirmed'
+    order by br.name_ar, s.start_time, b.appointment_time nulls last, b.visit_type, p.full_name`)) as unknown as { name_ar: string; is_online: boolean; start_time: string; visit_type: string; is_follow_up: boolean; appointment_time: string | null; call_by_phone: boolean; full_name: string }[];
+  const groups = new Map<string, string[]>();
+  for (const r of pts) {
+    const k = r.is_online ? `${r.name_ar}` : `${r.name_ar} — ${t12(r.start_time)}`;
+    const vt = r.visit_type === "urgent" ? "مستعجل" : r.visit_type === "emergency" ? "طوارئ" : "عادي";
+    const extra = [r.is_follow_up ? "متابعة" : "كشف أول", r.is_online && r.appointment_time ? `الساعة ${t12(r.appointment_time)}` : "", r.call_by_phone ? "مكالمة هاتفية" : ""].filter(Boolean).join("، ");
+    groups.set(k, [...(groups.get(k) ?? []), `   - ${r.full_name} (${vt}، ${extra})`]);
+  }
+  const namesText = pts.length ? `\n\nأسماء المرضى:\n${[...groups].map(([k, v]) => `${k}:\n${v.join("\n")}`).join("\n\n")}` : "";
   // bookings recorded yesterday at less than their price (staff changed the amount)
   const disc = (await db.execute(sql`select b.code, p.full_name, b.price, b.amount_paid, coalesce(u.name, '') as by_name
     from bookings b join patient_profiles p on p.id = b.patient_id left join users u on u.id = b.created_by
@@ -36,7 +48,7 @@ export async function sendMorningDigest(date: string) {
   const discText = disc.length
     ? `\n\nحجوزات بخصم أمس: ${disc.length} — إجمالي الخصم ${disc.reduce((n, d) => n + Number(d.price) - Number(d.amount_paid), 0)} جنيه\n${disc.map((d) => `• ${d.code} — ${d.full_name}: دفع ${d.amount_paid} من ${d.price}${d.by_name ? ` (سجّلها ${d.by_name})` : ""}`).join("\n")}`
     : "";
-  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${discText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
+  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
   for (const o of owners) await sendEmail({ to: o.email, subject: `ملخص اليوم: ${total} مريض`, text });
   return owners.length;
 }
@@ -90,12 +102,12 @@ export async function alertUnscheduledOnline(tomorrow: string) {
     join patient_profiles p on p.id = b.patient_id
     where br.is_online and b.status = 'confirmed' and b.appointment_time is null and s.date = ${tomorrow}`)) as unknown as { code: string; full_name: string }[];
   if (!rows.length) return 0;
-  const { permissionsOf } = await import("../auth/core");
+  const { alertPermissions } = await import("../auth/core");
   const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
   let n = 0;
   for (const u of staff) {
-    const perms = await permissionsOf(u);
-    if (!perms.has("bookings.set_meeting_link") || perms.size > 60) continue; // owner (all permissions) excluded
+    const perms = await alertPermissions(u);
+    if (!perms.has("bookings.set_meeting_link")) continue;
     await sendEmail({ to: u.email, subject: `تنبيه: ${rows.length} استشارة أونلاين غدًا بدون ساعة محددة`,
       text: `هذه الاستشارات موعدها غدًا ولم تُحدَّد ساعتها بعد:\n${rows.map((r) => `• ${r.full_name} (${r.code})`).join("\n")}\n\nحدّدي الساعة من: ${env.appUrl()}/dashboard` });
     n++;
@@ -111,12 +123,12 @@ export async function alertPhoneCalls(today: string) {
     where br.is_online and b.status = 'confirmed' and b.call_by_phone and s.date = ${today}
     order by b.appointment_time nulls last`)) as unknown as { code: string; appointment_time: string | null; full_name: string; phone: string }[];
   if (!rows.length) return 0;
-  const { permissionsOf } = await import("../auth/core");
+  const { alertPermissions } = await import("../auth/core");
   const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
   const text = `استشارات اليوم بمكالمة هاتفية (لا يوجد رابط فيديو، العيادة هي التي تتصل بالمريض):\n\n${rows.map((r) => `• ${r.appointment_time ? t12(r.appointment_time) : "بدون ساعة"} — ${r.full_name} — ${r.phone} (${r.code})`).join("\n")}\n\nالتفاصيل: ${env.appUrl()}/dashboard/bookings`;
   let n = 0;
   for (const u of staff) {
-    const perms = await permissionsOf(u);
+    const perms = await alertPermissions(u);
     if (!perms.has("bookings.set_meeting_link") || !perms.has("patients.view_contact")) continue;
     await sendEmail({ to: u.email, subject: `تنبيه: ${rows.length} مريض سنتصل به هاتفيًا اليوم`, text });
     n++;

@@ -266,8 +266,9 @@ async function notifyStaffScheduleMove(bookingIds: string[], from: string, to: s
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId)).where(inArray(schema.bookings.id, bookingIds));
   const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
   const lines = [`تم تغيير موعد فترة من ${from} إلى ${to}، ونُقل ${rows.length} مريض تلقائيًا:`, "", ...rows.map((r) => `- ${r.date} · ${r.name} · ${r.phone} · ${r.code}`), "", "وصل لكل مريض بريد بالموعد الجديد. يُفضّل التواصل معهم على واتساب للتأكيد.", `${env.appUrl()}/dashboard/calls`];
+  const { alertPermissions } = await import("../auth/core");
   for (const u of staff) {
-    const p = await permissionsOf(u);
+    const p = await alertPermissions(u);
     if (p.has("bookings.confirm_transfer") || p.has("bookings.set_call_status")) await sendEmail({ to: u.email, subject: `تنبيه: تغيير موعد ${rows.length} مريض`, text: lines.join("\n") });
   }
 }

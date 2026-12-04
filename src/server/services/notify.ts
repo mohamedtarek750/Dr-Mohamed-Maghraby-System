@@ -76,7 +76,7 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
 /** Emails the booking staff (everyone allowed to confirm transfers) about new online bookings. */
 export async function notifyStaff(bookingId: string, kind: "paid" | "awaiting_transfer" | "receipt_uploaded") {
   const { inArray } = await import("drizzle-orm");
-  const { permissionsOf } = await import("../auth/core");
+  const { alertPermissions } = await import("../auth/core");
   const [row] = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles })
     .from(schema.bookings)
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
@@ -86,7 +86,7 @@ export async function notifyStaff(bookingId: string, kind: "paid" | "awaiting_tr
   if (!row) return;
   const staff = await db.select().from(schema.users).where(inArray(schema.users.kind, ["staff"]));
   const to: string[] = [];
-  for (const u of staff) if (u.active && (await permissionsOf(u)).has("bookings.confirm_transfer")) to.push(u.email);
+  for (const u of staff) if (u.active && (await alertPermissions(u)).has("bookings.confirm_transfer")) to.push(u.email);
   if (!to.length) return;
   const { b, s, br, p } = row;
   const when = `${fmtDate(s.date, "ar")} — ${whenLabel("ar", br, s, b)}`;

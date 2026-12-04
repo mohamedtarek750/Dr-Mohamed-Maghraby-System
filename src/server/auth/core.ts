@@ -49,6 +49,13 @@ export async function destroyOtherSessions(userId: string, keepSid: string | nul
 }
 
 /* ------------ permissions ------------ */
+/** Staff who get operational alert emails: never owner accounts (the doctor gets only the morning summary). */
+export async function alertPermissions(user: Pick<User, "id" | "kind" | "roleId">): Promise<Set<Permission>> {
+  if (user.kind !== "staff" || !user.roleId) return new Set();
+  const [role] = await db.select({ isOwner: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, user.roleId));
+  return role?.isOwner ? new Set() : permissionsOf(user);
+}
+
 export async function permissionsOf(user: Pick<User, "id" | "kind" | "roleId">): Promise<Set<Permission>> {
   if (user.kind !== "staff" || !user.roleId) return new Set();
   const [role] = await db.select().from(schema.roles).where(eq(schema.roles.id, user.roleId));
