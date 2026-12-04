@@ -1,9 +1,10 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { env } from "../lib/env";
 import { paymentProvider, mockSignature, type GatewayResult } from "../providers/payment";
 import { completeRescheduleAfterPayment, confirmPaidBooking, holdActive, logEvent, insideWindow } from "./bookings";
+import { takenSeats } from "./schedule";
 import { getSetting } from "./settings";
 import { notifyBooking, notifyStaff } from "./notify";
 import { audit } from "../lib/audit";
@@ -43,6 +44,15 @@ export async function startGatewayPayment(accountId: string, bookingId: string, 
     purpose = "difference"; amount = (b.pendingPrice ?? 0) - b.amountPaid;
   } else fail("hold_expired");
   if (amount! <= 0) fail("invalid_amount");
+  if (purpose! === "booking") {
+    // places are not held during card/wallet payment: refuse before taking money if the period filled up meanwhile
+    const { capacityNow } = await import("./bookings");
+    const free = await db.transaction(async (tx) => {
+      const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
+      return (await takenSeats(tx as never, s.id, b.visitType, b.id)) < (await capacityNow(tx as never, s, b.visitType, b.id));
+    });
+    if (!free) fail("period_full");
+  }
   const methods = await availableMethods({ online: br.isOnline });
   const m = methods.find((x) => x.key === methodKey && x.channel === "gateway");
   if (!m) fail("invalid_method");
@@ -134,4 +144,27 @@ export async function recordManualPayment(actor: { id: string; perms: Set<string
     else await tx.update(schema.bookings).set({ amountPaid: b!.amountPaid + input.amount }).where(eq(schema.bookings.id, bookingId));
     await audit(actor.id, "payment.recorded_manual", "booking", bookingId, { method: input.method, amount: input.amount }, tx);
   });
+}
+
+/** Safety net: card/wallet payments still "pending" 20+ minutes later (the gateway's callback never reached us).
+ *  Ask the gateway directly and apply the real result; anything still unknown is flagged to the doctor. */
+export async function reconcileGatewayPayments() {
+  const rows = (await db.execute(sql`select id from payments where channel = 'gateway' and status = 'pending'
+    and created_at < now() - interval '20 minutes' and created_at > now() - interval '3 days'`)) as unknown as { id: string }[];
+  const provider = paymentProvider();
+  if (!provider.inquire || !process.env.PAYMOB_API_KEY) return { checked: 0, fixed: 0, unknown: 0 };
+  let fixed = 0, unknown = 0;
+  for (const r of rows) {
+    let res: GatewayResult | null;
+    try { res = await provider.inquire(r.id); } catch { unknown++; continue; }
+    if (!res) { // never paid: close it quietly
+      await db.update(schema.payments).set({ status: "failed", processedAt: new Date() }).where(and(eq(schema.payments.id, r.id), eq(schema.payments.status, "pending")));
+      continue;
+    }
+    if (res.pending) continue;
+    const o = await processGatewayResult(res);
+    if (o === "rejected_amount" || o === "rejected_unknown") unknown++; else fixed++;
+  }
+  if (unknown) await db.insert(schema.staffAlerts).values({ kind: "payment_unverified", bookingId: null, message: `${unknown} online payment(s) have no result from the gateway yet — check them in the Paymob dashboard` });
+  return { checked: rows.length, fixed, unknown };
 }

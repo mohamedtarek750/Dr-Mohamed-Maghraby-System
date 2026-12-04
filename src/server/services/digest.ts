@@ -16,18 +16,27 @@ export async function sendMorningDigest(date: string) {
     select s.id, s.start_time, s.end_time, br.name_ar, br.is_online,
       count(b.id) filter (where b.visit_type = 'regular')::int as regular,
       count(b.id) filter (where b.visit_type = 'urgent')::int as urgent,
+      count(b.id) filter (where b.visit_type = 'emergency')::int as emergency,
       count(b.id) filter (where b.is_follow_up)::int as follow_ups,
       count(b.id) filter (where not b.is_follow_up)::int as first_visits
     from sessions s join branches br on br.id = s.branch_id
     left join bookings b on b.session_id = s.id and b.status = 'confirmed'
     where s.date = ${date} and s.status = 'open'
     group by s.id, s.start_time, s.end_time, br.name_ar, br.is_online, br.name_ar
-    order by br.name_ar, s.start_time`)) as unknown as { start_time: string; end_time: string; name_ar: string; is_online: boolean; regular: number; urgent: number; follow_ups: number; first_visits: number }[];
-  const total = rows.reduce((n, r) => n + Number(r.regular) + Number(r.urgent), 0);
+    order by br.name_ar, s.start_time`)) as unknown as { start_time: string; end_time: string; name_ar: string; is_online: boolean; regular: number; urgent: number; emergency: number; follow_ups: number; first_visits: number }[];
+  const total = rows.reduce((n, r) => n + Number(r.regular) + Number(r.urgent) + Number(r.emergency), 0);
   const lines = rows.length
-    ? rows.map((r) => `• ${r.name_ar}${r.is_online ? "" : ` (${t12(r.start_time)} – ${t12(r.end_time)})`}: ${Number(r.regular) + Number(r.urgent)} مريض — ${r.first_visits} كشف أول و${r.follow_ups} متابعة${Number(r.urgent) ? `، منهم ${r.urgent} مستعجل` : ""}`)
+    ? rows.map((r) => `• ${r.name_ar}${r.is_online ? "" : ` (${t12(r.start_time)} – ${t12(r.end_time)})`}: ${Number(r.regular) + Number(r.urgent)} مريض — ${r.first_visits} كشف أول و${r.follow_ups} متابعة${Number(r.urgent) ? `، منهم ${r.urgent} مستعجل` : ""}${Number(r.emergency) ? `، و${r.emergency} طوارئ` : ""}`)
     : ["لا توجد فترات عمل اليوم."];
-  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
+  // bookings recorded yesterday at less than their price (staff changed the amount)
+  const disc = (await db.execute(sql`select b.code, p.full_name, b.price, b.amount_paid, coalesce(u.name, '') as by_name
+    from bookings b join patient_profiles p on p.id = b.patient_id left join users u on u.id = b.created_by
+    where b.status = 'confirmed' and b.amount_paid < b.price and b.source = 'staff'
+      and (b.confirmed_at at time zone 'Africa/Cairo')::date = (${date}::date - 1) order by b.confirmed_at`)) as unknown as { code: string; full_name: string; price: number; amount_paid: number; by_name: string }[];
+  const discText = disc.length
+    ? `\n\nحجوزات بخصم أمس: ${disc.length} — إجمالي الخصم ${disc.reduce((n, d) => n + Number(d.price) - Number(d.amount_paid), 0)} جنيه\n${disc.map((d) => `• ${d.code} — ${d.full_name}: دفع ${d.amount_paid} من ${d.price}${d.by_name ? ` (سجّلها ${d.by_name})` : ""}`).join("\n")}`
+    : "";
+  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${discText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
   for (const o of owners) await sendEmail({ to: o.email, subject: `ملخص اليوم: ${total} مريض`, text });
   return owners.length;
 }

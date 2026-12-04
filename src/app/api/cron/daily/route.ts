@@ -28,8 +28,10 @@ export async function GET(req: Request) {
   const safe = (p: Promise<number>, what: string) => p.catch((e) => { console.error(`${what} failed`, e); return 0; });
   const digests = await safe(D.sendMorningDigest(today), "digest");
   const onlineAlerts = await safe(D.alertUnscheduledOnline(tomorrow), "online alert");
+  const { reconcileGatewayPayments } = await import("@/server/services/payments");
+  const reconciled = await reconcileGatewayPayments().catch((e) => { console.error("reconcile failed", e); return null; });
   // weekly backup every Saturday (Cairo)
   const saturday = new Date(`${today}T12:00:00Z`).getUTCDay() === 6;
   const backups = saturday ? await safe(D.sendWeeklyBackup(today), "backup") : 0;
-  return NextResponse.json({ expired, reminders: rows.length, digests, onlineAlerts, backups });
+  return NextResponse.json({ expired, reminders: rows.length, digests, onlineAlerts, backups, reconciled });
 }

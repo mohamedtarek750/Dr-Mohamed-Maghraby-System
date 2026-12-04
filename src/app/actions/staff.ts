@@ -72,7 +72,7 @@ export async function findPatientsAction(q: string) {
   return act(async () => {
     const a = await staff("patients.view");
     const rows = await searchPatients(z.string().max(100).parse(q), 10);
-    return Promise.all(rows.map(async (p) => ({ id: p.id, fileNo: p.fileNo, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId, cameBefore: await B.cameBefore(db, p.id), noShows: await B.noShowCount(db, p.id) })));
+    return Promise.all(rows.map(async (p) => ({ id: p.id, fileNo: p.fileNo, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId, cameBefore: await B.cameBefore(db, p.id), noShows: await B.noShowCount(db, p.id), upcoming: await B.upcomingFor(db, p.id) })));
   });
 }
 export async function sessionsForDateAction(branchId: string, date: string, includeEnded = false) {
@@ -217,6 +217,22 @@ export async function editPatientAction(id: string, input: { fullName: string; a
     const phone = normalizePhone(input.phone); if (!phone) fail("phone_invalid");
     await db.update(schema.patientProfiles).set({ fullName: input.fullName.trim(), age: input.age, phone: phone!, gender: input.gender || null, notes: input.notes ?? null }).where(eq(schema.patientProfiles.id, uuid.parse(id)));
     await audit(a.id, "patient.edited", "patient", id);
+  });
+}
+/** Fix a patient's mistyped account email after confirming it with them by phone (logged in the audit trail). */
+export async function fixPatientEmailAction(profileId: string, email: string) {
+  return act(async () => {
+    const a = await staff("patients.edit");
+    const { normalizeEmail } = await import("@/server/auth/core");
+    const e = normalizeEmail(z.string().trim().email().max(200).parse(email));
+    const [p] = await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, uuid.parse(profileId)));
+    if (!p?.accountId) fail("not_found", 404);
+    const [u] = await db.select().from(schema.users).where(eq(schema.users.id, p!.accountId!));
+    if (!u || u.kind !== "patient") fail("not_found", 404);
+    const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, e));
+    if (taken && taken.id !== u!.id) fail("email_taken");
+    await db.update(schema.users).set({ email: e, emailVerifiedAt: new Date() }).where(eq(schema.users.id, u!.id));
+    await audit(a.id, "patient.email_fixed", "user", u!.id, { from: u!.email, to: e });
   });
 }
 export async function blockPatientAction(userId: string, blocked: boolean) {

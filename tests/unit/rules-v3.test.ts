@@ -165,18 +165,18 @@ describe("patient file number", () => {
   });
 });
 
-describe("gap fixes: unpaid hold limits and same-day duplicates", () => {
-  it("limits unpaid holds per device and blocks a second booking the same day", async () => {
+describe("gap fixes: unpaid transfer limits and same-day duplicates", () => {
+  it("limits unpaid transfer holds per device and blocks a second booking the same day", async () => {
     const { createPatientHold: hold, createManualBooking: manual } = await import("@/server/services/bookings");
     const { makePatient: mk, makeSession: ms, staffActor: sa, CONSENTS: C } = await import("./helpers");
+    const { setSetting: ss, DEFAULTS: D } = await import("@/server/services/settings");
+    await ss("transfer", { ...D.transfer, windowOpen: "00:00", windowClose: "23:59" });
     const s = await ms("mohandessin", 100, [13, 2]);
-    const s2 = await ms("mohandessin", 100, [13, 2]);
-    const a = await mk();
-    await hold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C, deviceId: "dev1" } as never);
-    if (s2.date === s.date) await expect(hold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s2.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C } as never)).rejects.toThrow();
-    for (let i = 0; i < 3; i++) { const p = await mk(); await hold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C, deviceId: "dev2" } as never).catch(() => {}); }
+    const tr = (p: { user: { id: string }; patient: { id: string } }, deviceId: string) => hold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "regular", holdKind: "transfer", isFollowUp: false, consents: C, deviceId } as never);
+    const a = await mk(); await tr(a, "dev2");
     const q = await mk();
-    await expect(hold({ accountId: q.user.id, patientId: q.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: C, deviceId: "dev2" } as never)).rejects.toThrow("too_many_holds");
+    await expect(tr(q, "dev2")).rejects.toThrow("too_many_holds");
+    await expect(tr(a, "dev3")).rejects.toThrow();
     const owner = await sa("owner");
     const b = await mk();
     await manual(owner, { sessionId: s.id, visitType: "regular", patientId: b.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useLocale } from "next-intl";
 import { useRun } from "./kit";
-import { editPatientAction, staffUploadAction } from "@/app/actions/staff";
+import { editPatientAction, staffUploadAction, fixPatientEmailAction } from "@/app/actions/staff";
 import { Field } from "../ui/form";
 import { L } from "@/lib/l";
 
@@ -31,6 +31,21 @@ export function StaffDocUpload({ patientId }: { patientId: string }) {
       <input name="file" type="file" accept="image/*,application/pdf" required className="input py-2 text-sm" />
       <button className="btn btn-secondary" disabled={pending}>{L(locale, "رفع", "Upload")}</button>
       <div className="sm:col-span-3">{view}{ok && <p className="text-sm text-ok">✓</p>}</div>
+    </form>
+  );
+}
+
+export function FixEmail({ profileId, email }: { profileId: string; email: string }) {
+  const locale = useLocale(); const [open, setOpen] = useState(false); const [v, setV] = useState(email);
+  const { run, pending, view, ok } = useRun();
+  if (!open) return <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "تصحيح البريد", "Fix email")}</button>;
+  return (
+    <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); run(() => fixPatientEmailAction(profileId, v)); }}>
+      <p className="text-sm text-muted">{L(locale, "استخدمها فقط إذا كتب المريض بريده خطأ، بعد التأكد منه بالهاتف. يُسجَّل التغيير في سجل العمليات.", "Use only if the patient mistyped their email, after confirming it by phone. The change is logged.")}</p>
+      <input className="input" dir="ltr" type="email" value={v} onChange={(e) => setV(e.target.value)} />
+      {view}{ok && <p className="text-sm text-ok">✓</p>}
+      <div className="flex gap-2"><button className="btn btn-primary btn-sm" disabled={pending || !v.includes("@")}>{L(locale, "حفظ البريد", "Save email")}</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(false)}>{L(locale, "إغلاق", "Close")}</button></div>
     </form>
   );
 }

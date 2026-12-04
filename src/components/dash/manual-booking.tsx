@@ -12,7 +12,7 @@ import { L, cn, fileNo } from "@/lib/l";
 export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean }) {
   const locale = useLocale(); const router = useRouter();
   const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number } | null>(null);
-  const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean; cameBefore: boolean; noShows: number; fileNo: number }[]>([]);
+  const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean; cameBefore: boolean; noShows: number; fileNo: number; upcoming: { id: string; code: string; date: string; start_time: string; name_ar: string; name_en: string; status: string }[] }[]>([]);
   const [followUp, setFollowUp] = useState(false);
   const [patientId, setPatientId] = useState<string | null>(null);
   const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
@@ -40,12 +40,19 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   }, (d) => { if (d) router.push(`/dashboard/bookings/${(d as { id: string }).id}`); });
 
   const [dup, setDup] = useState<typeof found>([]);
+  const [same, setSame] = useState<typeof found>([]);
   useEffect(() => {
     const ph = np.phone.replace(/\D/g, "");
     if (ph.length < 11) { setDup([]); return; }
     const t = setTimeout(() => findPatientsAction(ph).then((r) => r.ok && setDup((r.data as typeof found).filter((p) => p.phone.replace(/\D/g, "") === ph || p.phone === "•••"))), 250);
     return () => clearTimeout(t);
   }, [np.phone]);
+  useEffect(() => {
+    const n = np.fullName.trim();
+    if (n.length < 3) { setSame([]); return; }
+    const t = setTimeout(() => findPatientsAction(n).then((r) => r.ok && setSame((r.data as typeof found).filter((p) => !np.age || p.age == null || Math.abs(p.age - Number(np.age)) <= 1))), 300);
+    return () => clearTimeout(t);
+  }, [np.fullName, np.age]);
   const patientReady = !!patientId || (np.fullName.trim().length >= 3 && np.phone.length >= 8);
   return (
     <div className="space-y-4">
@@ -57,12 +64,25 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
           {found.length > 0 && <div className="grid gap-1">{found.map((p) => (
             <button key={p.id} type="button" onClick={() => { setPatientId(p.id); setFollowUp(p.cameBefore); }} className={cn("rounded-lg border p-2 text-start text-sm", patientId === p.id ? "border-crimson bg-blush" : "border-line")}>{p.fullName} <span className="font-mono text-xs text-muted" dir="ltr">{fileNo(p.fileNo)}</span> · <span dir="ltr">{p.phone}</span>{p.age != null && ` · ${p.age}`} <span className={cn("chip ms-1", p.hasAccount ? "bg-ok-soft" : "")}>{p.hasAccount ? L(locale, "له حساب على الموقع", "Has a site account") : L(locale, "بدون حساب", "No account")}</span>{p.noShows > 0 && <span className="chip ms-1 bg-err-soft text-err">{L(locale, `غاب ${p.noShows} ${p.noShows === 1 ? "مرة" : "مرات"} — يُفضَّل الدفع مقدمًا`, `Missed ${p.noShows}× — ask for payment first`)}</span>}</button>
           ))}</div>}
+          {(() => { const p = found.find((x) => x.id === patientId) ?? dup.find((x) => x.id === patientId) ?? same.find((x) => x.id === patientId); if (!p?.upcoming?.length) return null; return (
+            <Alert kind="warn">
+              <p className="font-semibold">{L(locale, "هذا المريض عنده حجز قادم بالفعل — ربما حجز من الموقع ولم ينتبه:", "This patient already has an upcoming booking — maybe booked on the site without realising:")}</p>
+              <div className="mt-2 grid gap-1">{p.upcoming.map((u) => (
+                <a key={u.id} href={`/${locale}/dashboard/bookings/${u.id}`} className="btn btn-secondary btn-sm justify-between">
+                  <span>{u.date} · {u.start_time} · {locale === "en" ? u.name_en : u.name_ar}</span><span className="font-mono text-xs" dir="ltr">{u.code}</span></a>))}</div>
+              <p className="mt-2 text-sm">{L(locale, "لو يريد موعدًا آخر، افتح الحجز واضغط «نقل الموعد» بدل إنشاء حجز جديد.", "If they want another time, open the booking and use Move booking instead of creating a new one.")}</p>
+            </Alert>); })()}
           {!patientId && canCreatePatient && (
             <div className="grid gap-2 rounded-lg bg-paper p-3">
               <p className="text-sm font-semibold">{L(locale, "أو مريض جديد", "Or a new patient")}</p>
               {dup.length > 0 && (
                 <Alert kind="warn">{L(locale, "هذا الرقم مسجَّل بالفعل. اختر المريض الموجود بدل إنشاء ملف مكرر:", "This number is already registered. Pick the existing patient instead of creating a duplicate:")}
                   <div className="mt-2 grid gap-1">{dup.map((p) => <button key={p.id} type="button" className="btn btn-secondary btn-sm" onClick={() => { setPatientId(p.id); setFollowUp(p.cameBefore); }}>{p.fullName}{p.hasAccount ? ` · ${L(locale, "له حساب", "has account")}` : ""}</button>)}</div>
+                </Alert>
+              )}
+              {!dup.length && same.length > 0 && (
+                <Alert kind="warn">{L(locale, "يُحتمل أنه نفس المريض (نفس الاسم والسن تقريبًا، لكن برقم آخر). تأكد منه قبل إنشاء ملف جديد:", "Possibly the same patient (same name and about the same age, different number). Check before creating a new record:")}
+                  <div className="mt-2 grid gap-1">{same.slice(0, 5).map((p) => <button key={p.id} type="button" className="btn btn-secondary btn-sm" onClick={() => { setPatientId(p.id); setFollowUp(p.cameBefore); }}>{p.fullName}{p.age != null ? ` · ${p.age}` : ""} · <span dir="ltr">{p.phone}</span></button>)}</div>
                 </Alert>
               )}
               <input className="input" placeholder={L(locale, "الاسم", "Name")} value={np.fullName} onChange={(e) => setNp({ ...np, fullName: e.target.value })} />

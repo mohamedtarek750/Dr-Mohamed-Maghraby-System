@@ -30,6 +30,8 @@ export interface PaymentProvider {
   /** Verify a server-to-server callback and normalise it. Returns null if the signature is invalid. */
   parseWebhook(body: unknown, query: URLSearchParams, headers: Headers): GatewayResult | null;
   refund(txnId: string, amount: number): Promise<{ ref: string }>;
+  /** Ask the gateway directly what happened to a payment (safety net if its callback never arrived). */
+  inquire?(paymentId: string): Promise<GatewayResult | null>;
 }
 
 /* ------------------------------ Mock ------------------------------ */
@@ -97,6 +99,22 @@ export class PaymobPaymentProvider implements PaymentProvider {
     const j = (await res.json()) as { client_secret: string; id: string };
     const url = `${PAYMOB_BASE}/unifiedcheckout/?publicKey=${encodeURIComponent(process.env.PAYMOB_PUBLIC_KEY || "")}&clientSecret=${encodeURIComponent(j.client_secret)}`;
     return { redirectUrl: url, providerRef: j.id };
+  }
+  async inquire(paymentId: string): Promise<GatewayResult | null> {
+    const apiKey = process.env.PAYMOB_API_KEY;
+    if (!apiKey) throw new Error("PAYMOB_API_KEY not configured");
+    const auth = await fetch(`${PAYMOB_BASE}/api/auth/tokens`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: apiKey }) });
+    if (!auth.ok) throw new Error(`paymob_auth_${auth.status}`);
+    const { token } = (await auth.json()) as { token: string };
+    const res = await fetch(`${PAYMOB_BASE}/api/ecommerce/orders/transaction_inquiry`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ merchant_order_id: paymentId }),
+    });
+    if (res.status === 404) return null; // the patient never paid (left the payment page)
+    if (!res.ok) throw new Error(`paymob_inquiry_${res.status}`);
+    const o = (await res.json()) as Record<string, unknown>;
+    if (!o?.id) return null;
+    return { paymentId, txnId: String(o.id), amountCents: Number(o.amount_cents), currency: String(o.currency),
+      success: o.success === true || o.success === "true", pending: o.pending === true || o.pending === "true", method: String(pick(o, "source_data.type") || ""), raw: o };
   }
   parseWebhook(body: unknown, query: URLSearchParams): GatewayResult | null {
     const b = body as { type?: string; obj?: Record<string, unknown> };

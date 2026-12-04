@@ -10,7 +10,7 @@ import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, methodName } from "@/lib/status";
 import { Section, ActionButton } from "@/components/dash/kit";
 import { DocViewerButton } from "@/components/dash/booking-actions";
-import { PatientEdit, StaffDocUpload } from "@/components/dash/patient-tools";
+import { PatientEdit, StaffDocUpload, FixEmail } from "@/components/dash/patient-tools";
 import { blockPatientAction, deleteDocumentAction, deletePatientAction } from "@/app/actions/staff";
 import { L, money, fileNo } from "@/lib/l";
 
@@ -74,7 +74,8 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
         </Section>
       )}
 
-      {has("patients.edit") && <Section title={L(locale, "تعديل البيانات", "Edit details")}><PatientEdit p={{ id: f.p.id, fullName: f.p.fullName, age: f.p.age, phone: f.p.phone, gender: f.p.gender, notes: f.p.notes }} /></Section>}
+      {has("patients.edit") && <Section title={L(locale, "تعديل البيانات", "Edit details")}><PatientEdit p={{ id: f.p.id, fullName: f.p.fullName, age: f.p.age, phone: f.p.phone, gender: f.p.gender, notes: f.p.notes }} />
+        {f.account && has("patients.view_contact") && <div className="mt-4 border-t border-line pt-3"><p className="mb-2 text-sm">{L(locale, "بريد حساب المريض:", "Patient account email:")} <span dir="ltr">{f.account.email}</span></p><FixEmail profileId={f.p.id} email={f.account.email} /></div>}</Section>}
 
       <div className="flex flex-wrap gap-2">
         {f.account && has("patients.block") && <ActionButton action={blockPatientAction.bind(null, f.account.id, !f.account.blocked)}>{f.account.blocked ? L(locale, "إلغاء الحظر", "Unblock") : L(locale, "منع من الحجز الأونلاين", "Block online booking")}</ActionButton>}

@@ -28,7 +28,7 @@ async function bookingPolicyText(locale: string) {
   const p = c.policy;
   const ar = `## الحجز
 - يمكن الحجز حتى ${p.bookingWindowDays} يومًا مقدمًا، ويُغلق الحجز الأونلاين قبل بداية الفترة بـ ${p.closeBeforeMin} دقيقة.
-- عند الدفع أونلاين يُحجز مكانك مؤقتًا لمدة ${p.holdOnlineMin} دقائق حتى يكتمل الدفع.
+- عند الدفع بالبطاقة أو المحفظة لا يُحجز المكان إلا بعد نجاح الدفع؛ وإذا اكتملت الفترة قبل إتمام دفعك يُرد المبلغ كاملًا. رابط الدفع صالح ${p.holdOnlineMin} دقيقة.
 - الدفع بتحويل إنستاباي أو فودافون كاش متاح من ${c.transfer.windowOpen} إلى ${c.transfer.windowClose}، ويُحجز مكانك ${p.holdTransferMin} دقيقة تُحسب داخل هذه الساعات فقط. خارجها يتاح الدفع الإلكتروني فقط.
 - الكشف المستعجل متاح بعد اكتمال الكشف العادي، وحتى قبل الموعد بـ ${p.urgentReleaseHours} ساعة.
 - حجوزات الطوارئ لا تتم من الموقع، بل بالاتصال أو واتساب على ${c.contact.emergency}.
@@ -48,7 +48,7 @@ async function bookingPolicyText(locale: string) {
 - إذا ألغت العيادة الموعد يمكنك النقل مجانًا أو استرداد المبلغ كاملًا.`;
   const en = `## Booking
 - You can book up to ${p.bookingWindowDays} days ahead. Online booking closes ${p.closeBeforeMin} minutes before the period starts.
-- When paying online, your place is held for ${p.holdOnlineMin} minutes while you pay.
+- With card or wallet payment the place is booked only once the payment succeeds; if the period fills up before your payment completes, the full amount is refunded. The payment link is valid for ${p.holdOnlineMin} minutes.
 - InstaPay / Vodafone Cash transfers are available from ${c.transfer.windowOpen} to ${c.transfer.windowClose}; your place is held for ${p.holdTransferMin} minutes counted only within those hours. Outside them, online payment only.
 - Urgent visits open once regular places are full, until ${p.urgentReleaseHours} hours before the appointment.
 - Emergency appointments are not booked on the site: call or WhatsApp ${c.contact.emergency}.

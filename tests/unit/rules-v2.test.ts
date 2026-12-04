@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor, CONSENTS, branch } from "./helpers";
-import { createPatientHold, createManualBooking, onlineTier, insideWindow } from "@/server/services/bookings";
+import { createPatientHold, createManualBooking, onlineTier, insideWindow, confirmPaidBooking } from "@/server/services/bookings";
 import { effectiveCapacity, takenSeats } from "@/server/services/schedule";
 import { profitForYear, followUpLists, patientsByCountry, saveEmployee, saveRecurring, saveExpense } from "@/server/services/business";
 import { setSetting, DEFAULTS } from "@/server/services/settings";
@@ -11,8 +11,12 @@ import { cairoToUtc, cairoDate } from "@/server/lib/time";
 
 beforeEach(async () => { await resetDb(); });
 
-const hold = (u: { user: { id: string }; patient: { id: string } }, sessionId: string, visitType: "regular" | "urgent", extra = {}) =>
-  createPatientHold({ accountId: u.user.id, patientId: u.patient.id, sessionId, visitType, holdKind: "online", isFollowUp: false, consents: CONSENTS, ...extra });
+// card payments take the place only once paid, so each hold here is paid straight away
+const hold = async (u: { user: { id: string }; patient: { id: string } }, sessionId: string, visitType: "regular" | "urgent", extra = {}) => {
+  const b = await createPatientHold({ accountId: u.user.id, patientId: u.patient.id, sessionId, visitType, holdKind: "online", isFollowUp: false, consents: CONSENTS, ...extra });
+  await db.transaction((tx) => confirmPaidBooking(tx as never, b.id, b.price, null, null));
+  return b;
+};
 
 describe("urgent places", () => {
   it("patients can book urgent only once regular places are full", async () => {

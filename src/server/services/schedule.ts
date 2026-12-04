@@ -9,7 +9,7 @@ export type PeriodState = "available" | "urgent_only" | "full" | "closed";
 /** SQL fragment: seats taken in a session for a visit type, computed from timestamps at read time. */
 export const takenSeatsSql = (sessionId: unknown, visitType: unknown) => sql<number>`(
   (select count(*) from bookings b where b.session_id = ${sessionId} and b.visit_type = ${visitType}
-     and (b.status = 'confirmed' or (b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now())))
+     and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now())))
   + (select count(*) from bookings b where b.pending_session_id = ${sessionId} and b.pending_visit_type = ${visitType}
      and b.pending_hold_expires_at > now())
 )::int`;
@@ -17,7 +17,7 @@ export const takenSeatsSql = (sessionId: unknown, visitType: unknown) => sql<num
 export async function takenSeats(tx: DbOrTx, sessionId: string, visitType: string, excludeBookingId?: string) {
   const rows = (await tx.execute(sql`select (
     (select count(*) from bookings b where b.session_id = ${sessionId} and b.visit_type = ${visitType}
-       and (b.status = 'confirmed' or (b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now()))
+       and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now()))
        and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"})
     + (select count(*) from bookings b where b.pending_session_id = ${sessionId} and b.pending_visit_type = ${visitType}
        and b.pending_hold_expires_at > now() and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"})

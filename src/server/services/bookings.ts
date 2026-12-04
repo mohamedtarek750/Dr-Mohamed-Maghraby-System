@@ -62,7 +62,7 @@ export async function releaseHoursFor(tx: Tx | typeof db, branchId: string) {
   const [br] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
   return br?.isOnline ? (await getSetting("onlineRules", tx as Tx)).urgentReleaseHours : (await getSetting("policy", tx as Tx)).urgentReleaseHours;
 }
-async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, excludeBookingId?: string) {
+export async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, excludeBookingId?: string) {
   const takenU = await takenSeats(tx, s.id, "urgent", excludeBookingId);
   const cap = effectiveCapacity(s, takenU, await releaseHoursFor(tx, s.branchId));
   return vt === "urgent" ? cap.urgent : cap.regular;
@@ -101,11 +101,13 @@ export async function createPatientHold(input: {
   return db.transaction(async (tx) => {
     // one unpaid hold per account at a time (serialised per account)
     await tx.execute(sql`select id from users where id = ${input.accountId} for update`);
+    // an unfinished card/wallet payment holds nothing: starting again simply replaces it
+    await tx.execute(sql`update bookings set status = 'expired', hold_expires_at = null where account_id = ${input.accountId} and status = 'pending_payment'`);
     const holds = (await tx.execute(sql`select count(*)::int as n from bookings where account_id = ${input.accountId}
-      and ((status in ('pending_payment','awaiting_transfer') and hold_expires_at > now()) or pending_hold_expires_at > now())`)) as unknown as { n: number }[];
+      and ((status = 'awaiting_transfer' and hold_expires_at > now()) or pending_hold_expires_at > now())`)) as unknown as { n: number }[];
     if (Number(holds[0].n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
     // the same limit across accounts: same device, same patient phone number; and a looser cap per network address
-    const active = sql`((b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now()) or b.pending_hold_expires_at > now())`;
+    const active = sql`((b.status = 'awaiting_transfer' and b.hold_expires_at > now()) or b.pending_hold_expires_at > now())`;
     const [byPhone] = (await tx.execute(sql`select count(*)::int as n from bookings b join patient_profiles p on p.id = b.patient_id
       where p.phone = (select phone from patient_profiles where id = ${input.patientId}) and ${active}`)) as unknown as { n: number }[];
     if (Number(byPhone.n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
@@ -194,8 +196,10 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
   }
   const s = await lockSession(tx, b.sessionId);
   const stillHeld = holdActive(b);
-  let seatFree = stillHeld;
-  if (!stillHeld) {
+  // card/wallet payments do not hold a place while the patient is paying: the place is taken only now, if still free
+  // (a transfer hold that is still live keeps its place)
+  let seatFree = stillHeld && b.status === "awaiting_transfer";
+  if (!seatFree) {
     const taken = await takenSeats(tx, s.id, b.visitType, b.id);
     seatFree = taken < (await capacityNow(tx, s, b.visitType, b.id)) && s.status === "open";
   }
@@ -586,10 +590,19 @@ export async function receiptReceived(actorId: string | null, bookingId: string)
 }
 
 /** Does this patient (same file or same phone) already hold or have a booking on that date? */
+/** Upcoming bookings of this patient (same record or same phone), so staff do not book them twice on another day. */
+export async function upcomingFor(tx: Tx | typeof db, patientId: string) {
+  return (await tx.execute(sql`select b.id, b.code, s.date, s.start_time, br.name_ar, br.name_en, b.status from bookings b
+    join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
+    where s.date >= ${cairoDate()} and (b.patient_id = ${patientId} or p.phone = (select phone from patient_profiles where id = ${patientId}))
+      and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now()))
+    order by s.date, s.start_time limit 5`)) as unknown as { id: string; code: string; date: string; start_time: string; name_ar: string; name_en: string; status: string }[];
+}
+
 export async function sameDayBooking(tx: Tx | typeof db, patientId: string, date: string, excludeBookingId?: string) {
   const rows = (await tx.execute(sql`select b.code from bookings b join sessions s on s.id = b.session_id join patient_profiles p on p.id = b.patient_id
     where s.date = ${date} and (b.patient_id = ${patientId} or p.phone = (select phone from patient_profiles where id = ${patientId}))
       and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"}
-      and (b.status = 'confirmed' or (b.status in ('pending_payment','awaiting_transfer') and b.hold_expires_at > now())) limit 1`)) as unknown as { code: string }[];
+      and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now())) limit 1`)) as unknown as { code: string }[];
   return rows[0]?.code ?? null;
 }

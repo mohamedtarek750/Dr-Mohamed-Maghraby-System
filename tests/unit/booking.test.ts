@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor, CONSENTS, branch } from "./helpers";
-import { createPatientHold, rescheduleBooking, cancelByPatient, approveRefund, markRefundSent, confirmTransfer, createManualBooking } from "@/server/services/bookings";
+import { confirmPaidBooking, createPatientHold, rescheduleBooking, cancelByPatient, approveRefund, markRefundSent, confirmTransfer, createManualBooking } from "@/server/services/bookings";
 import { periodState, sessionsWithCounts, takenSeats } from "@/server/services/schedule";
 import { startGatewayPayment, processGatewayResult, mockCheckoutOutcome } from "@/server/services/payments";
 import { expiryWithinHours, cairoToUtc } from "@/server/lib/time";
@@ -30,15 +30,17 @@ async function paidBooking(hours = 72, price = 2000) {
 }
 
 describe("capacity", () => {
-  it("twenty parallel requests for the last regular seat: exactly one succeeds", async () => {
+  it("twenty card payments for the last regular seat at once: exactly one gets it, the others are refunded", async () => {
     const s = await makeSession("mohandessin", 72, [13, 2]);
     await fill(s.id, "regular", 12);
     const patients = await Promise.all(Array.from({ length: 20 }, () => makePatient()));
-    const results = await Promise.allSettled(patients.map(({ user, patient }) =>
+    // starting a card payment holds nothing, so all twenty can start
+    const holds = await Promise.all(patients.map(({ user, patient }) =>
       createPatientHold({ accountId: user.id, patientId: patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })));
-    expect(results.filter((r) => r.status === "fulfilled").length).toBe(1);
-    const rejected = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
-    expect(rejected.map((r) => (r.reason as Error).message).filter((m) => m !== "period_full")).toEqual([]);
+    expect(await takenSeats(db as never, s.id, "regular")).toBe(12);
+    const outcomes = await Promise.all(holds.map((b) => db.transaction((tx) => confirmPaidBooking(tx as never, b.id, b.price, null, null))));
+    expect(outcomes.filter((o) => o === "confirmed").length).toBe(1);
+    expect(outcomes.filter((o) => o === "needs_resolution").length).toBe(19);
     expect(await takenSeats(db as never, s.id, "regular")).toBe(13);
   });
 
@@ -52,15 +54,16 @@ describe("capacity", () => {
     expect(periodState(await get(), 60, true)).toBe("full");
   });
 
-  it("a hold expires and frees the seat", async () => {
+  it("a card payment in progress holds no place; the place goes to whoever pays first", async () => {
     const s = await makeSession("mohandessin", 72, [1, 0]);
     const a = await makePatient();
     const b = await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
     const c = await makePatient();
-    await expect(createPatientHold({ accountId: c.user.id, patientId: c.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })).rejects.toThrow("period_full");
-    await db.update(schema.bookings).set({ holdExpiresAt: new Date(Date.now() - 1000) }).where(eq(schema.bookings.id, b.id));
-    const ok = await createPatientHold({ accountId: c.user.id, patientId: c.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
-    expect(ok.status).toBe("pending_payment");
+    const d = await createPatientHold({ accountId: c.user.id, patientId: c.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    expect(await db.transaction((tx) => confirmPaidBooking(tx as never, d.id, d.price, null, null))).toBe("confirmed");
+    expect(await db.transaction((tx) => confirmPaidBooking(tx as never, b.id, b.price, null, null))).toBe("needs_resolution");
+    const e = await makePatient();
+    await expect(createPatientHold({ accountId: e.user.id, patientId: e.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })).rejects.toThrow("period_full");
   });
 
   it("manual-transfer hold counts only inside contact hours", () => {
@@ -73,11 +76,13 @@ describe("capacity", () => {
     expect(expiryWithinHours(morning, 120, "13:00", "23:00").getTime()).toBe(cairoToUtc("2026-12-01", "15:00").getTime());
   });
 
-  it("one unpaid hold per account", async () => {
+  it("leaving the payment page and starting again simply replaces the unfinished payment", async () => {
     const s = await makeSession();
     const a = await makePatient();
+    const first = await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
     await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
-    await expect(createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })).rejects.toThrow("too_many_holds");
+    const [old] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, first.id));
+    expect(old.status).toBe("expired");
   });
 });
 

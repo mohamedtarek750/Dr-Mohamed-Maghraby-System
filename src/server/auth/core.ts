@@ -10,7 +10,7 @@ import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
 
 export type User = typeof schema.users.$inferSelect;
 export const PATIENT_SESSION_DAYS = 30;
-export const STAFF_IDLE_MIN = 60;
+export const STAFF_IDLE_MIN = 30;
 export const CONSENT_VERSION = "2026-11-27";
 
 export const passwordRule = (pw: string) => pw.length >= 10 && /[A-Za-z؀-ۿ]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9؀-ۿ]/.test(pw);
