@@ -104,7 +104,7 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
     }
     return {
       prices, paid, isOnline: !!brow?.isOnline,
-      sessions: list.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime, capR: s.capacityRegular, capU: s.capacityUrgent, takenR: occ ? s.takenRegular : null, takenU: occ ? s.takenUrgent : null })),
+      sessions: list.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime, capR: s.capacityRegular, capU: s.capacityUrgent, takenR: occ ? s.takenRegular : null, takenU: occ ? s.takenUrgent : null, freeR: s.takenRegular < s.capacityRegular, freeU: s.takenUrgent < s.capacityUrgent })),
     };
   });
 }

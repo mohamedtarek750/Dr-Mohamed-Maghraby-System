@@ -141,16 +141,20 @@ export function StaffCancel({ bookingId }: { bookingId: string }) {
   );
 }
 
-type Sess = { id: string; startTime: string; endTime: string; capR: number; capU: number; takenR: number | null; takenU: number | null };
+type Sess = { id: string; startTime: string; endTime: string; capR: number; capU: number; takenR: number | null; takenU: number | null; freeR?: boolean; freeU?: boolean };
 type PickVt = "regular" | "urgent" | "emergency";
-export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bookingId }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: PickVt; price: number; isOnline?: boolean }) => void; defaultBranch?: string; allowEmergency?: boolean; bookingId?: string }) {
+export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bookingId, onClear }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: PickVt; price: number; isOnline?: boolean }) => void; defaultBranch?: string; allowEmergency?: boolean; bookingId?: string; onClear?: () => void }) {
+  const auto = !!bookingId; // moving a booking: the type follows availability, staff do not choose it
   const locale = useLocale();
   const [branchId, setBranchId] = useState(defaultBranch ?? branches[0]?.id); const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()); const [date, setDate] = useState(today);
   const [data, setData] = useState<{ prices: { regular: number; urgent: number | null; emergency: number | null }; paid?: number | null; isOnline?: boolean; sessions: Sess[] } | null>(null);
   const [sel, setSel] = useState<string | null>(null); const [vt, setVt] = useState<PickVt>("regular");
   const em = vt === "emergency";
   useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date, em, bookingId).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date, em, bookingId]);
-  useEffect(() => { if (sel && data) onPick({ sessionId: sel, visitType: vt, price: vt === "urgent" ? data.prices.urgent ?? 0 : vt === "emergency" ? data.prices.emergency ?? 0 : data.prices.regular, isOnline: data.isOnline }); }, [sel, vt, data, onPick]);
+  const cur = data?.sessions.find((x) => x.id === sel);
+  const autoVt: PickVt | null = !auto || !cur ? null : cur.freeR ? "regular" : cur.freeU && data?.prices.urgent != null ? "urgent" : null;
+  useEffect(() => { if (auto && autoVt && autoVt !== vt) setVt(autoVt); }, [auto, autoVt, vt]);
+  useEffect(() => { if (auto && (!sel || !autoVt)) { onClear?.(); if (sel) return; } if (sel && data) onPick({ sessionId: sel, visitType: vt, price: vt === "urgent" ? data.prices.urgent ?? 0 : vt === "emergency" ? data.prices.emergency ?? 0 : data.prices.regular, isOnline: data.isOnline }); }, [sel, vt, data, onPick, auto, autoVt]);
   const fmt = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${locale === "ar" ? (h < 12 ? "ص" : "م") : h < 12 ? "AM" : "PM"}`; };
   return (
     <div className="space-y-3">
@@ -175,7 +179,10 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
         </div>
       )}
       {sel && em && <p className="rounded-xl bg-paper p-3 text-sm">{data?.prices.emergency == null ? L(locale, "الطوارئ غير متاحة في هذا الفرع (يمكن تفعيلها من إعدادات العيادة).", "Emergencies are not offered at this branch.") : L(locale, `سعر الطوارئ: ${data.prices.emergency}`, `Emergency price: ${data.prices.emergency}`)}</p>}
-      {sel && !em && (
+      {sel && auto && (
+        <p className={cn("rounded-xl p-3 text-sm", autoVt === "urgent" ? "bg-blush text-crimson" : autoVt ? "bg-paper" : "bg-blush text-crimson")}>{autoVt === "regular" ? L(locale, `سيُنقل ككشف عادي · ${data?.prices.regular}`, `Will move as regular · ${data?.prices.regular}`) : autoVt === "urgent" ? L(locale, `الأماكن العادية ممتلئة في هذه الفترة، فسيُنقل كمستعجل · ${data?.prices.urgent}. لإبقائه عاديًا اختاري يومًا آخر.`, `Regular places are full here, so it moves as urgent · ${data?.prices.urgent}. To keep it regular, pick another day.`) : L(locale, "هذه الفترة ممتلئة بالكامل، اختاري يومًا آخر.", "This period is completely full; pick another day.")}</p>
+      )}
+      {sel && !em && !auto && (
         <div className="grid grid-cols-2 gap-2">
           {(["regular", "urgent"] as const).filter((t) => t === "regular" || data?.prices.urgent != null).map((t) => (
             <button key={t} type="button" onClick={() => setVt(t)} className={cn("btn", vt === t ? "btn-primary" : "btn-secondary")}>
@@ -184,7 +191,7 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
           ))}
         </div>
       )}
-      {sel && !em && data?.paid != null && (() => { const d = (vt === "urgent" ? data.prices.urgent ?? 0 : data.prices.regular) - data.paid; return (
+      {sel && !em && data?.paid != null && (!auto || autoVt) && (() => { const d = (vt === "urgent" ? data.prices.urgent ?? 0 : data.prices.regular) - data.paid; return (
         <p className="rounded-xl bg-paper p-3 text-sm">{L(locale, `المدفوع: ${data.paid}`, `Paid: ${data.paid}`)} · {d > 0 ? L(locale, `فرق مطلوب: ${d}`, `Difference due: ${d}`) : d < 0 ? L(locale, `أقل من المدفوع بـ ${-d}`, `${-d} less than paid`) : L(locale, "لا فرق في السعر", "No price difference")}</p>
       ); })()}
     </div>
@@ -198,7 +205,7 @@ export function StaffReschedule({ bookingId, branches, past, defaultBranch }: { 
   if (!open) return <button className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "نقل الموعد", "Move booking")}</button>;
   return (
     <div className="space-y-3 rounded-lg border border-line p-3">
-      <SlotPicker branches={branches} defaultBranch={defaultBranch} bookingId={bookingId} onPick={(p) => setPick(p)} />
+      <SlotPicker branches={branches} defaultBranch={defaultBranch} bookingId={bookingId} onPick={(p) => setPick(p)} onClear={() => setPick(null)} />
       {pick?.isOnline && (
         <div className="space-y-2 rounded-xl border border-line bg-white p-3">
           <label className="block text-sm font-semibold">{L(locale, "الساعة الجديدة للاستشارة", "New consultation time")}<input type="time" className="input mt-1" value={time} onChange={(e) => setTime(e.target.value)} /></label>
