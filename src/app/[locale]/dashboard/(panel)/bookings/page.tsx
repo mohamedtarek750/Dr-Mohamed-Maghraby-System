@@ -51,7 +51,7 @@ export default async function Bookings({ params, searchParams }: { params: Promi
         {sel("status", [["active", L(locale, "نشط", "Active")], ...Object.entries(STATUS).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string])], L(locale, "كل الحالات", "All statuses"))}
         <input type="date" name="from" defaultValue={sp.from} className="input min-w-0" aria-label={L(locale, "من", "From")} />
         <input type="date" name="to" defaultValue={sp.to} className="input min-w-0" aria-label={L(locale, "إلى", "To")} />
-        {sel("vt", [["regular", L(locale, "عادي", "Regular")], ["urgent", L(locale, "مستعجل", "Urgent")], ["emergency", L(locale, "طوارئ", "Emergency")]], L(locale, "نوع الكشف", "Visit type"))}
+        {sel("vt", [["regular", L(locale, "عادي", "Regular")], ["urgent", L(locale, "مستعجل", "Urgent")]], L(locale, "نوع الكشف", "Visit type"))}
         {sel("source", [["online", L(locale, "أونلاين", "Online")], ["staff", L(locale, "موظف", "Staff")]], L(locale, "المصدر", "Source"))}
         {v.perms.has("payments.view") && sel("method", Object.entries(METHOD_NAMES).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string]), L(locale, "طريقة الدفع", "Payment method"))}
         {sel("call", Object.entries(CALL_STATUS).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string]), L(locale, "حالة المكالمة", "Call status"))}

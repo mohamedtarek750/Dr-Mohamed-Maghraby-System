@@ -186,7 +186,7 @@ describe("gap fixes: unpaid transfer limits and same-day duplicates", () => {
 });
 
 describe("online rules and emergencies", () => {
-  it("emergencies are staff-only, take no place and use the branch emergency price; online rules are settings", async () => {
+  it("emergencies are phone-only (neither the site nor staff can book them); online prices are settings", async () => {
     const { createPatientHold: hold, createManualBooking: manual } = await import("@/server/services/bookings");
     const { makePatient: mk, makeSession: ms, staffActor: sa, CONSENTS: C } = await import("./helpers");
     const { getSetting: gs } = await import("@/server/services/settings");
@@ -197,8 +197,7 @@ describe("online rules and emergencies", () => {
     const yara = await sa("booking_staff");
     const a = await mk();
     await manual(yara, { sessionId: s.id, visitType: "regular", patientId: a.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
-    const e = await manual(yara, { sessionId: s.id, visitType: "emergency", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
-    expect(e.price).toBe(4000);
-    expect(e.overbooked).toBe(false);
+    // emergencies are handled by phone only and never recorded in the system
+    await expect(manual(yara, { sessionId: s.id, visitType: "emergency", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("emergency_by_phone");
   });
 });

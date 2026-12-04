@@ -54,7 +54,6 @@ function Prices({ branches, prices, online, rules }: { branches: Branch[]; price
             ["urgentEgypt", "مستعجل — داخل مصر", "Urgent — in Egypt"], ["urgentEgyptianAbroad", "مستعجل — مصري بالخارج", "Urgent — Egyptian abroad"], ["urgentForeignAbroad", "مستعجل — غير مصري بالخارج", "Urgent — non-Egyptian abroad"]] as [keyof OnlinePricing, string, string][])
             .map(([k, ar, en]) => <SettingRow key={k} label={L(locale, ar, en)} value={money(online[k], locale)} onEdit={() => setTierEdit(k)} />)}
           {(() => { const u = get(b.id, "urgent"); return <SettingRow label={L(locale, "الاستشارة المستعجلة متاحة", "Urgent online consultations")} value={u?.offered ? L(locale, "نعم", "Yes") : L(locale, "لا", "No")} onEdit={() => setEdit({ b, vt: "urgent" })} />; })()}
-          {(() => { const e = get(b.id, "emergency"); return <SettingRow label={L(locale, "طوارئ (بالهاتف وتسجلها موظفة الحجز)", "Emergency (by phone, recorded by staff)")} value={e?.offered === false ? <span className="text-muted">{L(locale, "غير متاح", "Not offered")}</span> : money(e?.price ?? 0, locale)} onEdit={() => setEdit({ b, vt: "emergency" })} />; })()}
           <SettingRow label={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} value={<span className="text-sm font-normal">{rulesSummary(rules, locale)}</span>} onEdit={() => setRulesOpen(true)} />
         </div>
       ))}
@@ -63,7 +62,7 @@ function Prices({ branches, prices, online, rules }: { branches: Branch[]; price
       {branches.filter((b) => b.active && !b.isOnline).map((b) => (
         <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4">
           <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
-          {(b.isOnline ? ["regular"] : ["regular", "urgent", "emergency"]).map((vt) => {
+          {(b.isOnline ? ["regular"] : ["regular", "urgent"]).map((vt) => {
             const x = get(b.id, vt);
             return <SettingRow key={vt} label={vt === "emergency" ? L(locale, "طوارئ (بالهاتف وتسجلها موظفة الحجز)", "Emergency (by phone, recorded by staff)") : vt === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : b.isOnline ? L(locale, "الاستشارة", "Consultation") : L(locale, "كشف عادي", "Regular visit")}
               value={x?.offered === false ? <span className="text-muted">{L(locale, "غير متاح", "Not offered")}</span> : money(x?.price ?? 0, locale)} onEdit={() => setEdit({ b, vt })} />;
@@ -120,7 +119,6 @@ function PriceSheet({ b, vt, cur, onClose }: { b: Branch; vt: string; cur?: Pric
       footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.savePriceAction(b.id, vt, v.price, v.offered), onClose)} />}>
       <label className="block"><span className="label">{L(locale, "السعر بالجنيه", "Price in EGP")}</span>
         <input type="number" inputMode="numeric" min={0} step={50} className="input mt-1 text-2xl font-bold" value={v.price} onChange={(e) => setV({ ...v, price: Math.max(0, Number(e.target.value) || 0) })} /></label>
-      {vt === "emergency" && <Toggle label={L(locale, "تسجيل الطوارئ متاح في هذا الفرع", "Emergencies can be recorded here")} hint={L(locale, "الطوارئ لا تظهر للمرضى في الموقع. يتواصل المريض بالهاتف أو الواتساب، وتسجلها موظفة الحجز من «حجز جديد».", "Emergencies never show on the site. The patient calls or messages, and booking staff record it from New booking.")} checked={v.offered} onChange={(o) => setV({ ...v, offered: o })} />}
       {vt === "urgent" && <Toggle label={L(locale, "الكشف المستعجل متاح في هذا الفرع", "Urgent visits offered here")} checked={v.offered} onChange={(o) => setV({ ...v, offered: o })} />}
       {view}
     </Sheet>

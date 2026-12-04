@@ -173,8 +173,7 @@ function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[
         })}
       </div>
       <div className="flex items-center justify-between gap-2 rounded-2xl bg-paper p-3">
-        <span><span className="block text-sm text-muted">{L(locale, "الاستشارات في اليوم", "Consultations per day")}</span><b className="text-lg">{L(locale, `${cap.r} عادي + ${cap.u} مستعجل`, `${cap.r} regular + ${cap.u} urgent`)}</b>
-          <span className="block text-xs text-muted">{L(locale, "الطوارئ لا تُحسب هنا؛ تسجلها موظفة الحجز يدويًا.", "Emergencies are not counted here; staff record them manually.")}</span></span>
+        <span><span className="block text-sm text-muted">{L(locale, "الاستشارات في اليوم", "Consultations per day")}</span><b className="text-lg">{L(locale, `${cap.r} عادي + ${cap.u} مستعجل`, `${cap.r} regular + ${cap.u} urgent`)}</b></span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => { capState.reset(cap); setCapOpen(true); }}>{L(locale, "تعديل", "Edit")}</button>
       </div>
       {capOpen && (

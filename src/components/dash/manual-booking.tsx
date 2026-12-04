@@ -56,7 +56,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const patientReady = !!patientId || (np.fullName.trim().length >= 3 && np.phone.length >= 8);
   return (
     <div className="space-y-4">
-      <section className="card space-y-3 p-4"><h2 className="font-bold">1. {L(locale, "الفرع واليوم والفترة", "Branch, day and period")}</h2><SlotPicker branches={branches} onPick={onPick} allowEmergency /></section>
+      <section className="card space-y-3 p-4"><h2 className="font-bold">1. {L(locale, "الفرع واليوم والفترة", "Branch, day and period")}</h2><SlotPicker branches={branches} onPick={onPick} /></section>
       {slot && (
         <section className="card space-y-3 p-4">
           <h2 className="font-bold">2. {L(locale, "المريض", "Patient")}</h2>

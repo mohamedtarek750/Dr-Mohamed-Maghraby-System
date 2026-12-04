@@ -281,7 +281,8 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
   const contact = await getSetting("contact");
   const result = await db.transaction(async (tx) => {
     const s = await lockSession(tx, input.sessionId);
-    const emergency = input.visitType === "emergency";
+    if (input.visitType === "emergency") fail("emergency_by_phone"); // emergencies are handled by phone only, outside the system
+    const emergency = false as boolean;
     // emergencies are agreed by phone and only recorded here: no place limit, and today's finished periods are allowed
     if (!emergency && s.status !== "open") fail("period_closed");
     if (!emergency && s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
