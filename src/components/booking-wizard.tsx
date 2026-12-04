@@ -7,7 +7,7 @@ import { useRouter, Link } from "@/i18n/navigation";
 import { StepTransition } from "./motion";
 import { Alert, Field, Submit, useErr } from "./ui/form";
 import { LoginForm, SignupForm, VerifyEmailStep, TwoFactorChoice } from "./auth-forms";
-import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction, onlinePriceAction, joinWaitlistAction } from "@/app/actions/booking";
+import { availabilityAction, wizardStateAction, createProfileAction, paymentOptionsAction, createHoldAction, uploadPatientDocumentAction, onlinePriceAction, joinWaitlistAction, lastResidenceAction } from "@/app/actions/booking";
 import { signOutAction } from "@/app/actions/auth";
 import { sortedCountries } from "@/lib/countries";
 import { L, cn, money } from "@/lib/l";
@@ -446,6 +446,17 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
   const [isEgyptian, setIsEgyptian] = useState<boolean | null>(value.nationality ? value.nationality === "EG" : null);
   const [e, setE] = useState<string | null>(null); const [uploading, startUp] = useTransition();
   const [fileName, setFileName] = useState<string | null>(null);
+  const [savedPassport, setSavedPassport] = useState<string | null>(null);
+  useEffect(() => {
+    // returning patient: prefill where they live and reuse the passport already on file
+    lastResidenceAction(patientId).then((r) => {
+      if (!r.ok) return; const d = r.data as { country: string; nationality: string; passportDocId: string | null };
+      setSavedPassport(d.passportDocId);
+      if (!value.country && d.country) { setIsEgyptian(d.nationality === "EG"); onChange({ country: d.country, nationality: d.nationality, passportDocId: value.passportDocId ?? d.passportDocId, price: null }); }
+      else if (!value.passportDocId && d.passportDocId) onChange({ ...value, passportDocId: d.passportDocId });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patientId]);
   useEffect(() => {
     if (!value.country || !value.nationality) return;
     onlinePriceAction(branchId, visitType, value.country, value.nationality).then((r) => r.ok && onChange({ ...value, price: r.data as number }));
@@ -483,7 +494,8 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
         )}
       </fieldset>
       {needPassport && <div className="card space-y-2 p-4">
-        <p className="label">{L(locale, "صورة جواز السفر (مطلوبة)", "Passport photo (required)")}</p>
+        <p className="label">{savedPassport ? L(locale, "صورة جواز السفر", "Passport photo") : L(locale, "صورة جواز السفر (مطلوبة)", "Passport photo (required)")}</p>
+        {savedPassport && value.passportDocId === savedPassport && <p className="rounded-xl bg-ok-soft p-2 text-sm text-ok"><Check size={14} className="inline" /> {L(locale, "جوازك مرفوع عندنا من قبل، لا حاجة لرفعه مرة أخرى. ارفع صورة جديدة فقط إذا تغيّر الجواز.", "Your passport is already on file; no need to upload it again. Upload a new one only if it changed.")}</p>}
         <p className="text-xs text-muted">{L(locale, "صورة واضحة لصفحة البيانات. تراها إدارة العيادة فقط للتأكد من الحجز.", "A clear photo of the data page. Only the clinic team sees it, to confirm the booking.")}</p>
         <input type="file" accept="image/*,application/pdf" className="block w-full text-sm" disabled={uploading} onChange={(x) => {
           const file = x.target.files?.[0]; if (!file) return;
@@ -491,7 +503,7 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
           startUp(async () => { setE(null); const r = await uploadPatientDocumentAction(fd); if (r.ok) { setFileName(file.name); onChange({ ...value, passportDocId: (r.data as { documentId: string }).documentId }); } else setE(r.error); });
         }} />
         {uploading && <p className="text-xs text-muted">{L(locale, "جارٍ الرفع…", "Uploading…")}</p>}
-        {value.passportDocId && <p className="text-xs text-ok"><Check size={12} className="inline" /> {fileName ?? L(locale, "تم رفع الجواز", "Passport uploaded")}</p>}
+        {value.passportDocId && value.passportDocId !== savedPassport && <p className="text-xs text-ok"><Check size={12} className="inline" /> {fileName ?? L(locale, "تم رفع الجواز", "Passport uploaded")}</p>}
         {e && <Alert>{err(e)}</Alert>}
       </div>}
       {value.price != null && (

@@ -13,8 +13,9 @@ import { DocViewerButton } from "@/components/dash/booking-actions";
 import { PatientEdit, StaffDocUpload, FixEmail } from "@/components/dash/patient-tools";
 import { blockPatientAction, deleteDocumentAction, deletePatientAction } from "@/app/actions/staff";
 import { L, money, fileNo } from "@/lib/l";
+import { countryName } from "@/lib/countries";
 
-const TYPES: Record<string, [string, string]> = { prescription: ["روشتة", "Prescription"], lab: ["تحليل", "Lab result"], scan: ["أشعة", "Scan"], other: ["أخرى", "Other"], receipt: ["إيصال", "Receipt"] };
+const TYPES: Record<string, [string, string]> = { prescription: ["روشتة", "Prescription"], lab: ["تحليل", "Lab result"], scan: ["أشعة", "Scan"], other: ["أخرى", "Other"], passport: ["جواز السفر", "Passport"], receipt: ["إيصال", "Receipt"] };
 
 export default async function PatientPage({ params }: { params: Promise<{ locale: string; id: string }> }) {
   const { locale, id } = await params;
@@ -33,6 +34,24 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
         <p className="text-ink-soft">{f.p.age != null && `${f.p.age} ${L(locale, "سنة", "yrs")}`}{has("patients.view_contact") && <> · <span dir="ltr">{f.p.phone}</span>{f.account && ` · ${f.account.email}`}</>}</p>
         {f.account?.blocked && <p className="chip mt-2 bg-err-soft text-err">{L(locale, "محظور من الحجز الأونلاين", "Blocked from online booking")}</p>}
       </div>
+
+      {(() => {
+        const now = new Date();
+        const done = f.bookings.filter(({ b, s }) => b.status === "confirmed" && s.startsAt <= now && !b.noShowAt);
+        const n = (t: string) => done.filter(({ b }) => b.visitType === t).length;
+        const online = done.filter(({ br }) => br.isOnline);
+        const nat = f.bookings.find(({ b }) => b.nationality)?.b.nationality;
+        const hasPassport = f.docs.some(({ d }) => d.docType === "passport");
+        return (
+          <Section title={L(locale, "ملخص الملف", "File summary")}>
+            <ul className="space-y-1 text-sm">
+              <li>{L(locale, "الجنسية:", "Nationality:")} <b>{nat ? countryName(nat, locale) : "—"}</b>{hasPassport && <span className="chip ms-2 bg-ok-soft text-ok">{L(locale, "الجواز مرفوع", "Passport on file")}</span>}</li>
+              <li>{L(locale, "الزيارات التي حضرها:", "Visits attended:")} <b>{done.length}</b> — {L(locale, `${n("regular")} عادي، ${n("urgent")} مستعجل، ${n("emergency")} طوارئ`, `${n("regular")} regular, ${n("urgent")} urgent, ${n("emergency")} emergency`)}{online.length > 0 && L(locale, `، منها ${online.length} أونلاين`, `, ${online.length} online`)}</li>
+              {online.map(({ b, s }) => <li key={b.id} className="text-ink-soft">• {L(locale, "أونلاين", "Online")} {fmtDate(s.date, locale)} · {b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : L(locale, "عادي", "Regular")} · {L(locale, "من", "from")} <b>{b.residenceCountry ? countryName(b.residenceCountry, locale) : "—"}</b></li>)}
+            </ul>
+          </Section>
+        );
+      })()}
 
       <Section title={L(locale, "كل المواعيد", "All appointments")}>
         <ul className="divide-y divide-line text-sm">

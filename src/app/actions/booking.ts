@@ -1,7 +1,7 @@
 "use server";
 import { ServiceError } from "@/server/lib/errors";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { act, clientIp, currentViewer } from "@/server/web/current";
 import { fail } from "@/server/lib/errors";
 import { db, schema } from "@/server/db";
@@ -178,5 +178,20 @@ export async function joinWaitlistAction(input: { sessionId: string; email?: str
     const email = mine.email;
     const { joinWaitlist } = await import("@/server/services/waitlist");
     await joinWaitlist(z.string().uuid().parse(input.sessionId), email, mine.id, await clientIp());
+  });
+}
+
+/** Last residence/nationality this patient used online, and a passport already on file (so it is not asked again). */
+export async function lastResidenceAction(patientId: string) {
+  return act(async () => {
+    const v = await patient();
+    const id = z.string().uuid().parse(patientId);
+    const [p] = await db.select({ id: schema.patientProfiles.id }).from(schema.patientProfiles).where(and(eq(schema.patientProfiles.id, id), eq(schema.patientProfiles.accountId, v.user.id)));
+    if (!p) fail("forbidden", 403);
+    const [b] = await db.select({ country: schema.bookings.residenceCountry, nationality: schema.bookings.nationality }).from(schema.bookings)
+      .where(and(eq(schema.bookings.patientId, id), isNotNull(schema.bookings.residenceCountry))).orderBy(desc(schema.bookings.createdAt)).limit(1);
+    const [d] = await db.select({ id: schema.documents.id }).from(schema.documents)
+      .where(and(eq(schema.documents.patientId, id), eq(schema.documents.docType, "passport"))).orderBy(desc(schema.documents.createdAt)).limit(1);
+    return { country: b?.country ?? "", nationality: b?.nationality ?? "", passportDocId: d?.id ?? null };
   });
 }
