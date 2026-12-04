@@ -35,6 +35,13 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const att = !isOwner && v.perms.has("bookings.reschedule") ? await attendanceFor(yesterday) : [];
   const byDay = new Map<string, typeof o.sessions>();
   for (const s of o.sessions) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
+  // attach each emergency to the period it falls in (or the branch's first period that day)
+  const emBy = new Map<string, typeof o.emergencies>();
+  for (const e of o.emergencies) {
+    const same = o.sessions.filter((x) => x.branchId === e.branchId && x.date === e.date);
+    const host = same.find((x) => x.id === e.sessionId) ?? same.find((x) => e.time && e.time >= x.startTime.slice(0, 5) && e.time < x.endTime.slice(0, 5)) ?? same[0];
+    if (host) emBy.set(host.id, [...(emBy.get(host.id) ?? []), e]);
+  }
   return (
     <div className="space-y-4">
       {sp.denied && <Alert>{L(locale, "ليست لديك صلاحية لفتح هذه الصفحة.", "You do not have permission to open that page.")}</Alert>}
@@ -108,6 +115,12 @@ export default async function Overview({ params, searchParams }: { params: Promi
                     {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "مستعجل", "Urgent")} />}
                     {v.perms.has("bookings.view") && <Link className="btn btn-ghost btn-sm" href={`/dashboard/bookings?session=${s.id}`}>{L(locale, "المرضى", "Patients")}</Link>}
                   </span>
+                  {(emBy.get(s.id) ?? []).length > 0 && (
+                    <span className="w-full rounded-lg bg-err-soft p-2 text-err">
+                      <b>{L(locale, `طوارئ (${emBy.get(s.id)!.length}): `, `Emergency (${emBy.get(s.id)!.length}): `)}</b>
+                      {emBy.get(s.id)!.map((e, i) => <span key={e.id}>{i > 0 && "، "}{v.perms.has("bookings.view") ? <Link href={`/dashboard/bookings/${e.id}`} className="underline">{e.name}</Link> : e.name}{e.time && ` (${fmtTime12(e.time, locale)})`}</span>)}
+                    </span>
+                  )}
                 </li>
               );
             })}

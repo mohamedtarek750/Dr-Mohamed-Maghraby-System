@@ -432,7 +432,12 @@ export async function overview(today: string) {
     .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
     .where(and(eq(schema.branches.isOnline, true), eq(schema.bookings.status, "confirmed"), sql`${schema.bookings.appointmentTime} is null`, gte(schema.sessions.endsAt, new Date())))
     .orderBy(asc(schema.sessions.date)).limit(50);
-  return { sessions, awaiting, refundsPending, alerts, onlineToSchedule };
+  // emergencies recorded by staff (any time of the day) so they show next to the periods
+  const emergencies = days.length ? await db.select({ id: schema.bookings.id, name: schema.patientProfiles.fullName, time: schema.bookings.appointmentTime, sessionId: schema.bookings.sessionId, branchId: schema.sessions.branchId, date: schema.sessions.date })
+    .from(schema.bookings).innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(and(eq(schema.bookings.visitType, "emergency"), eq(schema.bookings.status, "confirmed"), inArray(schema.sessions.date, days))) : [];
+  return { sessions, awaiting, refundsPending, alerts, onlineToSchedule, emergencies };
 }
 
 /** Yesterday's confirmed patients: everyone counts as attended unless booking staff mark "did not come". */
