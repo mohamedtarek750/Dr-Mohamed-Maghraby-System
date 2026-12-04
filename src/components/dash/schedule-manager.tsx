@@ -151,7 +151,7 @@ function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branc
 function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[] }) {
   const locale = useLocale();
   const { save, pending, view } = useSave();
-  const cap = templates[0]?.capacityRegular ?? 13;
+  const cap = { r: templates[0]?.capacityRegular ?? 1, u: templates[0]?.capacityUrgent ?? 1 };
   const [capOpen, setCapOpen] = useState(false);
   const capState = useDirty(cap);
   return (
@@ -167,22 +167,25 @@ function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[
           return (
             <Toggle key={d} label={dayName(d, locale)} checked={!!t} disabled={pending}
               onChange={(on) => save(() => on
-                ? S.addTemplateAction({ branchId, weekday: d, startTime: ONLINE_START, endTime: ONLINE_END, capacityRegular: cap, capacityUrgent: 0 })
+                ? S.addTemplateAction({ branchId, weekday: d, startTime: ONLINE_START, endTime: ONLINE_END, capacityRegular: cap.r, capacityUrgent: cap.u })
                 : S.deleteTemplateAction(t!.id), undefined, on ? L(locale, `تم تفعيل ${dayName(d, locale)}`, `${dayName(d, locale)} turned on`) : L(locale, `تم إيقاف ${dayName(d, locale)}`, `${dayName(d, locale)} turned off`))} />
           );
         })}
       </div>
       <div className="flex items-center justify-between gap-2 rounded-2xl bg-paper p-3">
-        <span><span className="block text-sm text-muted">{L(locale, "أقصى عدد استشارات في اليوم", "Max consultations per day")}</span><b className="text-lg">{cap}</b></span>
+        <span><span className="block text-sm text-muted">{L(locale, "الاستشارات في اليوم", "Consultations per day")}</span><b className="text-lg">{L(locale, `${cap.r} عادي + ${cap.u} مستعجل`, `${cap.r} regular + ${cap.u} urgent`)}</b>
+          <span className="block text-xs text-muted">{L(locale, "الطوارئ لا تُحسب هنا؛ تسجلها موظفة الحجز يدويًا.", "Emergencies are not counted here; staff record them manually.")}</span></span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => { capState.reset(cap); setCapOpen(true); }}>{L(locale, "تعديل", "Edit")}</button>
       </div>
       {capOpen && (
         <Sheet open title={L(locale, "عدد الاستشارات في اليوم", "Consultations per day")} onClose={() => setCapOpen(false)} dirty={capState.dirty}
           footer={<SaveBar pending={pending} onCancel={() => setCapOpen(false)} onSave={() => save(async () => {
-            for (const t of templates) { const r = await S.updateTemplateAction(t.id, { startTime: t.startTime, endTime: t.endTime, capacityRegular: capState.v, capacityUrgent: 0, active: true }); if (!r.ok) return r; }
+            for (const t of templates) { const r = await S.updateTemplateAction(t.id, { startTime: t.startTime, endTime: t.endTime, capacityRegular: capState.v.r, capacityUrgent: capState.v.u, active: true }); if (!r.ok) return r; }
             return { ok: true as const };
           }, () => setCapOpen(false))} />}>
-          <Stepper label={L(locale, "استشارات في اليوم", "Per day")} value={capState.v} onChange={capState.setV} min={1} />
+          <Stepper label={L(locale, "استشارة عادية في اليوم", "Regular per day")} value={capState.v.r} onChange={(x) => capState.setV({ ...capState.v, r: x })} min={0} />
+          <Stepper label={L(locale, "استشارة مستعجلة في اليوم", "Urgent per day")} value={capState.v.u} onChange={(x) => capState.setV({ ...capState.v, u: x })} min={0} />
+          <p className="text-sm text-muted">{L(locale, "أسعار المستعجل ومن يحق له كل مكان تجدها في «إعدادات العيادة» ← الأسعار.", "Urgent prices and who may take each place are in Clinic settings → Prices.")}</p>
         </Sheet>
       )}
     </section>

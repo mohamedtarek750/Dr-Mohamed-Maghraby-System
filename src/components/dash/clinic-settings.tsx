@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useLocale } from "next-intl";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, Tabs, SettingRow, useSave, useDirty, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
-import type { Policy, Contact, Transfer, Identity, OnlinePricing } from "@/server/services/settings";
+import type { Policy, Contact, Transfer, Identity, OnlinePricing, OnlineRules, Tiers } from "@/server/services/settings";
 import { L, money } from "@/lib/l";
 
 type Branch = { id: string; slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; landmarksAr: string; landmarksEn: string; mapUrl: string | null; isOnline: boolean; active: boolean; sort: number };
@@ -11,7 +11,7 @@ type Price = { branchId: string; visitType: string; price: number; offered: bool
 type Method = { key: string; nameAr: string; nameEn: string; enabled: boolean; instant: boolean; channel: string; instructionsAr: string | null; instructionsEn: string | null; configured: boolean };
 
 export function ClinicSettings(p: {
-  branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity; onlinePricing: OnlinePricing;
+  branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity; onlinePricing: OnlinePricing; onlineRules: OnlineRules;
   can: { branches: boolean; prices: boolean; methods: boolean; policies: boolean; contact: boolean; content: boolean };
 }) {
   const locale = useLocale();
@@ -26,7 +26,7 @@ export function ClinicSettings(p: {
   return (
     <div className="space-y-4">
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
-      {tab === "prices" && <Prices branches={p.branches} prices={p.prices} online={p.onlinePricing} />}
+      {tab === "prices" && <Prices branches={p.branches} prices={p.prices} online={p.onlinePricing} rules={p.onlineRules} />}
       {tab === "branches" && <Branches branches={p.branches} />}
       {tab === "methods" && <Methods methods={p.methods} transfer={p.transfer} />}
       {tab === "policies" && <Policies policy={p.policy} />}
@@ -36,7 +36,8 @@ export function ClinicSettings(p: {
 }
 
 /* ---------------- Prices ---------------- */
-function Prices({ branches, prices, online }: { branches: Branch[]; prices: Price[]; online: OnlinePricing }) {
+function Prices({ branches, prices, online, rules }: { branches: Branch[]; prices: Price[]; online: OnlinePricing; rules: OnlineRules }) {
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [tierEdit, setTierEdit] = useState<keyof OnlinePricing | null>(null);
   const locale = useLocale();
   const [edit, setEdit] = useState<{ b: Branch; vt: string } | null>(null);
@@ -53,15 +54,18 @@ function Prices({ branches, prices, online }: { branches: Branch[]; prices: Pric
             ["urgentEgypt", "مستعجل — داخل مصر", "Urgent — in Egypt"], ["urgentEgyptianAbroad", "مستعجل — مصري بالخارج", "Urgent — Egyptian abroad"], ["urgentForeignAbroad", "مستعجل — غير مصري بالخارج", "Urgent — non-Egyptian abroad"]] as [keyof OnlinePricing, string, string][])
             .map(([k, ar, en]) => <SettingRow key={k} label={L(locale, ar, en)} value={money(online[k], locale)} onEdit={() => setTierEdit(k)} />)}
           {(() => { const u = get(b.id, "urgent"); return <SettingRow label={L(locale, "الاستشارة المستعجلة متاحة", "Urgent online consultations")} value={u?.offered ? L(locale, "نعم", "Yes") : L(locale, "لا", "No")} onEdit={() => setEdit({ b, vt: "urgent" })} />; })()}
+          {(() => { const e = get(b.id, "emergency"); return <SettingRow label={L(locale, "طوارئ (بالهاتف وتسجلها موظفة الحجز)", "Emergency (by phone, recorded by staff)")} value={e?.offered === false ? <span className="text-muted">{L(locale, "غير متاح", "Not offered")}</span> : money(e?.price ?? 0, locale)} onEdit={() => setEdit({ b, vt: "emergency" })} />; })()}
+          <SettingRow label={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} value={<span className="text-sm font-normal">{rulesSummary(rules, locale)}</span>} onEdit={() => setRulesOpen(true)} />
         </div>
       ))}
+      {rulesOpen && <RulesSheet rules={rules} onClose={() => setRulesOpen(false)} />}
       {tierEdit && <TierSheet online={online} k={tierEdit} onClose={() => setTierEdit(null)} />}
       {branches.filter((b) => b.active && !b.isOnline).map((b) => (
         <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4">
           <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
-          {(b.isOnline ? ["regular"] : ["regular", "urgent"]).map((vt) => {
+          {(b.isOnline ? ["regular"] : ["regular", "urgent", "emergency"]).map((vt) => {
             const x = get(b.id, vt);
-            return <SettingRow key={vt} label={vt === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : b.isOnline ? L(locale, "الاستشارة", "Consultation") : L(locale, "كشف عادي", "Regular visit")}
+            return <SettingRow key={vt} label={vt === "emergency" ? L(locale, "طوارئ (بالهاتف وتسجلها موظفة الحجز)", "Emergency (by phone, recorded by staff)") : vt === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : b.isOnline ? L(locale, "الاستشارة", "Consultation") : L(locale, "كشف عادي", "Regular visit")}
               value={x?.offered === false ? <span className="text-muted">{L(locale, "غير متاح", "Not offered")}</span> : money(x?.price ?? 0, locale)} onEdit={() => setEdit({ b, vt })} />;
           })}
         </div>
@@ -70,6 +74,31 @@ function Prices({ branches, prices, online }: { branches: Branch[]; prices: Pric
     </section>
   );
 }
+const TIERS: [keyof Tiers, string, string][] = [["egypt", "مقيم داخل مصر", "Living in Egypt"], ["egyptianAbroad", "مصري مقيم خارج مصر", "Egyptian abroad"], ["foreignAbroad", "غير مصري مقيم خارج مصر", "Non-Egyptian abroad"]];
+function rulesSummary(r: OnlineRules, locale: string) {
+  const rel = r.urgentReleaseHours > 0 ? L(locale, `المكان المستعجل يفتح كعادي قبل الموعد بـ ${r.urgentReleaseHours} ساعة`, `Urgent place opens as regular ${r.urgentReleaseHours}h before`) : L(locale, "المكان المستعجل لا يفتح كعادي أبدًا", "Urgent place never opens as regular");
+  return rel;
+}
+function RulesSheet({ rules, onClose }: { rules: OnlineRules; onClose: () => void }) {
+  const locale = useLocale(); const { v, setV, dirty } = useDirty(rules); const { save, pending, view } = useSave();
+  const release = v.urgentReleaseHours > 0;
+  return (
+    <Sheet open title={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} onClose={onClose} dirty={dirty}
+      footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveOnlineRulesAction(v), onClose)} />}>
+      <p className="text-sm text-muted">{L(locale, "عدد الأماكن العادية والمستعجلة في كل يوم يتحدد من صفحة «المواعيد». المريض يحجز المكان العادي بالسعر العادي؛ وإذا امتلأ يحجز المكان المستعجل بالسعر المستعجل.", "The number of regular and urgent places per day is set on the Schedule page. Patients take the regular place at the regular price; when it is full they take the urgent place at the urgent price.")}</p>
+      <p className="mt-2 font-semibold">{L(locale, "من يحق له المكان العادي؟", "Who can take the regular place?")}</p>
+      {TIERS.map(([k, ar, en]) => <Toggle key={k} label={L(locale, ar, en)} checked={v.regularTiers[k]} onChange={(o) => setV({ ...v, regularTiers: { ...v.regularTiers, [k]: o } })} />)}
+      <p className="text-xs text-muted">{L(locale, "من لا يحق له المكان العادي يُعرض عليه المكان المستعجل مباشرة.", "Anyone not allowed the regular place is offered the urgent place directly.")}</p>
+      <p className="mt-2 font-semibold">{L(locale, "من يحق له المكان المستعجل؟", "Who can take the urgent place?")}</p>
+      {TIERS.map(([k, ar, en]) => <Toggle key={k} label={L(locale, ar, en)} checked={v.urgentTiers[k]} onChange={(o) => setV({ ...v, urgentTiers: { ...v.urgentTiers, [k]: o } })} />)}
+      <p className="mt-2 font-semibold">{L(locale, "لو لم يُحجز المكان المستعجل", "If the urgent place is not booked")}</p>
+      <Toggle label={L(locale, "افتحه كمكان عادي قبل الموعد بفترة", "Open it as a regular place some time before")} checked={release} onChange={(o) => setV({ ...v, urgentReleaseHours: o ? 48 : 0 })} />
+      {release && <Stepper label={L(locale, "قبل الموعد بكم ساعة", "Hours before")} value={v.urgentReleaseHours} onChange={(x) => setV({ ...v, urgentReleaseHours: x })} min={1} max={720} />}
+      {view}
+    </Sheet>
+  );
+}
+
 function TierSheet({ online, k, onClose }: { online: OnlinePricing; k: keyof OnlinePricing; onClose: () => void }) {
   const locale = useLocale(); const { v, setV, dirty } = useDirty(online[k]); const { save, pending, view } = useSave();
   return (
@@ -87,10 +116,11 @@ function PriceSheet({ b, vt, cur, onClose }: { b: Branch; vt: string; cur?: Pric
   const { v, setV, dirty } = useDirty({ price: cur?.price ?? 0, offered: cur?.offered ?? true });
   const { save, pending, view } = useSave();
   return (
-    <Sheet open title={`${vt === "urgent" ? L(locale, "سعر الكشف المستعجل", "Urgent price") : L(locale, "سعر الكشف", "Visit price")} — ${locale === "en" ? b.nameEn : b.nameAr}`} onClose={onClose} dirty={dirty}
+    <Sheet open title={`${vt === "emergency" ? L(locale, "سعر الطوارئ", "Emergency price") : vt === "urgent" ? L(locale, "سعر الكشف المستعجل", "Urgent price") : L(locale, "سعر الكشف", "Visit price")} — ${locale === "en" ? b.nameEn : b.nameAr}`} onClose={onClose} dirty={dirty}
       footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.savePriceAction(b.id, vt, v.price, v.offered), onClose)} />}>
       <label className="block"><span className="label">{L(locale, "السعر بالجنيه", "Price in EGP")}</span>
         <input type="number" inputMode="numeric" min={0} step={50} className="input mt-1 text-2xl font-bold" value={v.price} onChange={(e) => setV({ ...v, price: Math.max(0, Number(e.target.value) || 0) })} /></label>
+      {vt === "emergency" && <Toggle label={L(locale, "تسجيل الطوارئ متاح في هذا الفرع", "Emergencies can be recorded here")} hint={L(locale, "الطوارئ لا تظهر للمرضى في الموقع. يتواصل المريض بالهاتف أو الواتساب، وتسجلها موظفة الحجز من «حجز جديد».", "Emergencies never show on the site. The patient calls or messages, and booking staff record it from New booking.")} checked={v.offered} onChange={(o) => setV({ ...v, offered: o })} />}
       {vt === "urgent" && <Toggle label={L(locale, "الكشف المستعجل متاح في هذا الفرع", "Urgent visits offered here")} checked={v.offered} onChange={(o) => setV({ ...v, offered: o })} />}
       {view}
     </Sheet>

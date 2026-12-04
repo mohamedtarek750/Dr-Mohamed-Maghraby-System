@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   if (!v || v.user.kind !== "staff" || !v.perms.has("bookings.export")) return new NextResponse("Forbidden", { status: 403 });
   const sp = new URL(req.url).searchParams;
   const ok = (k: string, re: RegExp) => (sp.get(k) && re.test(sp.get(k)!) ? sp.get(k)! : undefined);
-  const rows = await listBookings({ branchId: ok("branch", /^[0-9a-f-]{36}$/), from: ok("from", /^\d{4}-\d{2}-\d{2}$/), to: ok("to", /^\d{4}-\d{2}-\d{2}$/), status: ok("status", /^[a-z_]+$/), visitType: ok("vt", /^(regular|urgent)$/), source: ok("source", /^(online|staff)$/), method: ok("method", /^[a-z_]+$/), callStatus: ok("call", /^[a-z_]+$/), q: sp.get("q")?.slice(0, 80) }, 5000);
+  const rows = await listBookings({ branchId: ok("branch", /^[0-9a-f-]{36}$/), from: ok("from", /^\d{4}-\d{2}-\d{2}$/), to: ok("to", /^\d{4}-\d{2}-\d{2}$/), status: ok("status", /^[a-z_]+$/), visitType: ok("vt", /^(regular|urgent|emergency)$/), source: ok("source", /^(online|staff)$/), method: ok("method", /^[a-z_]+$/), callStatus: ok("call", /^[a-z_]+$/), q: sp.get("q")?.slice(0, 80) }, 5000);
   const contact = v.perms.has("patients.view_contact");
   const money = v.perms.has("payments.view");
   const head = ["code", "date", "start", "branch", "visit_type", "status", "source", "patient", ...(contact ? ["phone"] : []), ...(money ? ["price", "paid"] : []), "call_status"];

@@ -38,7 +38,7 @@ export default async function Calls({ params, searchParams }: { params: Promise<
             <div key={b.id} className="card space-y-2 p-4">
               <div className="flex flex-wrap justify-between gap-2">
                 <p className="font-semibold">{p.fullName}{br.isOnline && <span className="ms-2 text-xs font-normal text-muted">{whenLabel(locale, br, list[0].s, b)}</span>} {contact && <span className="font-normal text-ink-soft" dir="ltr">· {p.phone}</span>}</p>
-                <p className="text-sm text-muted">{b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}{v.perms.has("payments.view") && ` · ${money(b.amountPaid, locale)}`}</p>
+                <p className="text-sm text-muted">{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}{v.perms.has("payments.view") && ` · ${money(b.amountPaid, locale)}`}</p>
               </div>
               <CallRow bookingId={b.id} status={b.callStatus} note={b.callNote} phone={contact ? p.phone : null} />
             </div>

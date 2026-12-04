@@ -95,6 +95,9 @@
     "passport_required": "Upload your passport photo before paying.",
     "transfer_closed_now": "Transfers are available from 12 PM to 12 AM only. Please pay by card or wallet.",
     "urgent_only_when_full": "Urgent visits are only available once regular places in this period are full.",
+    "emergency_by_phone": "Emergencies cannot be booked online. Please call or WhatsApp the clinic.",
+    "online_regular_not_for_you": "The regular place is not available for where you live; choose an urgent consultation.",
+    "online_urgent_not_for_you": "Urgent consultations are not available for where you live.",
     "not_started_yet": "This appointment has not started yet.",
     "already_booked_that_day": "This patient already has a booking on that day."
   }

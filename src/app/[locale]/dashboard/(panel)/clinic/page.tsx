@@ -15,7 +15,7 @@ export default async function Clinic({ params }: { params: Promise<{ locale: str
   const branches = await db.select().from(schema.branches).orderBy(asc(schema.branches.sort));
   const prices = await db.select().from(schema.branchPrices);
   const methods = await db.select().from(schema.paymentMethods).orderBy(asc(schema.paymentMethods.sort));
-  const s = await getSettings(["policy", "contact", "transfer", "identity", "onlinePricing"]);
+  const s = await getSettings(["policy", "contact", "transfer", "identity", "onlinePricing", "onlineRules"]);
   return (
     <div className="space-y-4">
       <div>
@@ -27,7 +27,7 @@ export default async function Clinic({ params }: { params: Promise<{ locale: str
         prices={prices.map((p) => ({ branchId: p.branchId, visitType: p.visitType, price: p.price, offered: p.offered }))}
         methods={methods.map((m) => ({ key: m.key, nameAr: m.nameAr, nameEn: m.nameEn, enabled: m.enabled, instant: m.instant, channel: m.channel, instructionsAr: m.instructionsAr, instructionsEn: m.instructionsEn,
           configured: !m.integrationEnv || !!process.env[m.integrationEnv] || env.paymentProvider() === "mock" }))}
-        policy={s.policy} contact={s.contact} transfer={s.transfer} identity={s.identity} onlinePricing={s.onlinePricing}
+        policy={s.policy} contact={s.contact} transfer={s.transfer} identity={s.identity} onlinePricing={s.onlinePricing} onlineRules={s.onlineRules}
         can={{ branches: has("branches.manage"), prices: has("prices.manage"), methods: has("payment_methods.manage"), policies: has("policies.manage"), contact: has("contact.manage"), content: has("content.manage") }} />
     </div>
   );

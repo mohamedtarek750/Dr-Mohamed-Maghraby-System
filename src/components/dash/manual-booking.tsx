@@ -11,14 +11,14 @@ import { L, cn, fileNo } from "@/lib/l";
 /** Designed to take under a minute on a phone: slot → type → patient by phone → payment → save. */
 export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean }) {
   const locale = useLocale(); const router = useRouter();
-  const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent"; price: number } | null>(null);
+  const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number } | null>(null);
   const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean; cameBefore: boolean; noShows: number; fileNo: number }[]>([]);
   const [followUp, setFollowUp] = useState(false);
   const [patientId, setPatientId] = useState<string | null>(null);
   const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
   const [method, setMethod] = useState("instapay"); const [amount, setAmount] = useState<number | null>(null); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
   const { run, pending, view } = useRun();
-  const onPick = useCallback((s: { sessionId: string; visitType: "regular" | "urgent"; price: number }) => setSlot(s), []);
+  const onPick = useCallback((s: { sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number }) => setSlot(s), []);
   useEffect(() => {
     if (q.replace(/\D/g, "").length < 4 && q.length < 3) { setFound([]); return; }
     const t = setTimeout(() => findPatientsAction(q).then((r) => r.ok && setFound(r.data as typeof found)), 250);
@@ -49,7 +49,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const patientReady = !!patientId || (np.fullName.trim().length >= 3 && np.phone.length >= 8);
   return (
     <div className="space-y-4">
-      <section className="card space-y-3 p-4"><h2 className="font-bold">1. {L(locale, "الفرع واليوم والفترة", "Branch, day and period")}</h2><SlotPicker branches={branches} onPick={onPick} /></section>
+      <section className="card space-y-3 p-4"><h2 className="font-bold">1. {L(locale, "الفرع واليوم والفترة", "Branch, day and period")}</h2><SlotPicker branches={branches} onPick={onPick} allowEmergency /></section>
       {slot && (
         <section className="card space-y-3 p-4">
           <h2 className="font-bold">2. {L(locale, "المريض", "Patient")}</h2>

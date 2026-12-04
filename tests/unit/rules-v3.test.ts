@@ -184,3 +184,21 @@ describe("gap fixes: unpaid hold limits and same-day duplicates", () => {
     await manual(owner, { sessionId: s.id, visitType: "regular", patientId: b.patient.id, payment: { method: "cash" }, saveAs: "confirmed", allowSameDay: true });
   });
 });
+
+describe("online rules and emergencies", () => {
+  it("emergencies are staff-only, take no place and use the branch emergency price; online rules are settings", async () => {
+    const { createPatientHold: hold, createManualBooking: manual } = await import("@/server/services/bookings");
+    const { makePatient: mk, makeSession: ms, staffActor: sa, CONSENTS: C } = await import("./helpers");
+    const { getSetting: gs } = await import("@/server/services/settings");
+    expect((await gs("onlinePricing")).urgentForeignAbroad).toBe(11000);
+    const s = await ms("mohandessin", 100, [1, 0]);
+    const p = await mk();
+    await expect(hold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "emergency", holdKind: "online", isFollowUp: false, consents: C } as never)).rejects.toThrow("emergency_by_phone");
+    const yara = await sa("booking_staff");
+    const a = await mk();
+    await manual(yara, { sessionId: s.id, visitType: "regular", patientId: a.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    const e = await manual(yara, { sessionId: s.id, visitType: "emergency", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
+    expect(e.price).toBe(4000);
+    expect(e.overbooked).toBe(false);
+  });
+});

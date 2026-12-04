@@ -47,7 +47,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
           {misses > 0 && <p className="chip my-1 bg-err-soft text-err">{L(locale, `غاب ${misses} ${misses === 1 ? "مرة" : "مرات"} عن مواعيده`, `Missed ${misses} appointment(s)`)}</p>}
           <p className="text-sm text-ink-soft">{p.age != null && `${p.age} ${L(locale, "سنة", "yrs")}`}</p>
           {has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}{u?.email && ` · ${u.email}`}</p>}
-          <p className="mt-2 text-sm">{b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {b.isFollowUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>
+          <p className="mt-2 text-sm">{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {b.isFollowUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>
           {has("payments.view") && <p className="mt-1 text-sm">{L(locale, "السعر", "Price")}: <b>{money(b.price, locale)}</b> · {L(locale, "المدفوع", "Paid")}: <b>{money(b.amountPaid, locale)}</b></p>}
           {br.isOnline && (b.residenceCountry || b.passportDocId) && (
             <div className="mt-3 rounded-xl bg-paper p-3 text-sm">

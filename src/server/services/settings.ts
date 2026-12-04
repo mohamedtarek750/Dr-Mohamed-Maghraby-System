@@ -22,6 +22,15 @@ export type Transfer = { number: string; accountName: string; whatsapp: string; 
 /** Online consultation price depends on where the patient lives and their nationality. */
 export type OnlinePricing = { egypt: number; egyptianAbroad: number; foreignAbroad: number; urgentEgypt: number; urgentEgyptianAbroad: number; urgentForeignAbroad: number };
 
+/** Online consultation rules, all editable from the dashboard. */
+export type Tiers = { egypt: boolean; egyptianAbroad: boolean; foreignAbroad: boolean };
+export type OnlineRules = {
+  /** urgent online places are kept for urgent bookings until this many hours before; then they open as regular places. 0 = never released */
+  urgentReleaseHours: number;
+  /** who may take the regular place / the urgent place */
+  regularTiers: Tiers; urgentTiers: Tiers;
+};
+
 export const DEFAULTS = {
   policy: {
     holdOnlineMin: 10, holdTransferMin: 120, bookingWindowDays: 30, closeBeforeMin: 60,
@@ -44,7 +53,8 @@ export const DEFAULTS = {
     tiktok: "https://www.tiktok.com/@mohamed.maghrabyy",
   } as Identity,
   transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59" } as Transfer,
-  onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4500, urgentEgyptianAbroad: 7500, urgentForeignAbroad: 15000 } as OnlinePricing,
+  onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } as OnlinePricing,
+  onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true } } as OnlineRules,
 };
 type Defaults = typeof DEFAULTS;
 export type SettingKey = keyof Defaults;

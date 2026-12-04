@@ -3,7 +3,7 @@ import { db, schema, type Tx } from "../db";
 import { bookingCode } from "../lib/crypto";
 import { fail, ServiceError } from "../lib/errors";
 import { audit, rateLimit } from "../lib/audit";
-import { expiryWithinHours, cairoTime } from "../lib/time";
+import { expiryWithinHours, cairoTime, cairoDate } from "../lib/time";
 
 /** Is `at` inside a daily Cairo-time window like 12:00–23:59? */
 export function insideWindow(at: Date, open: string, close: string) {
@@ -15,7 +15,7 @@ import { takenSeats, effectiveCapacity } from "./schedule";
 import { notifyBooking } from "./notify";
 
 export type Booking = typeof schema.bookings.$inferSelect;
-export type VisitType = "regular" | "urgent";
+export type VisitType = "regular" | "urgent" | "emergency";
 export const ACTIVE_STATUSES = ["pending_payment", "awaiting_transfer", "confirmed"] as const;
 
 export async function logEvent(tx: Tx, bookingId: string, type: string, from: string | null, to: string | null, actorId: string | null, data?: Record<string, unknown>) {
@@ -58,10 +58,13 @@ export async function priceFor(tx: Tx | typeof db, branchId: string, visitType: 
 }
 
 /** Capacity right now for a visit type, applying the urgent-release rule. */
+export async function releaseHoursFor(tx: Tx | typeof db, branchId: string) {
+  const [br] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
+  return br?.isOnline ? (await getSetting("onlineRules", tx as Tx)).urgentReleaseHours : (await getSetting("policy", tx as Tx)).urgentReleaseHours;
+}
 async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, excludeBookingId?: string) {
-  const policy = await getSetting("policy", tx);
   const takenU = await takenSeats(tx, s.id, "urgent", excludeBookingId);
-  const cap = effectiveCapacity(s, takenU, policy.urgentReleaseHours);
+  const cap = effectiveCapacity(s, takenU, await releaseHoursFor(tx, s.branchId));
   return vt === "urgent" ? cap.urgent : cap.regular;
 }
 
@@ -91,6 +94,7 @@ export async function createPatientHold(input: {
   if (!user!.emailVerifiedAt) fail("email_not_verified", 403);
   const [patient] = await db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.id, input.patientId), eq(schema.patientProfiles.accountId, input.accountId)));
   if (!patient) fail("forbidden", 403);
+  if (input.visitType === "emergency") fail("emergency_by_phone"); // emergencies are arranged by phone and recorded by staff
   const consentKeys = ["terms", "privacy"];
   for (const k of consentKeys) if (!input.consents[k]) fail("consent_required");
 
@@ -132,7 +136,15 @@ export async function createPatientHold(input: {
     const now = new Date();
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
     if (now >= closesAt) fail("period_closed");
-    if (input.visitType === "urgent") {
+    let regularAllowed = true;
+    if (branch.isOnline) {
+      const rules = await getSetting("onlineRules", tx);
+      const tier = onlineTier(input.residenceCountry, input.nationality);
+      regularAllowed = rules.regularTiers[tier];
+      if (input.visitType === "regular" && !regularAllowed) fail("online_regular_not_for_you");
+      if (input.visitType === "urgent" && !rules.urgentTiers[tier]) fail("online_urgent_not_for_you");
+    }
+    if (input.visitType === "urgent" && regularAllowed) {
       const takenR = await takenSeats(tx, s.id, "regular");
       if (takenR < (await capacityNow(tx, s, "regular"))) fail("urgent_only_when_full");
     }
@@ -265,13 +277,16 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
   const contact = await getSetting("contact");
   const result = await db.transaction(async (tx) => {
     const s = await lockSession(tx, input.sessionId);
-    if (s.status !== "open") fail("period_closed");
-    if (s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
+    const emergency = input.visitType === "emergency";
+    // emergencies are agreed by phone and only recorded here: no place limit, and today's finished periods are allowed
+    if (!emergency && s.status !== "open") fail("period_closed");
+    if (!emergency && s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
+    if (emergency && s.date < cairoDate()) fail("period_closed");
     const price = await priceFor(tx, s.branchId, input.visitType);
-    const { full } = await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
+    const { full } = emergency ? { full: false } : await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
-    if (!input.allowSameDay) { const dup = await sameDayBooking(tx, patient!.id, s.date); if (dup) fail("already_booked_that_day", 409, { code: dup }); }
+    if (!input.allowSameDay && !emergency) { const dup = await sameDayBooking(tx, patient!.id, s.date); if (dup) fail("already_booked_that_day", 409, { code: dup }); }
     let amount = price;
     if (input.payment?.amount != null && input.payment.amount !== price) {
       if (!actor.perms.has("payments.override_amount")) fail("forbidden_override_amount", 403);

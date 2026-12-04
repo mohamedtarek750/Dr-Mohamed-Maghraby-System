@@ -93,6 +93,7 @@ export async function seed() {
   await db.insert(schema.visitTypes).values([
     { key: "regular", nameAr: "كشف عادي", nameEn: "Regular visit", sort: 1 },
     { key: "urgent", nameAr: "كشف مستعجل", nameEn: "Urgent visit", sort: 2 },
+    { key: "emergency", nameAr: "طوارئ", nameEn: "Emergency", sort: 3 },
   ]).onConflictDoNothing();
 
   for (const b of BRANCHES) {
@@ -105,6 +106,7 @@ export async function seed() {
     await db.insert(schema.branchPrices).values([
       { branchId: row.id, visitType: "regular", price: b.prices.regular, offered: true },
       { branchId: row.id, visitType: "urgent", price: b.prices.urgent, offered: b.urgentOffered },
+      { branchId: row.id, visitType: "emergency", price: b.slug === "fifth-settlement" ? 5000 : 4000, offered: true },
     ]);
     for (const d of b.days) for (const [s, e] of b.periods) {
       await db.insert(schema.scheduleTemplates).values({
@@ -198,6 +200,33 @@ export async function seed() {
       const [bs] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
       if (bs) for (const p of ["bookings.reschedule_past", "patients.link_account"]) await db.insert(schema.rolePermissions).values({ roleId: bs.id, permission: p }).onConflictDoNothing();
       await db.insert(schema.settings).values({ key: "migration_rules_v3", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
+  // rules v4 (one time): emergency visits (recorded by staff only), new online urgent prices, online days Sat–Wed with 1 regular + 1 urgent
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_rules_v4"));
+    if (!mark) {
+      const all = await db.select().from(schema.branches);
+      for (const b of all) await db.insert(schema.branchPrices).values({ branchId: b.id, visitType: "emergency", price: b.slug === "fifth-settlement" ? 5000 : 4000, offered: true }).onConflictDoNothing();
+      const [op] = await db.select().from(schema.settings).where(eq(schema.settings.key, "onlinePricing"));
+      if (op) await db.update(schema.settings).set({ value: { ...(op.value as object), urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } }).where(eq(schema.settings.key, "onlinePricing"));
+      const online = all.find((b) => b.isOnline);
+      if (online) {
+        await db.update(schema.branchPrices).set({ offered: true }).where(and(eq(schema.branchPrices.branchId, online.id), eq(schema.branchPrices.visitType, "urgent")));
+        const tpls = await db.select().from(schema.scheduleTemplates).where(and(eq(schema.scheduleTemplates.branchId, online.id), eq(schema.scheduleTemplates.active, true)));
+        const st = tpls[0]?.startTime ?? "23:00", et = tpls[0]?.endTime ?? "23:59";
+        for (const t of tpls) if (t.weekday === 4 || t.weekday === 5) await db.update(schema.scheduleTemplates).set({ active: false }).where(eq(schema.scheduleTemplates.id, t.id));
+        for (const wd of [6, 0, 1, 2, 3]) {
+          const t = tpls.find((x) => x.weekday === wd);
+          if (t) await db.update(schema.scheduleTemplates).set({ capacityRegular: 1, capacityUrgent: 1 }).where(eq(schema.scheduleTemplates.id, t.id));
+          else await db.insert(schema.scheduleTemplates).values({ branchId: online.id, weekday: wd, startTime: st, endTime: et, capacityRegular: 1, capacityUrgent: 1 });
+        }
+        await db.execute(sql`update sessions s set status = 'cancelled' from branches b where b.id = s.branch_id and s.branch_id = ${online.id} and s.starts_at > now()
+          and extract(dow from s.date::date) in (4,5) and not exists (select 1 from bookings x where x.session_id = s.id and x.status in ('confirmed','pending_payment','awaiting_transfer'))`);
+        // future online days not generated yet follow the templates; already generated ones get the new places
+        await db.execute(sql`update sessions set capacity_regular = 1, capacity_urgent = 1 where branch_id = ${online.id} and starts_at > now() and extract(dow from date::date) in (6,0,1,2,3)`);
+      }
+      await db.insert(schema.settings).values({ key: "migration_rules_v4", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
   // add social links to an existing identity row (keeps any value the doctor already edited)

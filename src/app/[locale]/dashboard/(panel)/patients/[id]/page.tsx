@@ -40,7 +40,7 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
             const st = displayStatus(b, s.startsAt);
             return (
               <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <span><Link href={`/dashboard/bookings/${b.id}`} className="font-semibold text-crimson">{fmtDate(s.date, locale)}</Link> · {whenLabel(locale, br, s, b)} · {locale === "en" ? br.nameEn : br.nameAr} · {b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</span>
+                <span><Link href={`/dashboard/bookings/${b.id}`} className="font-semibold text-crimson">{fmtDate(s.date, locale)}</Link> · {whenLabel(locale, br, s, b)} · {locale === "en" ? br.nameEn : br.nameAr} · {b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</span>
                 <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
               </li>
             );

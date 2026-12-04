@@ -36,7 +36,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   const pendingDiff = b.pendingSessionId && b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > now ? (b.pendingPrice ?? 0) - b.amountPaid : 0;
   const methods = (await availableMethods({ online: br.isOnline })).filter((m) => m.channel === "gateway").map((m) => ({ key: m.key, name: en ? m.nameEn : m.nameAr }));
   const receipts = await db.select().from(schema.documents).where(and(eq(schema.documents.bookingId, b.id), eq(schema.documents.docType, "receipt")));
-  const visit = b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit");
+  const visit = b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit");
   const waMsg = [
     `السلام عليكم، أرغب في تأكيد حجز بالتحويل.`,
     `رقم الحجز: ${b.code}`, `اسم المريض: ${p.fullName}`, `السن: ${p.age ?? "-"}`, `الفرع: ${br.nameAr}`,

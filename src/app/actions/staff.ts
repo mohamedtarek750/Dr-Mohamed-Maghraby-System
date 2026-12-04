@@ -17,6 +17,7 @@ import { setNewPassword } from "@/server/auth/core";
 import { notifyBooking } from "@/server/services/notify";
 import { sessionsWithCounts, ensureSessions } from "@/server/services/schedule";
 import { DEFAULTS } from "@/server/services/settings";
+import { cairoDate } from "@/server/lib/time";
 
 async function staff(perm?: Permission | Permission[]) {
   const v = await currentViewer();
@@ -48,7 +49,7 @@ export async function reviveAction(bookingId: string) {
 }
 
 const ManualInput = z.object({
-  sessionId: uuid, visitType: z.enum(["regular", "urgent"]), isFollowUp: z.boolean().optional(), allowSameDay: z.boolean().optional(),
+  sessionId: uuid, visitType: z.enum(["regular", "urgent", "emergency"]), isFollowUp: z.boolean().optional(), allowSameDay: z.boolean().optional(),
   patient: z.union([z.object({ id: uuid }), z.object({ fullName: z.string().trim().min(3).max(150), age: z.coerce.number().int().min(0).max(120).nullable(), phone: z.string().max(30) })]),
   payment: z.object({ method: z.enum(["instapay", "vodafone_cash", "cash", "bank_transfer", "other"]), amount: z.coerce.number().int().min(0).optional(), reference: z.string().max(120).optional(), receiptFileId: uuid.nullable().optional() }).nullable(),
   saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(),
@@ -74,17 +75,18 @@ export async function findPatientsAction(q: string) {
     return Promise.all(rows.map(async (p) => ({ id: p.id, fileNo: p.fileNo, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId, cameBefore: await B.cameBefore(db, p.id), noShows: await B.noShowCount(db, p.id) })));
   });
 }
-export async function sessionsForDateAction(branchId: string, date: string) {
+export async function sessionsForDateAction(branchId: string, date: string, includeEnded = false) {
   return act(async () => {
     const a = await staff(["bookings.create_manual", "bookings.reschedule", "schedule.view"]);
     z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(date);
     await ensureSessions(date, date, [uuid.parse(branchId)]);
-    const list = (await sessionsWithCounts({ from: date, to: date, branchId })).filter((x) => new Date(x.endsAt) > new Date());
+    const list = (await sessionsWithCounts({ from: date, to: date, branchId })).filter((x) => (includeEnded && x.date === cairoDate()) || new Date(x.endsAt) > new Date());
     const [pr] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "regular")));
     const [pu] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
+    const [pe] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "emergency")));
     const occ = a.perms.has("bookings.view_occupancy");
     return {
-      prices: { regular: pr?.price ?? 0, urgent: pu?.offered ? pu.price : null },
+      prices: { regular: pr?.price ?? 0, urgent: pu?.offered ? pu.price : null, emergency: pe?.offered ? pe.price : null },
       sessions: list.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime, capR: s.capacityRegular, capU: s.capacityUrgent, takenR: occ ? s.takenRegular : null, takenU: occ ? s.takenUrgent : null })),
     };
   });
@@ -280,7 +282,7 @@ export async function saveBranchAction(id: string | null, input: { slug: string;
   });
 }
 export async function savePriceAction(branchId: string, visitType: string, price: number, offered: boolean) {
-  return act(async () => { const a = await staff("prices.manage"); await A.savePrice(a, uuid.parse(branchId), z.enum(["regular", "urgent"]).parse(visitType), z.number().int().min(0).max(1_000_000).parse(price), offered); });
+  return act(async () => { const a = await staff("prices.manage"); await A.savePrice(a, uuid.parse(branchId), z.enum(["regular", "urgent", "emergency"]).parse(visitType), z.number().int().min(0).max(1_000_000).parse(price), offered); });
 }
 export async function saveMethodAction(key: string, input: { enabled: boolean; instructionsAr?: string | null; instructionsEn?: string | null }) {
   return act(async () => { const a = await staff("payment_methods.manage"); await A.saveMethod(a, z.string().max(60).parse(key), input); });
@@ -303,6 +305,13 @@ export async function saveOnlinePricingAction(v: typeof DEFAULTS.onlinePricing) 
     const a = await staff("prices.manage");
     const n = z.number().int().min(0).max(10_000_000);
     await A.saveSetting(a, "onlinePricing", z.object({ egypt: n, egyptianAbroad: n, foreignAbroad: n, urgentEgypt: n, urgentEgyptianAbroad: n, urgentForeignAbroad: n }).parse(v));
+  });
+}
+export async function saveOnlineRulesAction(v: typeof DEFAULTS.onlineRules) {
+  return act(async () => {
+    const a = await staff("prices.manage");
+    const t = z.object({ egypt: z.boolean(), egyptianAbroad: z.boolean(), foreignAbroad: z.boolean() });
+    await A.saveSetting(a, "onlineRules", z.object({ urgentReleaseHours: z.number().int().min(0).max(24 * 30), regularTiers: t, urgentTiers: t }).parse(v));
   });
 }
 export async function saveIdentityAction(v: typeof DEFAULTS.identity) {

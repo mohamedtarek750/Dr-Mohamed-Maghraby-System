@@ -19,7 +19,7 @@ export default async function Bookings({ params, searchParams }: { params: Promi
   const clean = (k: string, re: RegExp) => (sp[k] && re.test(sp[k]!) ? sp[k] : undefined);
   const f = {
     branchId: clean("branch", /^[0-9a-f-]{36}$/), from: clean("from", /^\d{4}-\d{2}-\d{2}$/), to: clean("to", /^\d{4}-\d{2}-\d{2}$/),
-    status: clean("status", /^[a-z_]+$/), visitType: clean("vt", /^(regular|urgent)$/), source: clean("source", /^(online|staff)$/),
+    status: clean("status", /^[a-z_]+$/), visitType: clean("vt", /^(regular|urgent|emergency)$/), source: clean("source", /^(online|staff)$/),
     method: clean("method", /^[a-z_]+$/), callStatus: clean("call", /^[a-z_]+$/), q: sp.q?.slice(0, 80), sessionId: clean("session", /^[0-9a-f-]{36}$/),
   };
   const rows = await listBookings(f);
@@ -51,7 +51,7 @@ export default async function Bookings({ params, searchParams }: { params: Promi
         {sel("status", [["active", L(locale, "نشط", "Active")], ...Object.entries(STATUS).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string])], L(locale, "كل الحالات", "All statuses"))}
         <input type="date" name="from" defaultValue={sp.from} className="input min-w-0" aria-label={L(locale, "من", "From")} />
         <input type="date" name="to" defaultValue={sp.to} className="input min-w-0" aria-label={L(locale, "إلى", "To")} />
-        {sel("vt", [["regular", L(locale, "عادي", "Regular")], ["urgent", L(locale, "مستعجل", "Urgent")]], L(locale, "نوع الكشف", "Visit type"))}
+        {sel("vt", [["regular", L(locale, "عادي", "Regular")], ["urgent", L(locale, "مستعجل", "Urgent")], ["emergency", L(locale, "طوارئ", "Emergency")]], L(locale, "نوع الكشف", "Visit type"))}
         {sel("source", [["online", L(locale, "أونلاين", "Online")], ["staff", L(locale, "موظف", "Staff")]], L(locale, "المصدر", "Source"))}
         {v.perms.has("payments.view") && sel("method", Object.entries(METHOD_NAMES).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string]), L(locale, "طريقة الدفع", "Payment method"))}
         {sel("call", Object.entries(CALL_STATUS).map(([k, x]) => [k, x[locale === "en" ? 1 : 0]] as [string, string]), L(locale, "حالة المكالمة", "Call status"))}
@@ -70,7 +70,7 @@ export default async function Bookings({ params, searchParams }: { params: Promi
                   <td><Link href={`/dashboard/bookings/${b.id}`} className="font-mono text-crimson" dir="ltr">{b.code}</Link></td>
                   <td>{p.fullName}{contact && <span className="block text-xs text-muted" dir="ltr">{p.phone}</span>}</td>
                   <td className="whitespace-nowrap">{fmtShortDate(s.date, locale)} · {br.isOnline ? L(locale, "أونلاين", "online") + (b.appointmentTime ? ` ${fmtTime12(b.appointmentTime, locale)}` : "") : fmtTime12(s.startTime, locale)}<span className="block text-xs text-muted">{locale === "en" ? br.nameEn : br.nameAr}</span></td>
-                  <td>{b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}{b.source === "staff" && <span className="block text-xs text-muted">{L(locale, "موظف", "staff")}</span>}</td>
+                  <td>{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}{b.source === "staff" && <span className="block text-xs text-muted">{L(locale, "موظف", "staff")}</span>}</td>
                   <td><span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span></td>
                   {v.perms.has("payments.view") && <td>{money(b.amountPaid, locale)}</td>}
                 </tr>

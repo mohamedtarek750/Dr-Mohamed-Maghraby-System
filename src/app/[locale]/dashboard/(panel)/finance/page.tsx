@@ -61,7 +61,7 @@ export default async function Finance({ params, searchParams }: { params: Promis
         <Breakdown title={L(locale, "البوابة مقابل اليدوي", "Gateway vs manual")} rows={r.byChannel} fmt={(k) => (k === "gateway" ? L(locale, "بوابة الدفع", "Gateway") : L(locale, "يدوي", "Manual"))} />
         <Breakdown title={L(locale, "حسب طريقة الدفع", "By payment method")} rows={r.byMethod} fmt={(k) => methodName(k, locale)} />
         <Breakdown title={L(locale, "حسب الفرع", "By branch")} rows={r.byBranch} fmt={(k) => k.split("|")[locale === "en" ? 1 : 0]} />
-        <Breakdown title={L(locale, "حسب نوع الكشف", "By visit type")} rows={r.byVisitType} fmt={(k) => (k === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular"))} />
+        <Breakdown title={L(locale, "حسب نوع الكشف", "By visit type")} rows={r.byVisitType} fmt={(k) => (k === "emergency" ? L(locale, "طوارئ", "Emergency") : k === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular"))} />
         <Breakdown title={L(locale, "حسب من سجّل الدفعة", "By who recorded it")} rows={r.byStaff} fmt={(k) => (k === "gateway" ? L(locale, "البوابة (تلقائي)", "Gateway (automatic)") : k)} />
       </div>
     </div>
