@@ -284,7 +284,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
               setError(null);
               start(async () => {
                 const r = await createHoldAction({ sessionId: period.id, visitType, patientId, isFollowUp: !!followUp, consents, method: method!,
-                  ...(branch.isOnline ? { residenceCountry: residence.country, nationality: residence.nationality, passportDocId: residence.nationality === "EG" ? null : residence.passportDocId } : {}) });
+                  ...(branch.isOnline ? { residenceCountry: residence.country, nationality: residence.nationality, passportDocId: residence.country === "EG" ? null : residence.passportDocId } : {}) });
                 if (!r.ok) {
                   setError(r.error);
                   if (r.error === "period_full" || r.error === "period_closed") { availabilityAction(branch.id).then((x) => x.ok && setDays((x.data as { days: Days }).days)); setTimeout(() => go("period"), 1200); }
@@ -451,7 +451,7 @@ function ResidenceStep({ branchId, patientId, visitType, value, onChange, onNext
     onlinePriceAction(branchId, visitType, value.country, value.nationality).then((r) => r.ok && onChange({ ...value, price: r.data as number }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value.country, value.nationality, branchId, visitType]);
-  const needPassport = !!value.nationality && value.nationality !== "EG"; // Egyptians do not upload a passport
+  const needPassport = !!value.country && value.country !== "EG"; // only patients living outside Egypt upload a passport
   const ready = !!value.country && !!value.nationality && (!needPassport || !!value.passportDocId) && value.price != null;
   return (
     <div className="space-y-4">

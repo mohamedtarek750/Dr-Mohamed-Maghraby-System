@@ -43,13 +43,13 @@ describe("urgent places", () => {
 });
 
 describe("online consultations", () => {
-  it("price follows residence and nationality; only non-Egyptians upload a passport", async () => {
+  it("price follows residence and nationality; only patients living outside Egypt upload a passport", async () => {
     expect(onlineTier("EG", "SA")).toBe("egypt");
     expect(onlineTier("AE", "EG")).toBe("egyptianAbroad");
     expect(onlineTier("DE", "DE")).toBe("foreignAbroad");
     const s = await makeSession("online", 100, [13, 2]);
     const p = await makePatient();
-    await expect(hold(p, s.id, "regular", { residenceCountry: "DE", nationality: "DE" })).rejects.toThrow("passport_required"); // only non-Egyptians need a passport
+    await expect(hold(p, s.id, "regular", { residenceCountry: "DE", nationality: "DE" })).rejects.toThrow("passport_required"); // living outside Egypt needs a passport
     const sharp = (await import("sharp")).default;
     const png = await sharp({ create: { width: 20, height: 20, channels: 3, background: "#ffffff" } }).png().toBuffer();
     const fileId = await storeUpload(png, p.user.id);
@@ -60,8 +60,10 @@ describe("online consultations", () => {
     const q = await makePatient();
     const doc2 = await addDocument({ patientId: q.patient.id, fileId, docType: "passport", uploadedBy: q.user.id });
     expect((await hold(q, s.id, "regular", { residenceCountry: "DE", nationality: "DE", passportDocId: doc2.id })).price).toBe(10000);
-    const eg = await makePatient(); // an Egyptian abroad books without a passport
-    expect((await hold(eg, s.id, "regular", { residenceCountry: "SA", nationality: "EG" })).price).toBe(5000);
+    const eg = await makePatient(); // living in Egypt (any nationality) books without a passport
+    expect((await hold(eg, s.id, "regular", { residenceCountry: "EG", nationality: "SA" })).price).toBe(3000);
+    const ab = await makePatient(); // an Egyptian living abroad still needs one
+    await expect(hold(ab, s.id, "regular", { residenceCountry: "SA", nationality: "EG" })).rejects.toThrow("passport_required");
     const byCountry = await patientsByCountry();
     void byCountry;
   });
