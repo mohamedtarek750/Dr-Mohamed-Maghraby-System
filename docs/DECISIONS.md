@@ -49,3 +49,10 @@ Choices made during the build where the specification left room, or where a libr
 | Cards issued outside Egypt | Not assumed — depends on the Paymob account |
 | Domain | Vercel URL for now (`APP_URL`) |
 | Staff 2FA | Off during the trial (`STAFF_2FA_REQUIRED=false`), on at handover |
+
+## Open questions (waiting for the clinic)
+
+| Item | Current behaviour | Waiting for |
+| --- | --- | --- |
+| Online urgent prices for patients abroad (6,000 Egyptian abroad / 11,000 foreigner, noted "within a week") | Never used: patients abroad always take the shared place at 5,000 / 10,000 | The clinic's rule for when the urgent price applies (e.g. appointment within 7 days of booking, or drop these prices) |
+| Paymob go-live | Payments run in test mode (`PAYMENT_PROVIDER=mock`, `ALLOW_MOCK_PAYMENTS=true`) | A guided setup session with the owner: API key, `PAYMOB_HMAC_SECRET` (callbacks are refused without it), integration IDs, then a low-value live test per `docs/PAYMOB_SETUP.md`. Refunds stay manual (no gateway refund calls). |
