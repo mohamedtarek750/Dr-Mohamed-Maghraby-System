@@ -6,7 +6,6 @@ import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { fmtDate } from "../lib/time";
 import { effectiveCapacity, takenSeats } from "./schedule";
-import { getSetting } from "./settings";
 
 /** A patient asks to be told when a place frees up in a full period. */
 export async function joinWaitlist(sessionId: string, emailRaw: string, userId: string | null, ip: string, who?: { residence: string; nationality: string }) {
@@ -23,10 +22,10 @@ export async function notifyWaitlist(sessionId: string) {
   try {
     const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
     if (!s || s.status !== "open" || s.startsAt <= new Date()) return 0;
-    const policy = await getSetting("policy");
+    const { releaseHoursFor } = await import("./bookings");
     const takenU = await takenSeats(db, s.id, "urgent");
     const takenR = await takenSeats(db, s.id, "regular");
-    const cap = effectiveCapacity(s, takenU, policy.urgentReleaseHours);
+    const cap = effectiveCapacity(s, takenU, await releaseHoursFor(db, s.branchId)); // online places never turn into regular ones
     if (takenR >= cap.regular && takenU >= cap.urgent) return 0;
     const waiting = await db.select().from(schema.waitlist).where(and(eq(schema.waitlist.sessionId, s.id), isNull(schema.waitlist.notifiedAt)));
     if (!waiting.length) return 0;
@@ -44,4 +43,11 @@ export async function notifyWaitlist(sessionId: string) {
     }
     return waiting.length;
   } catch (e) { console.error("waitlist notify failed", e); return 0; }
+}
+
+/** A whole day may have more room now (closed day reopened): check every period of that day. */
+export async function notifyWaitlistForDate(branchId: string, date: string) {
+  const list = await db.select({ id: schema.sessions.id }).from(schema.sessions)
+    .where(and(eq(schema.sessions.branchId, branchId), eq(schema.sessions.date, date), eq(schema.sessions.status, "open")));
+  for (const x of list) await notifyWaitlist(x.id);
 }

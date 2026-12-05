@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, eq, gte, lt } from "drizzle-orm";
+import { and, eq, gte, lt, ne } from "drizzle-orm";
 import { sweepExpiredHolds } from "@/server/services/bookings";
 import { cleanupAuth } from "@/server/auth/core";
 import { db, schema } from "@/server/db";
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   const tomorrow = addDays(today, 1);
   const rows = await db.select({ id: schema.bookings.id }).from(schema.bookings)
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
-    .where(and(eq(schema.bookings.status, "confirmed"), gte(schema.sessions.date, tomorrow), lt(schema.sessions.date, addDays(tomorrow, 1))));
+    .where(and(eq(schema.bookings.status, "confirmed"), ne(schema.sessions.status, "cancelled"), gte(schema.sessions.date, tomorrow), lt(schema.sessions.date, addDays(tomorrow, 1))));
   for (const r of rows) await notifyBooking(r.id, "reminder");
   const D = await import("@/server/services/digest");
   const safe = (p: Promise<number>, what: string) => p.catch((e) => { console.error(`${what} failed`, e); return 0; });

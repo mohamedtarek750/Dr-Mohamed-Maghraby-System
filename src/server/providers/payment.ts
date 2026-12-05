@@ -120,7 +120,9 @@ export class PaymobPaymentProvider implements PaymentProvider {
     const b = body as { type?: string; obj?: Record<string, unknown> };
     if (!b?.obj || (b.type && b.type !== "TRANSACTION")) return null;
     const hmac = query.get("hmac") || "";
-    const expected = paymobHmac(b.obj, process.env.PAYMOB_HMAC_SECRET || "");
+    const secret = process.env.PAYMOB_HMAC_SECRET || "";
+    if (!secret) return null; // never trust a callback that cannot be verified
+    const expected = paymobHmac(b.obj, secret);
     if (!hmac || !safeEqual(hmac.toLowerCase(), expected)) return null;
     const o = b.obj;
     const order = (o.order || {}) as Record<string, unknown>;

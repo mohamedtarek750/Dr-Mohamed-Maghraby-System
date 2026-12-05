@@ -3,6 +3,7 @@ import { db, schema } from "../db";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { fmtDate } from "../lib/time";
+import { csvCell } from "@/lib/csv";
 
 const t12 = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "ص" : "م"}`; };
 
@@ -24,13 +25,18 @@ export async function sendMorningDigest(date: string) {
     where s.date = ${date} and s.status = 'open'
     group by s.id, s.start_time, s.end_time, br.name_ar, br.is_online, br.name_ar
     order by br.name_ar, s.start_time`)) as unknown as { start_time: string; end_time: string; name_ar: string; is_online: boolean; regular: number; urgent: number; emergency: number; follow_ups: number; first_visits: number }[];
-  const total = rows.reduce((n, r) => n + Number(r.regular) + Number(r.urgent) + Number(r.emergency), 0);
-  const lines = rows.length
+  // emergencies sit on a hidden holder row (not a period): count them separately so the total matches the names below
+  const [em] = (await db.execute(sql`select count(*)::int as n from bookings b join sessions s on s.id = b.session_id
+    where s.date = ${date} and s.status = 'emergency' and b.status = 'confirmed'`)) as unknown as { n: number }[];
+  const emergencies = Number(em?.n ?? 0);
+  const total = rows.reduce((n, r) => n + Number(r.regular) + Number(r.urgent) + Number(r.emergency), 0) + emergencies;
+  const periodLines = rows.length
     ? rows.map((r) => `• ${r.name_ar}${r.is_online ? "" : ` (${t12(r.start_time)} – ${t12(r.end_time)})`}: ${Number(r.regular) + Number(r.urgent)} مريض — ${r.first_visits} كشف أول و${r.follow_ups} متابعة${Number(r.urgent) ? `، منهم ${r.urgent} مستعجل` : ""}${Number(r.emergency) ? `، و${r.emergency} طوارئ` : ""}`)
     : ["لا توجد فترات عمل اليوم."];
+  const lines = emergencies ? [...periodLines, `• حالات طوارئ: ${emergencies}`] : periodLines;
   const pts = (await db.execute(sql`select br.name_ar, br.is_online, s.start_time, b.visit_type, b.is_follow_up, b.appointment_time, b.call_by_phone, p.full_name
     from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
-    where s.date = ${date} and b.status = 'confirmed'
+    where s.date = ${date} and b.status = 'confirmed' and s.status in ('open', 'emergency')
     order by br.name_ar, s.start_time, b.appointment_time nulls last, b.visit_type, p.full_name`)) as unknown as { name_ar: string; is_online: boolean; start_time: string; visit_type: string; is_follow_up: boolean; appointment_time: string | null; call_by_phone: boolean; full_name: string }[];
   const groups = new Map<string, string[]>();
   for (const r of pts) {
@@ -59,7 +65,7 @@ export async function sendMorningDigest(date: string) {
   return owners.length;
 }
 
-const csv = (rows: unknown[][]) => "\ufeff" + rows.map((r) => r.map((v) => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(",")).join("\n");
+const csv = (rows: unknown[][]) => "\ufeff" + rows.map((r) => r.map(csvCell).join(",")).join("\n"); // csvCell also blocks spreadsheet formulas
 
 async function ownerEmails() {
   return (await db.select({ email: schema.users.email }).from(schema.users)
@@ -106,7 +112,7 @@ export async function alertUnscheduledOnline(tomorrow: string) {
   const rows = (await db.execute(sql`
     select b.code, p.full_name from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id
     join patient_profiles p on p.id = b.patient_id
-    where br.is_online and b.status = 'confirmed' and b.appointment_time is null and s.date = ${tomorrow}`)) as unknown as { code: string; full_name: string }[];
+    where br.is_online and b.status = 'confirmed' and b.appointment_time is null and s.date = ${tomorrow} and s.status = 'open'`)) as unknown as { code: string; full_name: string }[];
   if (!rows.length) return 0;
   const { alertPermissions } = await import("../auth/core");
   const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
@@ -126,7 +132,7 @@ export async function alertPhoneCalls(today: string) {
   const rows = (await db.execute(sql`
     select b.code, b.appointment_time, p.full_name, p.phone from bookings b join sessions s on s.id = b.session_id
     join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
-    where br.is_online and b.status = 'confirmed' and b.call_by_phone and s.date = ${today}
+    where br.is_online and b.status = 'confirmed' and b.call_by_phone and s.date = ${today} and s.status in ('open', 'emergency')
     order by b.appointment_time nulls last`)) as unknown as { code: string; appointment_time: string | null; full_name: string; phone: string }[];
   if (!rows.length) return 0;
   const { alertPermissions } = await import("../auth/core");

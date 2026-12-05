@@ -1,7 +1,7 @@
 "use server";
 import { z } from "zod";
 import { cookies } from "next/headers";
-import { act, clearSessionCookie, clientIp, currentSession, currentViewer, setSessionCookie, userAgent, SESSION_COOKIE } from "@/server/web/current";
+import { act, clearSessionCookie, clientIp, currentSession, currentViewer, requireFreshSignIn, setSessionCookie, userAgent, SESSION_COOKIE } from "@/server/web/current";
 import * as auth from "@/server/auth/core";
 import { fail } from "@/server/lib/errors";
 import { env } from "@/server/lib/env";
@@ -96,6 +96,7 @@ export async function startTotpAction() {
   return act(async () => {
     const v = await currentViewer();
     if (!v) fail("session_expired", 401);
+    requireFreshSignIn(v!);
     const { uri, secret } = await auth.startTotpSetup(v!.user.id, v!.user.email);
     const QR = (await import("qrcode")).default;
     return { qr: await QR.toDataURL(uri, { margin: 1, width: 220 }), secret };
@@ -112,6 +113,7 @@ export async function enableEmailOtpAction() {
   return act(async () => {
     const v = await currentViewer();
     if (!v) fail("session_expired", 401);
+    requireFreshSignIn(v!);
     return { backupCodes: await auth.enableEmailOtp(v!.user.id) };
   });
 }

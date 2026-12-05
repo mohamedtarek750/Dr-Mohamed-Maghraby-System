@@ -8,10 +8,17 @@ export async function myProfiles(accountId: string) {
   return db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.accountId, accountId), eq(schema.patientProfiles.anonymized, false))).orderBy(schema.patientProfiles.createdAt);
 }
 
+/** A person's name: no links, no markup and no spreadsheet formulas (names end up in emails and Excel files). */
+export function cleanName(raw: string) {
+  const name = raw.trim().replace(/\s+/g, " ");
+  if (/(https?:|:\/\/|www\.|[<>{}\[\]\\|`]|\.(com|net|org|io|xyz|me|link|app)\b)/i.test(name) || /^[=+\-@]/.test(name)) fail("name_invalid");
+  return name;
+}
+
 export async function createProfile(input: { accountId: string | null; fullName: string; age?: number | null; phone: string; gender?: string | null; createdBy: string }) {
   const phone = normalizePhone(input.phone);
   if (!phone) fail("phone_invalid");
-  const name = input.fullName.trim().replace(/\s+/g, " ");
+  const name = cleanName(input.fullName);
   if (name.split(" ").length < (input.accountId ? 3 : 2)) fail("name_three_parts");
   const [p] = await db.insert(schema.patientProfiles).values({
     accountId: input.accountId, fullName: name, age: input.age ?? null, phone: phone!, gender: input.gender || null, createdBy: input.createdBy,
@@ -22,7 +29,7 @@ export async function createProfile(input: { accountId: string | null; fullName:
 export async function updateProfile(accountId: string, id: string, input: { fullName: string; age?: number | null; phone: string; gender?: string | null }) {
   const phone = normalizePhone(input.phone);
   if (!phone) fail("phone_invalid");
-  const [p] = await db.update(schema.patientProfiles).set({ fullName: input.fullName.trim(), age: input.age ?? null, phone: phone!, gender: input.gender || null })
+  const [p] = await db.update(schema.patientProfiles).set({ fullName: cleanName(input.fullName), age: input.age ?? null, phone: phone!, gender: input.gender || null })
     .where(and(eq(schema.patientProfiles.id, id), eq(schema.patientProfiles.accountId, accountId))).returning();
   if (!p) fail("not_found", 404);
   return p;

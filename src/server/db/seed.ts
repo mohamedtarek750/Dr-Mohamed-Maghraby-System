@@ -162,6 +162,13 @@ export async function seed() {
       faq.en = faq.en.replace(oldOnlineEn, "A: Yes. Online consultations are held on Zoom inside and outside Egypt, Saturday to Wednesday. You choose the day, then the clinic team contacts you to set the exact time with the doctor.");
       await db.update(schema.contentBlocks).set({ ar: faq.ar, en: faq.en, updatedAt: new Date() }).where(eq(schema.contentBlocks.key, "faq"));
     }
+    // urgent places are only offered once regular places are full (never "at any time")
+    {
+      const [f] = await db.select().from(schema.contentBlocks).where(eq(schema.contentBlocks.key, "faq"));
+      if (f && (f.ar.includes("ج: عدد محدود من الأماكن في كل فترة يُحجز بسعر الكشف المستعجل، ويمكن اختياره عند امتلاء الكشف العادي أو في أي وقت.") || f.en.includes("A: Each period has a small number of places booked at the urgent price. You can choose it when regular places are full, or at any time."))) {
+        await db.update(schema.contentBlocks).set({ ar: f.ar.replace("ج: عدد محدود من الأماكن في كل فترة يُحجز بسعر الكشف المستعجل، ويمكن اختياره عند امتلاء الكشف العادي أو في أي وقت.", "ج: عدد محدود من الأماكن في كل فترة يُحجز بسعر الكشف المستعجل، ويُتاح فقط عندما تمتلئ أماكن الكشف العادي في الفترة."), en: f.en.replace("A: Each period has a small number of places booked at the urgent price. You can choose it when regular places are full, or at any time.", "A: Each period has a small number of places booked at the urgent price. They open only once the regular places in that period are full."), updatedAt: new Date() }).where(eq(schema.contentBlocks.key, "faq"));
+      }
+    }
     if (faq && faq.ar.includes("معروضة دائمًا في صفحة الأسعار")) {
       await db.update(schema.contentBlocks).set({
         ar: faq.ar.replace(/س: ما سعر الكشف[?؟]\nج: [^\n]*\n\n/, ""),

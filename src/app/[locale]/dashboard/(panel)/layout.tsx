@@ -13,6 +13,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
   const { locale } = await params;
   setRequestLocale(locale);
   const v = await requireStaff(locale);
+  (await import("@/server/services/bookings")).sweepSoon(); // expired transfer holds are closed during the day too
   const items: { href: string; label: string; icon: string; group: string; perm?: Permission[] }[] = [
     { group: "today", icon: "home", href: "/dashboard", label: L(locale, "الرئيسية", "Home") },
     { group: "today", icon: "plus", href: "/dashboard/new-booking", label: L(locale, "حجز جديد", "New booking"), perm: ["bookings.create_manual"] },

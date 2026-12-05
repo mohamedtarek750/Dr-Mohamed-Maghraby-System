@@ -23,7 +23,10 @@ async function patient() {
 
 export async function availabilityAction(branchId: string, who?: { residence: string; nationality: string }) {
   const cc = z.string().regex(/^[A-Z]{2}$/);
-  return act(async () => branchAvailability(z.string().uuid().parse(branchId), new Date(), who ? { residence: cc.parse(who.residence), nationality: cc.parse(who.nationality) } : undefined));
+  return act(async () => {
+    (await import("@/server/services/bookings")).sweepSoon(); // a freed place shows up (and the waiting list hears) without waiting for the morning job
+    return branchAvailability(z.string().uuid().parse(branchId), new Date(), who ? { residence: cc.parse(who.residence), nationality: cc.parse(who.nationality) } : undefined);
+  });
 }
 
 export async function wizardStateAction() {
@@ -81,7 +84,8 @@ export async function createHoldAction(input: z.infer<typeof HoldInput>) {
     if (d.consents.telemedicine) consents.telemedicine = now;
     const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, d.sessionId));
     if (!s) fail("not_found", 404);
-    const methods = await availableMethods({ online: true, atCheckout: true });
+    const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s!.branchId));
+    const methods = await availableMethods({ online: !!br?.isOnline, atCheckout: true }); // online-only methods are not offered for clinic visits
     const m = methods.find((x) => x.key === d.method);
     if (!m) fail(["instapay", "vodafone_cash", "international_transfer"].includes(d.method) ? "transfer_closed_now" : "invalid_method");
     const manual = m!.channel === "manual";

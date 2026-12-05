@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lt, ne, inArray } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, ne, inArray, sql } from "drizzle-orm";
 import { generateSecret, generateURI, verify as totpVerify } from "otplib";
 import { db, schema } from "../db";
 import { hashPassword, randomToken, sha256, sixDigit, verifyPassword } from "../lib/crypto";
@@ -38,7 +38,7 @@ export async function resolveSession(token: string | undefined) {
   if (row.auth_sessions.stage === "full" && Date.now() - row.auth_sessions.lastSeenAt.getTime() > 60_000) {
     await db.update(schema.authSessions).set({ lastSeenAt: new Date(), expiresAt: new Date(Date.now() + ttl) }).where(eq(schema.authSessions.id, sid));
   }
-  return { sessionId: sid, stage: row.auth_sessions.stage, user: row.users };
+  return { sessionId: sid, stage: row.auth_sessions.stage, user: row.users, startedAt: row.auth_sessions.createdAt };
 }
 
 export async function destroySession(token: string) {
@@ -135,7 +135,7 @@ export async function signUp(input: { email: string; password: string; phone: st
   const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, email));
   if (exists) fail("email_taken");
   const [user] = await db.insert(schema.users).values({
-    kind: "patient", email, phone, name: input.name.trim(), locale: input.locale, passwordHash: await hashPassword(input.password),
+    kind: "patient", email, phone, name: (await import("../services/patients")).cleanName(input.name), locale: input.locale, passwordHash: await hashPassword(input.password),
     consentAt: new Date(), consentVersion: CONSENT_VERSION,
   }).returning();
   await audit(user.id, "auth.signup", "user", user.id, { consentVersion: CONSENT_VERSION });
@@ -155,25 +155,35 @@ export async function verifyEmail(userId: string, code: string) {
   await audit(userId, "auth.email_verified", "user", userId);
 }
 
+/** How many times a rate-limit key was used inside its current window (without counting this call). */
+async function recentCount(key: string, windowSec: number) {
+  const rows = (await db.execute(sql`select count from rate_limits where key = ${key} and window_start >= now() - make_interval(secs => ${windowSec})`)) as unknown as { count: number }[];
+  return Number(rows[0]?.count ?? 0);
+}
+
 /* ------------ sign-in ------------ */
 export type SignInResult = { token: string; stage: "full" | "2fa"; method?: "totp" | "email"; code?: string | null; user: User };
 
 export async function signIn(input: { email: string; password: string; ip: string; staff: boolean; userAgent?: string }): Promise<SignInResult> {
   await rateLimit(`signin:${input.ip}`, 30, 900);
   const email = normalizeEmail(input.email);
-  await rateLimit(`signin-email:${email}`, 15, 900);
+  // a wide cap per account (guessing from many places); wrong passwords are limited per account AND network address,
+  // so a stranger typing wrong passwords cannot lock the doctor or the team out of their own accounts
+  await rateLimit(`signin-email:${email}`, 100, 900);
+  const failKey = `signin-fail:${email}:${input.ip}`;
+  if ((await recentCount(failKey, 900)) >= 5) fail("too_many_attempts", 429);
   const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email));
   if (!user || !user.active || (input.staff ? user.kind !== "staff" : user.kind !== "patient")) {
     await verifyPassword(input.password, "scrypt$AAAA$AAAA"); // equalise timing
+    await rateLimit(failKey, 1_000, 900).catch(() => {});
     fail("bad_credentials");
   }
-  if (user!.lockedUntil && user!.lockedUntil > new Date()) fail("account_locked", 423);
   const ok = await verifyPassword(input.password, user!.passwordHash);
   if (!ok) {
-    const n = user!.failedLogins + 1;
-    await db.update(schema.users).set({ failedLogins: n, lockedUntil: n >= 5 ? new Date(Date.now() + 15 * 60_000) : null }).where(eq(schema.users.id, user!.id));
+    await db.update(schema.users).set({ failedLogins: user!.failedLogins + 1 }).where(eq(schema.users.id, user!.id));
     await audit(user!.id, "auth.signin_failed", "user", user!.id);
-    fail(n >= 5 ? "account_locked" : "bad_credentials", n >= 5 ? 423 : 400);
+    await rateLimit(failKey, 1_000, 900).catch(() => {});
+    fail("bad_credentials");
   }
   await db.update(schema.users).set({ failedLogins: 0, lockedUntil: null }).where(eq(schema.users.id, user!.id));
   const u = user!;

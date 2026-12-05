@@ -111,7 +111,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
           <h2 className="font-bold">{L(locale, "تغيير أو إلغاء الموعد", "Change or cancel")}</h2>
           {closedByClinic && <Alert kind="warn">{L(locale, "نعتذر، أغلقت العيادة هذا اليوم. تواصل معنا لنقل موعدك مجانًا أو لإلغائه واسترداد المبلغ كاملًا.", "Sorry, the clinic closed this day. Contact us to move it for free or cancel it for a full refund.")}</Alert>}
           <p className="text-sm">{L(locale, "لتغيير موعدك أو إلغائه تواصل مع فريق العيادة، وسيتولى ذلك لك ويتفق معك على أي فرق أو مبلغ مسترد.", "To change or cancel your appointment, contact the clinic team; they will handle it and arrange any difference or refund with you.")}</p>
-          <WhatsAppButtons numbers={["01055011901"]} message={L(locale, `أريد تغيير أو إلغاء الحجز رقم ${b.code}`, `I would like to change booking ${b.code}`)} />
+          <WhatsAppButtons numbers={[c.transfer.whatsapp]} message={L(locale, `أريد تغيير أو إلغاء الحجز رقم ${b.code}`, `I would like to change booking ${b.code}`)} />
         </div>
       )}
       {(b.status === "pending_payment" || b.status === "awaiting_transfer") && holdActive(b) && <CancelBooking bookingId={b.id} refund={0} />}

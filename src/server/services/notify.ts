@@ -5,7 +5,7 @@ import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { fmtDate, fmtTime12 } from "../lib/time";
 
-type Kind = "confirmed" | "awaiting_transfer" | "hold_expired" | "cancelled" | "refund_approved" | "refund_sent" | "rescheduled" | "schedule_changed" | "meeting_link" | "reminder" | "no_seat_refund";
+type Kind = "confirmed" | "awaiting_transfer" | "hold_expired" | "cancelled" | "refund_approved" | "refund_sent" | "rescheduled" | "schedule_changed" | "meeting_link" | "reminder" | "no_seat_refund" | "extra_payment_refund";
 
 const SUBJECTS: Record<Kind, [string, string]> = {
   confirmed: ["تم تأكيد موعدك", "Your appointment is confirmed"],
@@ -19,6 +19,7 @@ const SUBJECTS: Record<Kind, [string, string]> = {
   meeting_link: ["رابط موعدك الأونلاين", "Your online appointment link"],
   reminder: ["تذكير بموعدك", "Appointment reminder"],
   no_seat_refund: ["اكتمل الموعد قبل إتمام دفعك — سنرد المبلغ كاملًا", "The period filled before your payment completed — full refund"],
+  extra_payment_refund: ["وصلنا منك مبلغ لا يحتاجه حجزك — سنرده لك", "We received a payment your booking does not need — we will return it"],
 };
 
 /** Neutral emails: never mention the specialty, a diagnosis or documents. */
@@ -65,6 +66,11 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
         ? "حجز مريض آخر المكان الأخير في هذه الفترة قبل اكتمال دفعك بلحظات، لذلك لم يُؤكَّد حجزك. نعتذر عن ذلك.\nسيتواصل معك فريق العيادة لإرجاع المبلغ كاملًا لك."
         : "Another patient took the last place in this period moments before your payment completed, so your booking was not confirmed. We apologise.\nThe clinic team will contact you to return the full amount.");
       out.push((l === "ar" ? "احجز موعدًا آخر: " : "Book another time: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/book`);
+    }
+    if (kind === "extra_payment_refund") {
+      out.unshift(l === "ar"
+        ? "وصلنا منك دفع لهذا الحجز لم يكن مطلوبًا (دفع مكرر، أو حجز ملغى، أو حجز قديم ولك حجز آخر في نفس اليوم). لم يتغير شيء في مواعيدك.\nسيتواصل معك فريق العيادة لإرجاع المبلغ."
+        : "We received a payment this booking did not need (a repeated payment, a cancelled booking, or an old booking while you already have another one that day). Your appointments did not change.\nThe clinic team will contact you to return the money.");
     }
     if (extra?.note) out.push(extra.note);
     out.push((l === "ar" ? "تفاصيل الحجز: " : "Booking details: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/account/bookings/${b.id}`);

@@ -195,9 +195,23 @@ export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt"> & { n
  */
 export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number, actorId: string | null, paymentId: string | null) {
   const b = await lockBooking(tx, bookingId);
-  if (b.status === "confirmed") {
+  /** Money arrived that the booking does not need: keep it on record and ask the team to send it back. */
+  const extraMoney = async (extra: number, kind: string, reason: string, msg: string) => {
     await tx.update(schema.bookings).set({ amountPaid: b.amountPaid + paid }).where(eq(schema.bookings.id, b.id));
+    if (extra <= 0) return;
+    await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId, amount: extra, reason });
+    await tx.insert(schema.staffAlerts).values({ kind, bookingId: b.id, message: `${msg} (${b.code}) — أرجع ${extra} جنيه للمريض ثم سجّلها من صفحة الحجز` });
+    await logEvent(tx, b.id, kind, b.status, b.status, actorId, { paid, extra });
+  };
+  if (b.status === "confirmed") {
+    // e.g. a second checkout (kiosk + card) both paid: only the part above the price is extra
+    await extraMoney(Math.min(paid, b.amountPaid + paid - b.price), "paid_twice", "duplicate_payment", "وصل مبلغ زائد لحجز مؤكد ومدفوع بالفعل");
     return "already_confirmed" as const;
+  }
+  if (!["pending_payment", "awaiting_transfer", "expired"].includes(b.status)) {
+    // the booking was cancelled/refunded/under review: never bring it back by itself
+    await extraMoney(paid, "paid_after_cancel", "paid_after_cancellation", "وصل دفع لحجز ملغى أو قيد المراجعة");
+    return "paid_after_cancel" as const;
   }
   const s = await lockSession(tx, b.sessionId);
   const stillHeld = holdActive(b);
@@ -208,6 +222,9 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
     const taken = await takenSeats(tx, s.id, b.visitType, b.id);
     seatFree = taken < (await capacityNow(tx, s, b.visitType, b.id)) && s.status === "open";
   }
+  // an older checkout finished late while the patient already has another booking that day
+  const sameDay = seatFree ? await sameDayBooking(tx, b.patientId, s.date, b.id) : null;
+  if (sameDay) seatFree = false;
   if (seatFree) {
     await tx.update(schema.bookings).set({ status: "confirmed", amountPaid: b.amountPaid + paid, confirmedAt: new Date(), holdExpiresAt: null })
       .where(eq(schema.bookings.id, b.id));
@@ -216,8 +233,10 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
   }
   await tx.update(schema.bookings).set({ status: "needs_resolution", amountPaid: b.amountPaid + paid, holdExpiresAt: null }).where(eq(schema.bookings.id, b.id));
   await logEvent(tx, b.id, "paid_needs_resolution", b.status, "needs_resolution", actorId, { paid });
-  await tx.insert(schema.staffAlerts).values({ kind: "paid_no_seat", bookingId: b.id, message: `Payment received after hold expired and the period is full (${b.code})` });
-  await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId, amount: b.amountPaid + paid, reason: "paid_after_hold_expired_no_seat" });
+  await tx.insert(schema.staffAlerts).values({ kind: "paid_no_seat", bookingId: b.id, message: sameDay
+    ? `وصل دفع متأخر لحجز قديم والمريض له حجز آخر في نفس اليوم (${sameDay}) — ${b.code}`
+    : `Payment received after hold expired and the period is full (${b.code})` });
+  await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId, amount: b.amountPaid + paid, reason: sameDay ? "paid_late_same_day_booking" : "paid_after_hold_expired_no_seat" });
   return "needs_resolution" as const;
 }
 
@@ -229,7 +248,8 @@ export async function confirmTransfer(actorId: string, bookingId: string, input:
   const res = await db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
     if (b.status !== "awaiting_transfer" && b.status !== "expired") fail("invalid_status");
-    const amount = input.amount ?? b.price;
+    if (input.amount != null && (!Number.isInteger(input.amount) || input.amount <= 0)) fail("invalid_amount");
+    const amount = input.amount ?? b.price - b.amountPaid;
     const [p] = await tx.insert(schema.payments).values({
       bookingId: b.id, provider: "manual", channel: "manual", method: input.method, amount, currency: b.currency, status: "succeeded",
       reference: input.reference, receiptFileId: input.receiptFileId ?? null, recordedBy: actorId, processedAt: new Date(),
@@ -347,7 +367,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
 /* ------------------------------------------------------------------ */
 export type RescheduleResult = { kind: "moved"; booking: Booking } | { kind: "needs_payment"; booking: Booking; difference: number };
 
-export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string; appointmentTime?: string; callByPhone?: boolean }): Promise<RescheduleResult> {
+export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string; appointmentTime?: string; callByPhone?: boolean; residenceCountry?: string; nationality?: string }): Promise<RescheduleResult> {
   const policy = await getSetting("policy");
   let fromDate = "", fromSession = "";
   const result = await db.transaction(async (tx): Promise<RescheduleResult> => {
@@ -364,7 +384,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       if (started) fail("booking_locked");
       if (cur.startsAt.getTime() - policy.rescheduleCutoffHours * 3600_000 <= now.getTime()) fail("reschedule_cutoff_passed");
       if (b.rescheduleCount >= policy.maxReschedules) fail("reschedule_limit");
-    } else if (started) {
+    } else if (started && !clinicClosed) {
       if (!actor.perms.has("bookings.reschedule_past")) fail("forbidden", 403);
       if (!target.reason?.trim()) fail("reason_required");
     }
@@ -375,8 +395,18 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     if (tgt.endsAt <= now) fail("period_closed"); // never move into a period that is over
     if (actor.isPatient && tgt.date !== cur.date && (await sameDayBooking(tx, b.patientId, tgt.date, b.id))) fail("already_booked_that_day", 409);
     if (actor.isPatient && tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000 <= now.getTime()) fail("period_closed");
-    const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, b.residenceCountry, b.nationality);
-    await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
+    const [tb] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, tgt.branchId));
+    // online: the place and price follow where the patient lives (a clinic patient moving online must say so first)
+    const residence = b.residenceCountry ?? target.residenceCountry ?? null, nationality = b.nationality ?? target.nationality ?? null;
+    if (tb?.isOnline) {
+      if (!residence || !nationality) fail("residence_required");
+      const rules = await getSetting("onlineRules", tx);
+      const tier = onlineTier(residence, nationality);
+      if (target.visitType === "regular" && !rules.regularTiers[tier]) fail("online_regular_not_for_you");
+      if (target.visitType === "urgent" && !rules.urgentTiers[tier]) fail("online_urgent_not_for_you");
+    }
+    const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, residence, nationality);
+    const { full: overbooked } = await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
     const diff = targetPrice - b.amountPaid;
 
     if (diff > 0 && actor.isPatient && !clinicClosed) {
@@ -386,10 +416,9 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       await logEvent(tx, b.id, "reschedule_pending_payment", b.status, b.status, actor.id, { to: tgt.id, difference: diff });
       return { kind: "needs_payment", booking: u, difference: diff };
     }
-    const [tbr] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, tgt.branchId));
-    const keepTime = !actor.isPatient && tbr?.isOnline && target.appointmentTime ? { appointmentTime: target.appointmentTime, callByPhone: !!target.callByPhone } : { appointmentTime: null };
+    const keepTime = !actor.isPatient && tb?.isOnline && target.appointmentTime ? { appointmentTime: target.appointmentTime, callByPhone: !!target.callByPhone } : { appointmentTime: null };
     const [u] = await tx.update(schema.bookings).set({
-      ...keepTime, sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed ? 1 : 0),
+      ...keepTime, overbooked, ...(tb?.isOnline ? { residenceCountry: residence, nationality } : {}), sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed ? 1 : 0),
       pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null, meetingLink: null, callStatus: "not_called", noShowAt: null,
     }).where(eq(schema.bookings.id, b.id)).returning();
     await logEvent(tx, b.id, "rescheduled", b.status, b.status, actor.id, { from: b.sessionId, to: tgt.id, reason: target.reason, staffDifference: !actor.isPatient ? diff : undefined });
@@ -481,7 +510,8 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
     const b = await lockBooking(tx, bookingId);
     if (!["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status)) fail("invalid_status");
     const [cs] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
-    if (cs && cs.startsAt <= new Date()) fail("booking_locked");
+    // a day the clinic closed can still be cancelled (and refunded) after its date has passed
+    if (cs && cs.startsAt <= new Date() && cs.status !== "cancelled") fail("booking_locked");
     if (returned && (!Number.isInteger(returned.amount) || returned.amount < 0 || returned.amount > b.amountPaid)) fail("invalid_amount");
     // staff already sent the money back by hand: record it now (no separate approval step)
     const to = b.amountPaid > 0 ? (returned ? (returned.amount > 0 ? "refunded" : "cancelled") : "refund_pending") : "cancelled";
@@ -511,7 +541,9 @@ export async function approveRefund(actor: { id: string; perms: Set<string> }, r
     const [r] = await tx.select().from(schema.refunds).where(eq(schema.refunds.id, refundId));
     if (!r || r.status !== "requested") fail("invalid_status");
     const amt = amount ?? r!.amount;
-    if (amt < 0) fail("invalid_amount");
+    if (!Number.isInteger(amt) || amt < 0) fail("invalid_amount");
+    const [bk] = await tx.select({ paid: schema.bookings.amountPaid }).from(schema.bookings).where(eq(schema.bookings.id, r!.bookingId));
+    if (amt > (await refundRoom(tx, r!.bookingId, bk?.paid ?? 0, r!.id))) fail("invalid_amount");
     const [p] = r!.paymentId ? await tx.select().from(schema.payments).where(eq(schema.payments.id, r!.paymentId)) : [];
     await tx.update(schema.refunds).set({ status: "approved", amount: amt, approvedBy: actor.id, approvedAt: new Date() }).where(eq(schema.refunds.id, r!.id));
     await audit(actor.id, "refund.approved", "refund", r!.id, { amount: amt }, tx);
@@ -566,6 +598,18 @@ export async function sweepExpiredHolds() {
   return rows.length;
 }
 
+/**
+ * The daily job runs once a day, so expired transfer holds (and the waiting-list emails they trigger) are also
+ * swept during normal use: at most every few minutes per server, after the page has been sent.
+ */
+let lastSweep = 0;
+export function sweepSoon() {
+  if (Date.now() - lastSweep < 5 * 60_000) return;
+  lastSweep = Date.now();
+  const run = () => sweepExpiredHolds().catch((e) => console.error("hold sweep failed", e));
+  import("next/server").then(({ after }) => { try { after(run); } catch { void run(); } }).catch(() => void run());
+}
+
 /** A seat may have been freed in this booking's period: tell the waiting list. */
 async function freed(bookingId: string, sessionId?: string) {
   const sid = sessionId ?? (await db.select({ s: schema.bookings.sessionId }).from(schema.bookings).where(eq(schema.bookings.id, bookingId)))[0]?.s;
@@ -591,7 +635,7 @@ export async function setNoShow(actor: { id: string; perms: Set<string> }, booki
 /** Follow-up is automatic: the patient already attended a visit (confirmed, period started, not marked as no-show). */
 export async function cameBefore(tx: Tx | typeof db, patientId: string) {
   const rows = (await tx.execute(sql`select 1 from bookings b join sessions s on s.id = b.session_id
-    where b.patient_id = ${patientId} and b.status = 'confirmed' and b.no_show_at is null and s.starts_at <= now() limit 1`)) as unknown as unknown[];
+    where b.patient_id = ${patientId} and b.status = 'confirmed' and b.no_show_at is null and s.status <> 'cancelled' and s.starts_at <= now() limit 1`)) as unknown as unknown[];
   return rows.length > 0;
 }
 
@@ -678,6 +722,13 @@ export async function onlineQuote(sessionId: string, residence: string, national
   });
 }
 
+/** The most that can still be returned for a booking: what was paid minus what was already sent back. */
+async function refundRoom(tx: Tx, bookingId: string, amountPaid: number, exceptRefundId?: string) {
+  const [r] = (await tx.execute(sql`select coalesce(sum(amount), 0)::int as n from refunds where booking_id = ${bookingId} and status = 'sent'
+    and reason <> 'reschedule_difference_returned' and id <> ${exceptRefundId ?? "00000000-0000-0000-0000-000000000000"}`)) as unknown as { n: number }[];
+  return Math.max(0, amountPaid - Number(r?.n ?? 0));
+}
+
 /** Staff sent a pending refund by hand (e.g. a late payer who lost the last place): approve and record it in one step. */
 export async function recordRefundReturned(actor: { id: string; perms: Set<string> }, refundId: string, input: Returned) {
   if (!actor.perms.has("payments.record_manual") && !actor.perms.has("payments.refund")) fail("forbidden", 403);
@@ -686,6 +737,8 @@ export async function recordRefundReturned(actor: { id: string; perms: Set<strin
     const [r] = await tx.select().from(schema.refunds).where(eq(schema.refunds.id, refundId));
     if (!r || !["requested", "approved"].includes(r.status)) fail("invalid_status");
     if (!Number.isInteger(input.amount) || input.amount < 0) fail("invalid_amount");
+    const [bk] = await tx.select({ paid: schema.bookings.amountPaid }).from(schema.bookings).where(eq(schema.bookings.id, r!.bookingId));
+    if (input.amount > (await refundRoom(tx, r!.bookingId, bk?.paid ?? 0, r!.id))) fail("invalid_amount");
     await tx.update(schema.refunds).set({ status: "sent", amount: input.amount, method: input.method, reference: input.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() }).where(eq(schema.refunds.id, r!.id));
     const b = await lockBooking(tx, r!.bookingId);
     if (b.status === "refund_pending" || b.status === "needs_resolution") {

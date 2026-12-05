@@ -12,7 +12,7 @@ export async function POST(req: Request) {
     await audit(null, "payment.webhook_rejected", "payment", null, { reason: "bad_signature" });
     return NextResponse.json({ error: "bad_signature" }, { status: 401 });
   }
-  const outcome = await processGatewayResult(parsed);
+  const outcome = await processGatewayResult(parsed, "paymob");
   return NextResponse.json({ outcome });
 }
 

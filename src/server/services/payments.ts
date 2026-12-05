@@ -69,15 +69,17 @@ export async function startGatewayPayment(accountId: string, bookingId: string, 
   return { paymentId: pay.id, redirectUrl: res.redirectUrl };
 }
 
-export type WebhookOutcome = "ignored_duplicate" | "rejected_amount" | "rejected_unknown" | "failed" | "pending" | "confirmed" | "already_confirmed" | "needs_resolution" | "moved" | "refund_opened" | "no_pending";
+export type WebhookOutcome = "ignored_duplicate" | "rejected_amount" | "rejected_unknown" | "failed" | "pending" | "confirmed" | "already_confirmed" | "paid_after_cancel" | "needs_resolution" | "moved" | "refund_opened" | "no_pending";
 
 /** The single code path for gateway callbacks (mock and Paymob). Idempotent. */
-export async function processGatewayResult(r: GatewayResult): Promise<WebhookOutcome> {
+export async function processGatewayResult(r: GatewayResult, from?: "mock" | "paymob"): Promise<WebhookOutcome> {
   const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.id, r.paymentId)).catch(() => []);
   if (!pay) return "rejected_unknown";
-  if (pay.status === "succeeded" || pay.status === "failed") {
-    return pay.providerTxnId === r.txnId || pay.status === "succeeded" ? "ignored_duplicate" : "ignored_duplicate";
-  }
+  if (from && pay.provider !== from) return "rejected_unknown"; // a callback can only settle a payment started with that gateway
+  if (pay.status === "succeeded") return "ignored_duplicate";
+  // a declined (or timed-out) attempt can still be followed by a successful retry on the same checkout:
+  // only the very same failed transaction is a duplicate
+  if (pay.status === "failed" && (!r.success || pay.providerTxnId === r.txnId)) return "ignored_duplicate";
   if (r.amountCents !== pay.amount * 100 || r.currency.toUpperCase() !== pay.currency.toUpperCase()) {
     await audit(null, "payment.amount_mismatch", "payment", pay.id, { got: r.amountCents, currency: r.currency });
     return "rejected_amount";
@@ -86,7 +88,7 @@ export async function processGatewayResult(r: GatewayResult): Promise<WebhookOut
   const outcome = await db.transaction(async (tx) => {
     // idempotency: lock payment row and re-check
     const [locked] = await tx.select().from(schema.payments).where(eq(schema.payments.id, pay.id)).for("update");
-    if (locked.status !== "pending") return "ignored_duplicate" as const;
+    if (locked.status === "succeeded" || (locked.status === "failed" && !r.success)) return "ignored_duplicate" as const;
     if (!r.success) {
       await tx.update(schema.payments).set({ status: "failed", providerTxnId: r.txnId, processedAt: new Date(), raw: r.raw as object }).where(eq(schema.payments.id, pay.id));
       await logEvent(tx, pay.bookingId, "payment_failed", null, null, null, { paymentId: pay.id });
@@ -102,6 +104,10 @@ export async function processGatewayResult(r: GatewayResult): Promise<WebhookOut
   if (outcome === "confirmed") { await notifyBooking(pay.bookingId, "confirmed"); if (pay.purpose === "booking") await notifyStaff(pay.bookingId, "paid"); }
   if (outcome === "moved") await notifyBooking(pay.bookingId, "rescheduled");
   if (outcome === "needs_resolution") await autoRefundNoSeat(pay.bookingId, pay.id);
+  if (outcome === "already_confirmed" || outcome === "paid_after_cancel") {
+    const [extra] = await db.select().from(schema.refunds).where(and(eq(schema.refunds.paymentId, pay.id), eq(schema.refunds.status, "requested")));
+    if (extra) await notifyBooking(pay.bookingId, "extra_payment_refund", { amount: extra.amount });
+  }
   return outcome;
 }
 
@@ -136,6 +142,8 @@ export async function recordManualPayment(actor: { id: string; perms: Set<string
   await db.transaction(async (tx) => {
     const [b] = await tx.select().from(schema.bookings).where(eq(schema.bookings.id, bookingId)).for("update");
     if (!b) fail("not_found", 404);
+    if (!Number.isInteger(input.amount) || input.amount <= 0) fail("invalid_amount");
+    if (["cancelled", "refunded", "refund_pending", "needs_resolution"].includes(b!.status)) fail("invalid_status");
     if (input.amount !== b!.price - b!.amountPaid && !actor.perms.has("payments.override_amount")) fail("forbidden_override_amount", 403);
     const [p] = await tx.insert(schema.payments).values({
       bookingId, provider: "manual", channel: "manual", method: input.method, amount: input.amount, currency: "EGP", status: "succeeded",
@@ -175,7 +183,7 @@ export async function reconcileGatewayPayments() {
 export async function autoRefundNoSeat(bookingId: string, paymentId: string) {
   const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.id, paymentId));
   const [ref] = await db.select().from(schema.refunds).where(and(eq(schema.refunds.bookingId, bookingId), eq(schema.refunds.status, "requested")));
-  await notifyBooking(bookingId, "no_seat_refund", { amount: ref?.amount });
+  await notifyBooking(bookingId, ref?.reason === "paid_late_same_day_booking" ? "extra_payment_refund" : "no_seat_refund", { amount: ref?.amount });
   // refunds are manual: the team sends the money back and records it (no automatic gateway refund)
   void pay;
   await db.insert(schema.staffAlerts).values({ kind: "no_seat_refund", bookingId, message: `Paid but the last place was taken — return ${ref?.amount ?? ""} EGP to the patient, then record it from Refunds` });

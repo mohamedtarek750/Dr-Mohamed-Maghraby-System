@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { currentViewer } from "@/server/web/current";
+import { clientIp, currentViewer } from "@/server/web/current";
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/server/db";
+import { availableMethods } from "@/server/services/payments";
 import { patientBookings } from "@/server/services/views";
 import { createPatientHold, displayStatus } from "@/server/services/bookings";
 import { fail } from "@/server/lib/errors";
@@ -31,7 +34,13 @@ export async function POST(req: Request) {
       sessionId: z.string().uuid(), visitType: z.enum(["regular", "urgent"]), patientId: z.string().uuid(), isFollowUp: z.boolean().default(false),
       holdKind: z.enum(["online", "transfer"]), consents: z.record(z.string(), z.string()),
     }).parse(await req.json());
-    const b = await createPatientHold({ ...d, accountId: v.user.id });
+    // same checks as the website: transfer only while transfers are accepted, and the same per-network limits
+    const [s] = await db.select({ branchId: schema.sessions.branchId }).from(schema.sessions).where(eq(schema.sessions.id, d.sessionId));
+    if (!s) fail("not_found", 404);
+    const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s!.branchId));
+    const methods = await availableMethods({ online: !!br?.isOnline, atCheckout: true });
+    if (!methods.some((m) => (d.holdKind === "transfer" ? m.channel === "manual" : m.channel === "gateway"))) fail(d.holdKind === "transfer" ? "transfer_closed_now" : "invalid_method");
+    const b = await createPatientHold({ ...d, accountId: v.user.id, ip: await clientIp() });
     return { id: b.id, code: b.code, status: b.status, holdExpiresAt: b.holdExpiresAt };
   });
 }

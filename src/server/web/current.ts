@@ -4,7 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { permissionsOf, resolveSession, type User } from "../auth/core";
 import type { Permission } from "../lib/permissions";
-import { isServiceError } from "../lib/errors";
+import { isServiceError, ServiceError } from "../lib/errors";
 import { RateLimitError } from "../lib/audit";
 import { env } from "../lib/env";
 
@@ -15,12 +15,12 @@ export const currentSession = cache(async () => {
   return resolveSession(jar.get(SESSION_COOKIE)?.value);
 });
 
-export type Viewer = { user: User; sessionId: string; perms: Set<Permission> };
+export type Viewer = { user: User; sessionId: string; perms: Set<Permission>; startedAt?: Date };
 
 export const currentViewer = cache(async (): Promise<Viewer | null> => {
   const s = await currentSession();
   if (!s || s.stage !== "full") return null;
-  return { user: s.user, sessionId: s.sessionId, perms: await permissionsOf(s.user) };
+  return { user: s.user, sessionId: s.sessionId, perms: await permissionsOf(s.user), startedAt: s.startedAt };
 });
 
 const prefix = (locale: string) => (locale === "en" ? "/en" : "");
@@ -89,4 +89,9 @@ export async function assertSameOrigin() {
   const origin = h.get("origin");
   const host = h.get("x-forwarded-host") || h.get("host");
   if (origin && host && new URL(origin).host !== host) throw new Error("csrf");
+}
+
+/** Sensitive account changes (two-step sign-in) need a recent sign-in, so an unattended open session cannot be taken over. */
+export function requireFreshSignIn(v: Viewer, minutes = 30) {
+  if (!v.startedAt || Date.now() - v.startedAt.getTime() > minutes * 60_000) throw new ServiceError("reauth_required", 401);
 }

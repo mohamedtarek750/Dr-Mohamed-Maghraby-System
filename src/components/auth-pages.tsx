@@ -5,7 +5,8 @@ import { useRouter, Link } from "@/i18n/navigation";
 import { LoginForm, SignupForm, TwoFactorChoice, VerifyEmailStep, ForgotForm } from "./auth-forms";
 import { L } from "@/lib/l";
 
-const safeNext = (n?: string | null) => (n && n.startsWith("/") && !n.startsWith("//") ? n : null);
+/** Only a path on this site: "/x" (never "//host", "/\\host" or anything a browser could read as another site). */
+const safeNext = (n?: string | null) => (n && /^\/(?![\/\\])[^\\\s]*$/.test(n) ? n : null);
 
 export function PatientLoginPage({ next }: { next?: string }) {
   const locale = useLocale(); const router = useRouter();

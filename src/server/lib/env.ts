@@ -17,6 +17,7 @@ export const env = {
   emailProvider: () => (process.env.EMAIL_PROVIDER || "log") as "log" | "resend" | "gmail",
   staff2fa: () => process.env.STAFF_2FA_REQUIRED === "true",
   phoneVerification: () => process.env.PHONE_VERIFICATION_ENABLED === "true",
-  /** Outside production (or while emails are only logged) show codes on screen to allow testing. */
-  showCodesOnScreen: () => process.env.VERCEL_ENV !== "production" || (process.env.EMAIL_PROVIDER || "log") === "log",
+  /** Codes (password reset, sign-in, invites) appear on screen only on a developer's own machine, or when
+   *  SHOW_DEV_CODES=true is set on purpose. Never on any deployed site (production or preview builds). */
+  showCodesOnScreen: () => process.env.SHOW_DEV_CODES === "true" || (process.env.NODE_ENV !== "production" && !process.env.VERCEL_ENV),
 };

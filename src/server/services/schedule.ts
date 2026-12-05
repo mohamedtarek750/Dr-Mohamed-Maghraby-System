@@ -65,6 +65,17 @@ export async function ensureSessions(from: string, to: string, branchIds?: strin
   for (let i = 0; i < values.length; i += 200) {
     await tx.insert(schema.sessions).values(values.slice(i, i + 200)).onConflictDoNothing();
   }
+  // A planned period whose row was set aside earlier (template switched off/changed, day closed, extra removed)
+  // comes back when it is planned again: reopen it with today's settings instead of leaving it hidden.
+  const byKey = new Map(values.map((v) => [`${v.branchId}|${v.date}|${v.startTime}`, v]));
+  const setAside = await tx.select().from(schema.sessions)
+    .where(and(inArray(schema.sessions.branchId, ids), gte(schema.sessions.date, from), lte(schema.sessions.date, to), eq(schema.sessions.status, "cancelled"), gte(schema.sessions.startsAt, new Date())));
+  for (const c of setAside) {
+    const v = byKey.get(`${c.branchId}|${c.date}|${c.startTime}`);
+    if (!v) continue;
+    await tx.update(schema.sessions).set({ status: "open", endTime: v.endTime, endsAt: v.endsAt, capacityRegular: v.capacityRegular, capacityUrgent: v.capacityUrgent,
+      templateId: v.templateId ?? null, exceptionId: v.exceptionId ?? null, meetingLink: v.meetingLink ?? c.meetingLink }).where(eq(schema.sessions.id, c.id));
+  }
   // Reconcile: upcoming periods that no longer match the weekly schedule or a one-off period are removed
   // (only when nobody booked them; booked ones stay visible to staff so they can be moved or cancelled).
   const wanted = new Set(values.map((v) => `${v.branchId}|${v.date}|${v.startTime}`));

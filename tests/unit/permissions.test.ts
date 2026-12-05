@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor, CONSENTS } from "./helpers";
 import { DEFAULT_ROLES, ALL_PERMISSIONS } from "@/server/lib/permissions";
@@ -88,7 +88,8 @@ describe("schedule changes", () => {
     const { ensureSessions } = await import("@/server/services/schedule");
     const { cairoDate, addDays } = await import("@/server/lib/time");
     await ensureSessions(cairoDate(), addDays(cairoDate(), 30), [br.id]);
-    const [sess] = await db.select().from(schema.sessions).where(eq(schema.sessions.templateId, tpl.id)).limit(1);
+    // a period that has not started yet (a period running right now is not "upcoming")
+    const [sess] = await db.select().from(schema.sessions).where(and(eq(schema.sessions.templateId, tpl.id), gt(schema.sessions.startsAt, new Date()))).orderBy(asc(schema.sessions.startsAt)).limit(1);
     const { patient } = await makePatient();
     const bk = await createManualBooking(owner, { sessionId: sess.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
     await expect(updateTemplate(owner, tpl.id, { ...tpl, startTime: "14:00", active: true })).rejects.toThrow("affected_bookings");

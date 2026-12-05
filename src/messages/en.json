@@ -105,6 +105,11 @@
     "already_booked_that_day": "This patient already has a booking on that day.",
     "time_clash": "This time is already given to another patient that day.",
     "contact_clinic_to_cancel": "To cancel a paid booking, contact the clinic team.",
-    "contact_clinic_to_reschedule": "To change the appointment, contact the clinic team."
+    "contact_clinic_to_reschedule": "To change the appointment, contact the clinic team.",
+    "too_many_attempts": "Too many wrong sign-in attempts from this device. Wait 15 minutes and try again, or use “Forgot password”.",
+    "reauth_required": "To protect your account, sign out and sign in again before changing two-step sign-in.",
+    "booking_not_found": "This booking was not found.",
+    "session_not_found": "This period no longer exists. Please pick another time.",
+    "name_invalid": "The name cannot contain links or special symbols. Please type the name only."
   }
 }

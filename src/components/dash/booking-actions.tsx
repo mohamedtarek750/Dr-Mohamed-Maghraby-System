@@ -1,6 +1,7 @@
 "use client";
 import { DatePicker } from "./date-picker";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { sortedCountries } from "@/lib/countries";
 import { useLocale } from "next-intl";
 import { Phone, MessageCircle, FileText, X } from "lucide-react";
 import { useRun, ActionButton, Occ } from "./kit";
@@ -183,18 +184,21 @@ export function RefundReturned({ refundId, amount }: { refundId: string; amount:
 
 type Sess = { id: string; startTime: string; endTime: string; capR: number; capU: number; takenR: number | null; takenU: number | null; freeR?: boolean; freeU?: boolean };
 type PickVt = "regular" | "urgent" | "emergency";
-export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bookingId, onClear }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: PickVt; price: number; isOnline?: boolean }) => void; defaultBranch?: string; allowEmergency?: boolean; bookingId?: string; onClear?: () => void }) {
+export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bookingId, onClear }: { branches: { id: string; name: string }[]; onPick: (s: { sessionId: string; visitType: PickVt; price: number; isOnline?: boolean; residence?: string; nationality?: string }) => void; defaultBranch?: string; allowEmergency?: boolean; bookingId?: string; onClear?: () => void }) {
   const auto = !!bookingId; // moving a booking: the type follows availability, staff do not choose it
   const locale = useLocale();
+  const countries = useMemo(() => sortedCountries(locale), [locale]);
   const [branchId, setBranchId] = useState(defaultBranch ?? branches[0]?.id); const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()); const [date, setDate] = useState(today);
-  const [data, setData] = useState<{ prices: { regular: number; urgent: number | null; emergency: number | null }; paid?: number | null; isOnline?: boolean; sessions: Sess[] } | null>(null);
+  const [data, setData] = useState<{ prices: { regular: number; urgent: number | null; emergency: number | null }; paid?: number | null; isOnline?: boolean; needsResidence?: boolean; sessions: Sess[] } | null>(null);
   const [sel, setSel] = useState<string | null>(null); const [vt, setVt] = useState<PickVt>("regular");
+  // a clinic patient moving to an online consultation: where they live decides the place and the price
+  const [who, setWho] = useState({ residence: "EG", nationality: "EG" });
   const em = vt === "emergency";
-  useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date, em, bookingId).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date, em, bookingId]);
+  useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date, em, bookingId, auto ? who : undefined).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date, em, bookingId, auto, who]);
   const cur = data?.sessions.find((x) => x.id === sel);
   const autoVt: PickVt | null = !auto || !cur ? null : cur.freeR ? "regular" : cur.freeU && data?.prices.urgent != null ? "urgent" : null;
   useEffect(() => { if (auto && autoVt && autoVt !== vt) setVt(autoVt); }, [auto, autoVt, vt]);
-  useEffect(() => { if (auto && (!sel || !autoVt)) { onClear?.(); if (sel) return; } if (sel && data) onPick({ sessionId: sel, visitType: vt, price: vt === "urgent" ? data.prices.urgent ?? 0 : vt === "emergency" ? data.prices.emergency ?? 0 : data.prices.regular, isOnline: data.isOnline }); }, [sel, vt, data, onPick, auto, autoVt]);
+  useEffect(() => { if (auto && (!sel || !autoVt)) { onClear?.(); if (sel) return; } if (sel && data) onPick({ sessionId: sel, visitType: vt, price: vt === "urgent" ? data.prices.urgent ?? 0 : vt === "emergency" ? data.prices.emergency ?? 0 : data.prices.regular, isOnline: data.isOnline, ...(data.needsResidence ? who : {}) }); }, [sel, vt, data, onPick, auto, autoVt, who]);
   const fmt = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${locale === "ar" ? (h < 12 ? "ص" : "م") : h < 12 ? "AM" : "PM"}`; };
   return (
     <div className="space-y-3">
@@ -208,6 +212,13 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
           </label>
         )}
       </div>
+      {auto && data?.needsResidence && (
+        <div className="grid gap-2 rounded-xl border border-line bg-white p-3 sm:grid-cols-2">
+          <p className="text-sm text-ink-soft sm:col-span-2">{L(locale, "المريض كان حجزه في العيادة. حدّدي مكان إقامته وجنسيته ليُحسب سعر ومكان الأونلاين الصحيح.", "This patient booked a clinic visit. Set where they live and their nationality to get the right online place and price.")}</p>
+          <label className="block text-sm">{L(locale, "المريض يقيم في", "Patient lives in")}<select className="input mt-1" value={who.residence} onChange={(e) => setWho({ ...who, residence: e.target.value })}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
+          <label className="block text-sm">{L(locale, "جنسية المريض", "Patient's nationality")}<select className="input mt-1" value={who.nationality} onChange={(e) => setWho({ ...who, nationality: e.target.value })}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
+        </div>
+      )}
       {!data ? <p className="text-sm text-muted">…</p> : !data.sessions.length ? <p className="text-sm text-muted">{L(locale, "لا توجد فترات في هذا اليوم.", "No periods on this day.")}</p> : (
         <div className="grid gap-2">
           {data.sessions.map((s) => (
@@ -240,7 +251,7 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
 }
 
 export function StaffReschedule({ bookingId, branches, past, defaultBranch }: { bookingId: string; branches: { id: string; name: string }[]; past: boolean; defaultBranch: string }) {
-  const locale = useLocale(); const [open, setOpen] = useState(false); const [pick, setPick] = useState<{ sessionId: string; visitType: PickVt; isOnline?: boolean } | null>(null); const [reason, setReason] = useState("");
+  const locale = useLocale(); const [open, setOpen] = useState(false); const [pick, setPick] = useState<{ sessionId: string; visitType: PickVt; isOnline?: boolean; residence?: string; nationality?: string } | null>(null); const [reason, setReason] = useState("");
   const [time, setTime] = useState(""); const [byPhone, setByPhone] = useState(false);
   const { run, pending, view } = useRun();
   if (!open) return <button className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "نقل الموعد", "Move booking")}</button>;
@@ -260,7 +271,7 @@ export function StaffReschedule({ bookingId, branches, past, defaultBranch }: { 
       {past && <input className="input" placeholder={L(locale, "سبب نقل حجز بدأت فترته (مطلوب)", "Reason for moving a started booking (required)")} value={reason} onChange={(e) => setReason(e.target.value)} />}
       {view}
       <div className="flex gap-2">
-        <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim()) || (!!pick?.isOnline && !time)} onClick={() => run(() => withClashCheck(locale, (force) => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType as "regular" | "urgent", reason || undefined, pick!.isOnline ? { time, byPhone, force } : undefined)), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
+        <button className="btn btn-primary btn-sm" disabled={!pick || pending || (past && !reason.trim()) || (!!pick?.isOnline && !time)} onClick={() => run(() => withClashCheck(locale, (force) => staffRescheduleAction(bookingId, pick!.sessionId, pick!.visitType as "regular" | "urgent", reason || undefined, pick!.isOnline ? { time, byPhone, force, residence: pick!.residence, nationality: pick!.nationality } : undefined)), () => setOpen(false))}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
         <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>{L(locale, "رجوع", "Back")}</button>
       </div>
     </div>
