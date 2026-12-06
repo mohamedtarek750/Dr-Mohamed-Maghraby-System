@@ -10,7 +10,7 @@ export function insideWindow(at: Date, open: string, close: string) {
   const t = cairoTime(at);
   return open <= close ? t >= open && t <= close : t >= open || t <= close;
 }
-import { getSetting } from "./settings";
+import { getSetting, type OnlineRules } from "./settings";
 import { takenSeats, effectiveCapacity } from "./schedule";
 import { notifyBooking } from "./notify";
 
@@ -37,20 +37,53 @@ async function lockBooking(tx: Tx, bookingId: string) {
 }
 
 /** Online consultation tier: lives in Egypt (any nationality) / Egyptian abroad / foreigner abroad. */
-export function onlineTier(residence?: string | null, nationality?: string | null): "egypt" | "egyptianAbroad" | "foreignAbroad" {
+export type OnlineTier = "egypt" | "egyptianAbroad" | "foreignAbroad";
+export function onlineTier(residence?: string | null, nationality?: string | null): OnlineTier {
   if (!residence || residence === "EG") return "egypt";
   return nationality === "EG" ? "egyptianAbroad" : "foreignAbroad";
 }
-export async function onlineOrBranchPrice(tx: Tx | typeof db, branchId: string, visitType: string, residence?: string | null, nationality?: string | null) {
+/** Days from today (Cairo) to a period's date. */
+export function daysUntil(date: string, now = new Date()) {
+  return Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${cairoDate(now)}T00:00:00Z`)) / 86_400_000);
+}
+/** Patients living abroad pay the "soon" price when the appointment is close to the day they book. */
+export function abroadSoon(rules: OnlineRules, tier: OnlineTier, date: string | null | undefined, now = new Date()) {
+  return tier !== "egypt" && !!date && rules.abroadSoonPriceDays > 0 && daysUntil(date, now) <= rules.abroadSoonPriceDays;
+}
+/**
+ * The online places a group may take in a period right now, in the order they are offered.
+ * Patients in Egypt: the regular place, then (when it is full) the urgent one.
+ * Patients abroad: the shared (urgent) place; near the day, also the place kept for Egypt if nobody took it.
+ */
+export function onlinePlaces(rules: OnlineRules, tier: OnlineTier, startsAt: Date, now = new Date()): ("regular" | "urgent")[] {
+  if (rules.regularTiers[tier]) return rules.urgentTiers[tier] ? ["regular", "urgent"] : ["regular"];
+  const out: ("regular" | "urgent")[] = rules.urgentTiers[tier] ? ["urgent"] : [];
+  const h = rules.abroadRegularOpenHours ?? 0;
+  if (tier !== "egypt" && h > 0 && startsAt.getTime() - h * 3_600_000 <= now.getTime()) out.push("regular");
+  return out;
+}
+/** Online: the place asked for must be one this group may take now (and, unless `anyOrder`, the first one still free). */
+async function assertOnlinePlace(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, residence: string | null | undefined, nationality: string | null | undefined, opts: { anyOrder?: boolean; excludeBookingId?: string } = {}) {
+  const rules = await getSetting("onlineRules", tx);
+  const places = onlinePlaces(rules, onlineTier(residence, nationality), s.startsAt);
+  if (!places.includes(vt as "regular")) fail(vt === "urgent" ? "online_urgent_not_for_you" : "online_regular_not_for_you");
+  if (opts.anyOrder) return;
+  for (const p of places) {
+    if (p === vt) break;
+    if ((await takenSeats(tx, s.id, p, opts.excludeBookingId)) < (await capacityNow(tx, s, p, opts.excludeBookingId))) fail(vt === "urgent" ? "urgent_only_when_full" : "online_shared_place_first");
+  }
+}
+export async function onlineOrBranchPrice(tx: Tx | typeof db, branchId: string, visitType: string, residence?: string | null, nationality?: string | null, sessionDate?: string | null) {
   const [br] = await tx.select().from(schema.branches).where(eq(schema.branches.id, branchId));
   const base = await priceFor(tx, branchId, visitType); // also enforces "offered"
   if (!br?.isOnline) return base;
   const p = await getSetting("onlinePricing", tx as Tx);
+  const rules = await getSetting("onlineRules", tx as Tx);
   const tier = onlineTier(residence, nationality);
-  // groups that never take the regular place use the shared place at their normal price
-  if (visitType === "urgent" && !(await getSetting("onlineRules", tx as Tx)).regularTiers[tier]) return p[tier];
-  const key = visitType === "urgent" ? (`urgent${tier[0].toUpperCase()}${tier.slice(1)}` as keyof typeof p) : tier;
-  return p[key];
+  // patients abroad: one price whichever place they take, higher when the appointment is soon
+  if (tier !== "egypt") return abroadSoon(rules, tier, sessionDate) ? p[tier === "egyptianAbroad" ? "urgentEgyptianAbroad" : "urgentForeignAbroad"] : p[tier];
+  if (visitType === "urgent" && !rules.regularTiers[tier]) return p[tier];
+  return visitType === "urgent" ? p.urgentEgypt : p.egypt;
 }
 
 export async function priceFor(tx: Tx | typeof db, branchId: string, visitType: string) {
@@ -143,19 +176,12 @@ export async function createPatientHold(input: {
     const now = new Date();
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
     if (now >= closesAt) fail("period_closed");
-    let regularAllowed = true;
-    if (branch.isOnline) {
-      const rules = await getSetting("onlineRules", tx);
-      const tier = onlineTier(input.residenceCountry, input.nationality);
-      regularAllowed = rules.regularTiers[tier];
-      if (input.visitType === "regular" && !regularAllowed) fail("online_regular_not_for_you");
-      if (input.visitType === "urgent" && !rules.urgentTiers[tier]) fail("online_urgent_not_for_you");
-    }
-    if (input.visitType === "urgent" && regularAllowed) {
+    if (branch.isOnline) await assertOnlinePlace(tx, s, input.visitType, input.residenceCountry, input.nationality);
+    else if (input.visitType === "urgent") {
       const takenR = await takenSeats(tx, s.id, "regular");
       if (takenR < (await capacityNow(tx, s, "regular"))) fail("urgent_only_when_full");
     }
-    const price = await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality);
+    const price = await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality, s.date);
     await assertSeat(tx, s, input.visitType);
 
     let holdExpiresAt: Date;
@@ -319,13 +345,9 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
     const online = !!sbr?.isOnline && !emergency;
     if (online) {
       if (!input.residenceCountry || !input.nationality) fail("residence_required");
-      const rules = await getSetting("onlineRules", tx);
-      const tier = onlineTier(input.residenceCountry, input.nationality);
-      if (input.visitType === "regular" && !rules.regularTiers[tier]) fail("online_regular_not_for_you");
-      if (input.visitType === "urgent" && !rules.urgentTiers[tier]) fail("online_urgent_not_for_you");
-      if (input.visitType === "urgent" && rules.regularTiers[tier] && (await takenSeats(tx, s.id, "regular")) < (await capacityNow(tx, s, "regular"))) fail("urgent_only_when_full");
+      await assertOnlinePlace(tx, s, input.visitType, input.residenceCountry, input.nationality);
     }
-    const price = emergency ? (input.payment?.amount ?? 0) : online ? await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality) : await priceFor(tx, s.branchId, input.visitType);
+    const price = emergency ? (input.payment?.amount ?? 0) : online ? await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality, s.date) : await priceFor(tx, s.branchId, input.visitType);
     const { full } = emergency ? { full: false } : await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
@@ -400,12 +422,9 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     const residence = b.residenceCountry ?? target.residenceCountry ?? null, nationality = b.nationality ?? target.nationality ?? null;
     if (tb?.isOnline) {
       if (!residence || !nationality) fail("residence_required");
-      const rules = await getSetting("onlineRules", tx);
-      const tier = onlineTier(residence, nationality);
-      if (target.visitType === "regular" && !rules.regularTiers[tier]) fail("online_regular_not_for_you");
-      if (target.visitType === "urgent" && !rules.urgentTiers[tier]) fail("online_urgent_not_for_you");
+      await assertOnlinePlace(tx, tgt, target.visitType, residence, nationality, { anyOrder: true, excludeBookingId: b.id });
     }
-    const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, residence, nationality);
+    const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, residence, nationality, tgt.date);
     const { full: overbooked } = await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
     const diff = targetPrice - b.amountPaid;
 
@@ -713,11 +732,14 @@ export async function onlineQuote(sessionId: string, residence: string, national
     if (!s) fail("not_found", 404);
     const rules = await getSetting("onlineRules", tx);
     const tier = onlineTier(residence, nationality);
-    const free = async (vt: string) => (await takenSeats(tx, s.id, vt)) < (await capacityNow(tx, s, vt));
-    if (rules.regularTiers[tier] && (await free("regular")))
-      return { available: true as const, visitType: "regular" as const, urgentOnly: false, price: await onlineOrBranchPrice(tx, s.branchId, "regular", residence, nationality) };
-    if (rules.urgentTiers[tier] && (await free("urgent")))
-      return { available: true as const, visitType: "urgent" as const, urgentOnly: rules.regularTiers[tier], price: await onlineOrBranchPrice(tx, s.branchId, "urgent", residence, nationality) };
+    for (const vt of onlinePlaces(rules, tier, s.startsAt)) {
+      if ((await takenSeats(tx, s.id, vt)) >= (await capacityNow(tx, s, vt))) continue;
+      const price = await onlineOrBranchPrice(tx, s.branchId, vt, residence, nationality, s.date).catch(() => null);
+      if (price == null) continue; // that kind of visit is switched off
+      const soon = abroadSoon(rules, tier, s.date);
+      return { available: true as const, visitType: vt, urgentOnly: vt === "urgent" && rules.regularTiers[tier], price,
+        soon, soonDays: rules.abroadSoonPriceDays, laterPrice: soon ? await onlineOrBranchPrice(tx, s.branchId, vt, residence, nationality, null) : null };
+    }
     return { available: false as const };
   });
 }

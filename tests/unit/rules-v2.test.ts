@@ -47,7 +47,7 @@ describe("online consultations", () => {
     expect(onlineTier("EG", "SA")).toBe("egypt");
     expect(onlineTier("AE", "EG")).toBe("egyptianAbroad");
     expect(onlineTier("DE", "DE")).toBe("foreignAbroad");
-    const s = await makeSession("online", 100, [13, 2]);
+    const s = await makeSession("online", 240, [13, 2]); // more than a week away: normal prices
     const p = await makePatient();
     await expect(hold(p, s.id, "regular", { residenceCountry: "DE", nationality: "DE" })).rejects.toThrow("passport_required"); // living outside Egypt needs a passport
     const sharp = (await import("sharp")).default;

@@ -118,7 +118,7 @@ describe("online moves by staff follow residence", () => {
     const r = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: online.id, visitType: "urgent", residenceCountry: "DE", nationality: "DE" });
     expect(r.kind).toBe("moved");
     const after = await booking(b.id);
-    expect([after.price, after.residenceCountry]).toEqual([10000, "DE"]);
+    expect([after.price, after.residenceCountry]).toEqual([11000, "DE"]); // within a week: near-date price
   });
 });
 

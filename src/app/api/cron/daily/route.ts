@@ -29,6 +29,14 @@ export async function GET(req: Request) {
   const digests = await safe(D.sendMorningDigest(today), "digest");
   const onlineAlerts = await safe(D.alertUnscheduledOnline(tomorrow), "online alert");
   const phoneCalls = await safe(D.alertPhoneCalls(today), "phone call alert");
+  // online: the place kept for Egypt opens to patients abroad near the day; tell those waiting for it
+  const W = await import("@/server/services/waitlist");
+  const openedOnline = await safe((async () => {
+    const online = await db.select({ id: schema.branches.id }).from(schema.branches).where(eq(schema.branches.isOnline, true));
+    for (const b of online) for (const d of [today, tomorrow]) await W.notifyWaitlistForDate(b.id, d);
+    return online.length;
+  })(), "online waitlist");
+  void openedOnline;
   const { reconcileGatewayPayments } = await import("@/server/services/payments");
   const reconciled = await reconcileGatewayPayments().catch((e) => { console.error("reconcile failed", e); return null; });
   // weekly backup every Saturday (Cairo)

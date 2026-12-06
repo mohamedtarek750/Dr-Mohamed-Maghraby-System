@@ -106,7 +106,7 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
     const prices = { regular: pr?.price ?? 0, urgent: pu?.offered ? pu.price : null as number | null, emergency: pe?.offered ? pe.price : null };
     const [brow] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
     let paid: number | null = null, needsResidence = false;
-    let allowR = true, allowU = true;
+    let places: ((startsAt: Date) => ("regular" | "urgent")[]) | null = null;
     const cc = z.string().regex(/^[A-Z]{2}$/);
     if (bookingId) {
       // moving an existing booking: show the price this patient would really pay (online tiers by residence)
@@ -115,12 +115,12 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
         paid = bk.amountPaid;
         const res = bk.residenceCountry ?? (who ? cc.parse(who.residence) : null), nat = bk.nationality ?? (who ? cc.parse(who.nationality) : null);
         needsResidence = !!brow?.isOnline && !bk.residenceCountry; // a clinic patient moving online: ask where they live
-        prices.regular = await B.onlineOrBranchPrice(db, branchId, "regular", res, nat).catch(() => prices.regular);
-        if (prices.urgent != null) prices.urgent = await B.onlineOrBranchPrice(db, branchId, "urgent", res, nat).catch(() => null);
+        prices.regular = await B.onlineOrBranchPrice(db, branchId, "regular", res, nat, date).catch(() => prices.regular);
+        if (prices.urgent != null) prices.urgent = await B.onlineOrBranchPrice(db, branchId, "urgent", res, nat, date).catch(() => null);
         if (brow?.isOnline) {
           const rules = await getSetting("onlineRules");
           const tier = B.onlineTier(res, nat);
-          allowR = rules.regularTiers[tier]; allowU = rules.urgentTiers[tier];
+          places = (startsAt) => B.onlinePlaces(rules, tier, startsAt); // patients abroad get the Egypt place only near the day
         }
       }
     }
@@ -130,6 +130,8 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
       prices, paid, isOnline: !!brow?.isOnline, needsResidence,
       sessions: list.map((s) => {
         const cap = effectiveCapacity(s, s.takenUrgent, rh);
+        const ok = places ? places(new Date(s.startsAt)) : ["regular", "urgent"];
+        const allowR = ok.includes("regular"), allowU = ok.includes("urgent");
         return { id: s.id, startTime: s.startTime, endTime: s.endTime, capR: cap.regular, capU: cap.urgent, takenR: occ ? s.takenRegular : null, takenU: occ ? s.takenUrgent : null,
           freeR: allowR && s.takenRegular < cap.regular, freeU: allowU && s.takenUrgent < cap.urgent };
       }),
@@ -414,7 +416,8 @@ export async function saveOnlineRulesAction(v: typeof DEFAULTS.onlineRules) {
   return act(async () => {
     const a = await staff("prices.manage");
     const t = z.object({ egypt: z.boolean(), egyptianAbroad: z.boolean(), foreignAbroad: z.boolean() });
-    await A.saveSetting(a, "onlineRules", z.object({ urgentReleaseHours: z.number().int().min(0).max(24 * 30), regularTiers: t, urgentTiers: t, sameDayUrgentFrom: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/).default("") }).parse(v));
+    await A.saveSetting(a, "onlineRules", z.object({ urgentReleaseHours: z.number().int().min(0).max(24 * 30), regularTiers: t, urgentTiers: t, sameDayUrgentFrom: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/).default(""),
+      abroadRegularOpenHours: z.number().int().min(0).max(24 * 30), abroadSoonPriceDays: z.number().int().min(0).max(60) }).parse(v));
   });
 }
 /** The doctor or booking staff set the time after which today's online places are offered as urgent only. */

@@ -26,6 +26,8 @@ Choices made during the build where the specification left room, or where a libr
 - **Kiosk payment:** hold length defaults to 24 h (Paymob kiosk references usually last longer), always capped at the booking-close time.
 - **Staff reschedule** moves at no charge regardless of price difference (the difference, if any, is recorded in the booking timeline for the owner to settle). Patients always go through the difference payment.
 - **Manual transfer receipts uploaded by staff from "New booking"** are stored as files attached to the payment (`payments.receipt_file_id`).
+- **Online places (agreed with the clinic):** each online day has a regular place (patients living in Egypt), a shared place (urgent patients in Egypt, Egyptians abroad, non-Egyptians) and emergencies recorded by staff. Patients abroad take the shared place first; the regular place opens to them only if it is still free 48 hours before the period (`onlineRules.abroadRegularOpenHours`, 0 = never), so two patients abroad can share a day when no one in Egypt booked it. The daily cron emails people waiting for today and tomorrow when this opens a place for them.
+- **Online prices for patients abroad (agreed with the clinic):** one price whichever place they take: 6,000 (Egyptian) / 11,000 (non-Egyptian) when the appointment is 7 days or fewer after the day they book (`onlineRules.abroadSoonPriceDays`, 0 = never), otherwise 5,000 / 10,000. The booking screen says when the near-date price applies and what a later date costs. Patients in Egypt are unchanged (3,000 regular, 4,000 urgent).
 
 ## Payments
 
@@ -54,5 +56,4 @@ Choices made during the build where the specification left room, or where a libr
 
 | Item | Current behaviour | Waiting for |
 | --- | --- | --- |
-| Online urgent prices for patients abroad (6,000 Egyptian abroad / 11,000 foreigner, noted "within a week") | Never used: patients abroad always take the shared place at 5,000 / 10,000 | The clinic's rule for when the urgent price applies (e.g. appointment within 7 days of booking, or drop these prices) |
 | Paymob go-live | Payments run in test mode (`PAYMENT_PROVIDER=mock`, `ALLOW_MOCK_PAYMENTS=true`) | A guided setup session with the owner: API key, `PAYMOB_HMAC_SECRET` (callbacks are refused without it), integration IDs, then a low-value live test per `docs/PAYMOB_SETUP.md`. Refunds stay manual (no gateway refund calls). |

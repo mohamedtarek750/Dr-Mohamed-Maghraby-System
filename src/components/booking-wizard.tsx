@@ -460,7 +460,7 @@ function ResidenceStep({ branchId, sessionId, patientId, visitType, setVisitType
   const [e, setE] = useState<string | null>(null); const [uploading, startUp] = useTransition();
   const [fileName, setFileName] = useState<string | null>(null);
   const [savedPassport, setSavedPassport] = useState<string | null>(null);
-  const [quote, setQuote] = useState<{ available: boolean; urgentOnly?: boolean } | null>(null);
+  const [quote, setQuote] = useState<{ available: boolean; urgentOnly?: boolean; soon?: boolean; soonDays?: number; laterPrice?: number | null } | null>(null);
   useEffect(() => {
     // returning patient: prefill where they live and reuse the passport already on file
     lastResidenceAction(patientId).then((r) => {
@@ -477,7 +477,7 @@ function ResidenceStep({ branchId, sessionId, patientId, visitType, setVisitType
     if (!sessionId) { onlinePriceAction(branchId, visitType, value.country, value.nationality).then((r) => r.ok && onChange({ ...value, price: r.data as number })); return; }
     // the place and price follow where the patient lives; they never pick regular/urgent
     onlineQuoteAction(sessionId, value.country, value.nationality).then((r) => {
-      if (!r.ok) return; const q = r.data as { available: boolean; visitType?: "regular" | "urgent"; urgentOnly?: boolean; price?: number };
+      if (!r.ok) return; const q = r.data as { available: boolean; visitType?: "regular" | "urgent"; urgentOnly?: boolean; price?: number; soon?: boolean; soonDays?: number; laterPrice?: number | null };
       setQuote(q);
       if (q.available) { setVisitType(q.visitType!); onChange({ ...value, price: q.price! }); } else onChange({ ...value, price: null });
     });
@@ -531,6 +531,11 @@ function ResidenceStep({ branchId, sessionId, patientId, visitType, setVisitType
         <div className="flex items-center justify-between rounded-2xl bg-blush p-4">
           <span className="font-semibold">{L(locale, "سعر الاستشارة", "Consultation price")}</span><b className="text-xl text-crimson">{money(value.price, locale)}</b>
         </div>
+      )}
+      {quote?.available && quote.soon && value.price != null && (
+        <p className="rounded-xl bg-paper p-3 text-sm text-ink-soft">{quote.laterPrice != null
+          ? L(locale, `موعدك خلال ${quote.soonDays} أيام من اليوم، فيُطبَّق سعر الموعد القريب. المواعيد الأبعد من ${quote.soonDays} أيام سعرها ${money(quote.laterPrice, locale)}.`, `Your appointment is within ${quote.soonDays} days, so the near-date price applies. Appointments more than ${quote.soonDays} days away cost ${money(quote.laterPrice, locale)}.`)
+          : L(locale, `موعدك خلال ${quote.soonDays} أيام من اليوم، فيُطبَّق سعر الموعد القريب.`, `Your appointment is within ${quote.soonDays} days, so the near-date price applies.`)}</p>
       )}
       {quote && !quote.available && (
         <Alert kind="warn">{L(locale, "هذا اليوم لم يعد متاحًا لك. اختر يومًا آخر.", "This day is no longer available for you. Please pick another day.")}</Alert>

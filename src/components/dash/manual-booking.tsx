@@ -17,7 +17,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const countries = useMemo(() => sortedCountries(locale), [locale]);
   const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number; isOnline?: boolean } | null>(null);
   const [res, setRes] = useState<{ country: string; nationality: string }>({ country: "EG", nationality: "EG" });
-  const [quote, setQuote] = useState<{ available: boolean; visitType?: "regular" | "urgent"; urgentOnly?: boolean; price?: number } | null>(null);
+  const [quote, setQuote] = useState<{ available: boolean; visitType?: "regular" | "urgent"; urgentOnly?: boolean; price?: number; soon?: boolean; soonDays?: number } | null>(null);
   const [q, setQ] = useState(""); const [found, setFound] = useState<{ id: string; fullName: string; age: number | null; phone: string; hasAccount: boolean; cameBefore: boolean; noShows: number; fileNo: number; upcoming: { id: string; code: string; date: string; start_time: string; name_ar: string; name_en: string; status: string }[] }[]>([]);
   const [followUp, setFollowUp] = useState(false);
   const [patientId, setPatientId] = useState<string | null>(null);
@@ -93,7 +93,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
           <div className="space-y-2 rounded-xl border border-line bg-white p-3">
             <label className="block text-sm">{L(locale, "المريض يقيم في", "Patient lives in")}<select className="input mt-1" value={res.country} onChange={(e) => setRes({ ...res, country: e.target.value })}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
             <label className="block text-sm">{L(locale, "جنسية المريض", "Patient's nationality")}<select className="input mt-1" value={res.nationality} onChange={(e) => setRes({ ...res, nationality: e.target.value })}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
-            {quote?.available && <p className={cn("rounded-lg p-2 text-sm", quote.urgentOnly ? "bg-blush text-crimson" : "bg-paper")}>{quote.urgentOnly ? L(locale, `المكان العادي محجوز في هذا اليوم؛ متاح كمستعجل فقط · ${quote.price}`, `Regular place taken this day; urgent only · ${quote.price}`) : L(locale, `السعر: ${quote.price}`, `Price: ${quote.price}`)}</p>}
+            {quote?.available && <p className={cn("rounded-lg p-2 text-sm", quote.urgentOnly ? "bg-blush text-crimson" : "bg-paper")}>{quote.urgentOnly ? L(locale, `المكان العادي محجوز في هذا اليوم؛ متاح كمستعجل فقط · ${quote.price}`, `Regular place taken this day; urgent only · ${quote.price}`) : L(locale, `السعر: ${quote.price}${quote.soon ? ` (موعد خلال ${quote.soonDays} أيام)` : ""}`, `Price: ${quote.price}${quote.soon ? ` (within ${quote.soonDays} days)` : ""}`)}</p>}
             {quote && !quote.available && <p className="rounded-lg bg-blush p-2 text-sm text-crimson">{L(locale, "لا يوجد مكان متاح لهذا المريض في هذا اليوم. اختاري يومًا آخر.", "No place for this patient on this day. Pick another day.")}</p>}
           </div>
         )}

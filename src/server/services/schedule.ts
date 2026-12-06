@@ -141,15 +141,15 @@ export async function branchAvailability(branchId: string, now = new Date(), who
   const list = await sessionsWithCounts({ from, to, branchId });
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
-  const { onlineTier } = await import("./bookings");
+  const { onlineTier, onlinePlaces } = await import("./bookings");
   const tier = onlineRules && who ? onlineTier(who.residence, who.nationality) : null;
   for (const s of list) {
     let st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours, null);
     if (onlineRules && tier && st !== "closed") {
-      // online: show only what this patient can actually book (their group and the places left)
-      const regOk = onlineRules.regularTiers[tier] && s.takenRegular < s.capacityRegular;
-      const urgOk = onlineRules.urgentTiers[tier] && urgentOffered && s.takenUrgent < s.capacityUrgent;
-      st = regOk ? "available" : urgOk ? (onlineRules.regularTiers[tier] ? "urgent_only" : "available") : "full";
+      // online: show only what this patient can actually book (their group, the places open to it now, the places left)
+      const first = onlinePlaces(onlineRules, tier, s.startsAt, now).filter((p) => p === "regular" || urgentOffered)
+        .find((p) => (p === "regular" ? s.takenRegular < s.capacityRegular : s.takenUrgent < s.capacityUrgent));
+      st = !first ? "full" : first === "urgent" && onlineRules.regularTiers[tier] ? "urgent_only" : "available";
     }
     days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
   }

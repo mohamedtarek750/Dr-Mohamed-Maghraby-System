@@ -40,7 +40,7 @@ describe("manual refunds by staff", () => {
 describe("online places follow residence", () => {
   it("manual online bookings use the residence price; availability is per group", async () => {
     const owner = await staffActor("owner");
-    const s = await makeSession("online", 100, [1, 1]);
+    const s = await makeSession("online", 240, [1, 1]); // more than a week away: normal prices
     await expect(createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: (await makePatient()).patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("residence_required");
     const abroad = await createManualBooking(owner, { sessionId: s.id, visitType: "urgent", patientId: (await makePatient()).patient.id, payment: { method: "cash" }, saveAs: "confirmed", residenceCountry: "AE", nationality: "EG" });
     expect(abroad.price).toBe(5000);

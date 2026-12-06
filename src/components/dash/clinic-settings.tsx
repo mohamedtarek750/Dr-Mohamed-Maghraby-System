@@ -51,7 +51,7 @@ function Prices({ branches, prices, online, rules }: { branches: Branch[]; price
           <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
           <p className="text-xs text-muted">{L(locale, "السعر يتحدد تلقائيًا حسب مكان إقامة المريض وجنسيته.", "The price is set automatically from where the patient lives and their nationality.")}</p>
           {([["egypt", "مقيم داخل مصر (أي جنسية)", "Living in Egypt (any nationality)"], ["egyptianAbroad", "مصري مقيم خارج مصر", "Egyptian living abroad"], ["foreignAbroad", "غير مصري مقيم خارج مصر", "Non-Egyptian living abroad"],
-            ["urgentEgypt", "مستعجل — داخل مصر", "Urgent — in Egypt"], ["urgentEgyptianAbroad", "مستعجل — مصري بالخارج", "Urgent — Egyptian abroad"], ["urgentForeignAbroad", "مستعجل — غير مصري بالخارج", "Urgent — non-Egyptian abroad"]] as [keyof OnlinePricing, string, string][])
+            ["urgentEgypt", "مستعجل — داخل مصر", "Urgent — in Egypt"], ["urgentEgyptianAbroad", `موعد قريب (خلال ${rules.abroadSoonPriceDays} أيام) — مصري بالخارج`, `Near date (within ${rules.abroadSoonPriceDays} days) — Egyptian abroad`], ["urgentForeignAbroad", `موعد قريب (خلال ${rules.abroadSoonPriceDays} أيام) — غير مصري بالخارج`, `Near date (within ${rules.abroadSoonPriceDays} days) — non-Egyptian abroad`]] as [keyof OnlinePricing, string, string][])
             .map(([k, ar, en]) => <SettingRow key={k} label={L(locale, ar, en)} value={money(online[k], locale)} onEdit={() => setTierEdit(k)} />)}
           <div className="border-b border-line py-3"><p className="text-sm text-muted">{L(locale, "الطوارئ", "Emergencies")}</p><p className="text-sm">{L(locale, "تُتفق بالهاتف خارج النظام، وتسجلها يارا من «حجز يدوي» في أي يوم ووقت بالمبلغ المتفق عليه.", "Agreed by phone outside the system; recorded by staff from Manual booking at any day and time with the agreed amount.")}</p></div>
           <SettingRow label={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} value={<span className="text-sm font-normal">{rulesSummary(rules, locale)}</span>} onEdit={() => setRulesOpen(true)} />
@@ -83,12 +83,19 @@ function RulesSheet({ rules, onClose }: { rules: OnlineRules; onClose: () => voi
   return (
     <Sheet open title={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} onClose={onClose} dirty={dirty}
       footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveOnlineRulesAction(v), onClose)} />}>
-      <p className="text-sm text-muted">{L(locale, "عدد الأماكن العادية والمستعجلة في كل يوم يتحدد من صفحة «المواعيد». المريض يحجز المكان العادي بالسعر العادي؛ وإذا امتلأ يحجز المكان المستعجل بالسعر المستعجل.", "The number of regular and urgent places per day is set on the Schedule page. Patients take the regular place at the regular price; when it is full they take the urgent place at the urgent price.")}</p>
+      <p className="text-sm text-muted">{L(locale, "عدد الأماكن العادية والمستعجلة في كل يوم يتحدد من صفحة «المواعيد». المقيم في مصر يحجز المكان العادي بالسعر العادي؛ وإذا امتلأ يحجز المكان المستعجل بالسعر المستعجل. المقيم خارج مصر يحجز المكان المشترك، وسعره حسب قرب الموعد.", "The number of regular and urgent places per day is set on the Schedule page. Patients in Egypt take the regular place at the regular price; when it is full they take the urgent place at the urgent price. Patients abroad take the shared place, priced by how soon the appointment is.")}</p>
       <p className="mt-2 font-semibold">{L(locale, "من يحق له المكان العادي؟", "Who can take the regular place?")}</p>
       {TIERS.map(([k, ar, en]) => <Toggle key={k} label={L(locale, ar, en)} checked={v.regularTiers[k]} onChange={(o) => setV({ ...v, regularTiers: { ...v.regularTiers, [k]: o } })} />)}
       <p className="text-xs text-muted">{L(locale, "من لا يحق له المكان العادي يُعرض عليه المكان المستعجل مباشرة.", "Anyone not allowed the regular place is offered the urgent place directly.")}</p>
       <p className="mt-2 font-semibold">{L(locale, "من يحق له المكان المستعجل؟", "Who can take the urgent place?")}</p>
       {TIERS.map(([k, ar, en]) => <Toggle key={k} label={L(locale, ar, en)} checked={v.urgentTiers[k]} onChange={(o) => setV({ ...v, urgentTiers: { ...v.urgentTiers, [k]: o } })} />)}
+      <p className="mt-4 font-semibold">{L(locale, "المقيمون خارج مصر", "Patients living abroad")}</p>
+      <label className="mt-2 block"><span className="label">{L(locale, "يُفتح لهم مكان المقيمين في مصر إذا بقي فارغًا قبل الموعد بـ (ساعات)", "The Egypt place opens to them if still free this many hours before (hours)")}</span>
+        <input type="number" inputMode="numeric" min={0} max={720} className="input mt-1" value={v.abroadRegularOpenHours} onChange={(e) => setV({ ...v, abroadRegularOpenHours: Math.max(0, Math.min(720, Math.round(Number(e.target.value) || 0))) })} /></label>
+      <p className="text-xs text-muted">{L(locale, "يحجزون المكان المشترك أولًا. صفر = لا يُفتح لهم أبدًا.", "They take the shared place first. 0 = never.")}</p>
+      <label className="mt-3 block"><span className="label">{L(locale, "سعر الموعد القريب يُطبَّق إذا كان الموعد خلال (أيام من يوم الحجز)", "The near-date price applies when the appointment is within (days of booking)")}</span>
+        <input type="number" inputMode="numeric" min={0} max={60} className="input mt-1" value={v.abroadSoonPriceDays} onChange={(e) => setV({ ...v, abroadSoonPriceDays: Math.max(0, Math.min(60, Math.round(Number(e.target.value) || 0))) })} /></label>
+      <p className="text-xs text-muted">{L(locale, "أبعد من ذلك يدفعون السعر العادي لفئتهم. صفر = لا يوجد سعر قريب.", "Further away they pay their group's normal price. 0 = no near-date price.")}</p>
       {view}
     </Sheet>
   );
