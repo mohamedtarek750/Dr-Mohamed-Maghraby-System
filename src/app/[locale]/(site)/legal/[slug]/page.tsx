@@ -32,7 +32,7 @@ async function bookingPolicyText(locale: string) {
 - الدفع بتحويل إنستاباي أو فودافون كاش متاح من ${c.transfer.windowOpen} إلى ${c.transfer.windowClose}، ويُحجز مكانك ${p.holdTransferMin} دقيقة تُحسب داخل هذه الساعات فقط. خارجها يتاح الدفع الإلكتروني فقط.
 - الكشف المستعجل متاح بعد اكتمال الكشف العادي، وحتى قبل الموعد بـ ${p.urgentReleaseHours} ساعة.
 - حجوزات الطوارئ لا تتم من الموقع، بل بالاتصال أو واتساب على ${c.contact.emergency}.
-- مسموح بحجز واحد غير مدفوع لكل حساب في نفس الوقت.
+- مسموح بحجز واحد غير مدفوع لكل مريض في نفس الوقت، وبحد أقصى ثلاثة حجوزات غير مدفوعة للحساب الواحد إذا كانت لأفراد مختلفين من الأسرة.
 - في كشف العيادات: الدخول بأسبقية الحضور داخل الفترة. الاستشارة الأونلاين لها ساعة محددة يرسلها لك فريق العيادة.
 
 ## تغيير الموعد
@@ -48,7 +48,7 @@ async function bookingPolicyText(locale: string) {
 - InstaPay / Vodafone Cash transfers are available from ${c.transfer.windowOpen} to ${c.transfer.windowClose}; your place is held for ${p.holdTransferMin} minutes counted only within those hours. Outside them, online payment only.
 - Urgent visits open once regular places are full, until ${p.urgentReleaseHours} hours before the appointment.
 - Emergency appointments are not booked on the site: call or WhatsApp ${c.contact.emergency}.
-- One unpaid booking per account at a time.
+- One unpaid booking per patient at a time, and at most three unpaid bookings per account when they are for different family members.
 - Clinic visits: entry is in order of arrival within the period. Online consultations have a set time that the clinic team sends you.
 
 ## Changing your appointment

@@ -37,7 +37,8 @@ function localTime(iso: string, locale: string) {
 const dayLabel = (d: string, locale: string, opts: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "UTC", ...opts }).format(new Date(d + "T12:00:00Z"));
 
-export function BookingWizard({ branches, policy, initialBranch }: { branches: WizardBranch[]; policy: WizardPolicy; initialBranch?: string }) {
+/** `again`: book another person into the same period (from a booking page): branch, day and period are chosen already. */
+export function BookingWizard({ branches, policy, initialBranch, again }: { branches: WizardBranch[]; policy: WizardPolicy; initialBranch?: string; again?: { date: string; period: string; after: string | null } }) {
   const locale = useLocale(); const router = useRouter(); const err = useErr();
   const en = locale === "en";
   const [step, setStep] = useState<Step>("branch");
@@ -56,6 +57,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const [fullHint, setFullHint] = useState<Period | null>(null);
+  const [againPeriod, setAgainPeriod] = useState<string | null>(null);
 
   const branch = branches.find((b) => b.id === branchId) || null;
 
@@ -64,13 +66,23 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
     try {
       const raw = sessionStorage.getItem(KEY);
       const init = initialBranch ? branches.find((b) => b.slug === initialBranch) : null;
+      if (init && again && !init.isOnline) { setBranchId(init.id); setDate(again.date); setPeriod(null); setVisitType("regular"); setAgainPeriod(again.period); setStep("period"); return; }
       if (raw) {
         const s = JSON.parse(raw);
         if (s.branchId && branches.some((b) => b.id === s.branchId)) { setBranchId(s.branchId); setDate(s.date ?? null); setVisitType(s.visitType ?? "regular"); setStep(s.step ?? "date"); if (s.period) setPeriod(s.period); return; }
       }
       if (init) { setBranchId(init.id); setStep("date"); }
     } catch { /* ignore */ }
-  }, [branches, initialBranch]);
+  }, [branches, initialBranch, again]);
+  // once the day's periods are loaded, pick the same period (its current state decides regular or urgent)
+  useEffect(() => {
+    if (!againPeriod || !days || !date) return;
+    const p = days[date]?.periods.find((x) => x.id === againPeriod);
+    setAgainPeriod(null);
+    if (!p || p.state === "full" || p.state === "closed") return;
+    setPeriod(p);
+    if (p.state === "urgent_only") { setVisitType("urgent"); setFullHint(p); } else { setVisitType("regular"); setFullHint(null); }
+  }, [againPeriod, days, date]);
   useEffect(() => {
     try { sessionStorage.setItem(KEY, JSON.stringify({ branchId, date, visitType, step: step === "payment" ? "review" : step, period })); } catch { /* ignore */ }
   }, [branchId, date, visitType, step, period]);
@@ -184,6 +196,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
 
         {step === "period" && days && date && (
           <div className="space-y-3">
+            {again && <Alert kind="info">{L(locale, "تحجز لشخص آخر في الموعد نفسه. لكل شخص حجز وملف واستمارة خاصة به، ويُدفع كل حجز على حدة.", "You are booking another person into the same time. Each person has their own booking, file and form, and each booking is paid on its own.")}</Alert>}
             <p className="text-ink-soft">{dayLabel(date, locale, { weekday: "long", day: "numeric", month: "long" })}</p>
             {days[date]?.periods.map((p) => {
               const disabled = p.state === "full" || p.state === "closed";
@@ -219,7 +232,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
         )}
 
         {step === "patient" && (
-          <PatientStep account={account} refresh={refreshAccount} patientId={patientId} setPatientId={setPatientId}
+          <PatientStep account={account} refresh={refreshAccount} patientId={patientId} setPatientId={setPatientId} skip={again?.after ?? null}
             followUp={followUp} setFollowUp={setFollowUp} onNext={() => go(branch?.isOnline ? "residence" : "review")} />
         )}
 
@@ -333,9 +346,10 @@ function Check2({ checked, onChange, children }: { checked: boolean; onChange: (
   );
 }
 
-function PatientStep({ account, refresh, patientId, setPatientId, followUp, setFollowUp, onNext }: {
+function PatientStep({ account, refresh, patientId, setPatientId, followUp, setFollowUp, onNext, skip }: {
   account: { signedIn: boolean; verified?: boolean; profiles?: Profile[]; staff?: boolean } | null; refresh: () => Promise<unknown>;
   patientId: string | null; setPatientId: (id: string) => void; followUp: boolean | null; setFollowUp: (v: boolean) => void; onNext: () => void;
+  skip?: string | null; // the person already booked into this period
 }) {
   const locale = useLocale(); const err = useErr();
   const [mode, setMode] = useState<"login" | "signup" | "verify" | "2fa">("signup");
@@ -345,7 +359,11 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
   const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
   const [doc, setDoc] = useState<File | null>(null);
   const profiles = useMemo(() => account?.profiles ?? [], [account]);
-  useEffect(() => { if (profiles.length && !patientId) setPatientId(profiles[0].id); if (account?.signedIn && !profiles.length) setAdding(true); }, [profiles, patientId, setPatientId, account]);
+  useEffect(() => {
+    const others = profiles.filter((p) => p.id !== skip);
+    if (others.length && !patientId) setPatientId(others[0].id);
+    if (account?.signedIn && !others.length) setAdding(true); // nobody else on the account yet: add the second person
+  }, [profiles, patientId, setPatientId, account, skip]);
 
   if (!account) return <p className="text-muted">{L(locale, "جارٍ التحميل…", "Loading…")}</p>;
   if (account.staff) return (
@@ -386,9 +404,10 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
         <fieldset className="space-y-2">
           <legend className="label mb-2">{L(locale, "لمن هذا الكشف؟", "Who is this visit for?")}</legend>
           {profiles.map((p) => (
-            <label key={p.id} className={cn("card flex cursor-pointer items-center gap-3 p-4", patientId === p.id && "border-crimson ring-2 ring-crimson/20")}>
-              <input type="radio" name="pt" className="h-4 w-4 accent-[#a32035]" checked={patientId === p.id} onChange={() => setPatientId(p.id)} />
-              <span><b>{p.fullName}</b>{p.age != null && <span className="text-sm text-muted"> · {p.age} {L(locale, "سنة", "yrs")}</span>}</span>
+            <label key={p.id} className={cn("card flex items-center gap-3 p-4", p.id === skip ? "cursor-not-allowed bg-paper text-muted" : "cursor-pointer", patientId === p.id && "border-crimson ring-2 ring-crimson/20")}>
+              <input type="radio" name="pt" className="h-4 w-4 accent-[#a32035]" disabled={p.id === skip} checked={patientId === p.id} onChange={() => setPatientId(p.id)} />
+              <span><b>{p.fullName}</b>{p.age != null && <span className="text-sm text-muted"> · {p.age} {L(locale, "سنة", "yrs")}</span>}
+                {p.id === skip && <span className="block text-xs">{L(locale, "محجوز له في هذا الموعد", "Already booked for this time")}</span>}</span>
             </label>
           ))}
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAdding(true)}>+ {L(locale, "مريض آخر", "Another patient")}</button>

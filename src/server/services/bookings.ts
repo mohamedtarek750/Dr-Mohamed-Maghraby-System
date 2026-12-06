@@ -114,6 +114,9 @@ async function assertSeat(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: st
   return { taken, full };
 }
 
+/** Unpaid holds one account may keep at once when each is for a different family member. */
+export const FAMILY_HOLDS = 3;
+
 /* ------------------------------------------------------------------ */
 /* Patient: create a hold (payment step)                              */
 /* ------------------------------------------------------------------ */
@@ -137,24 +140,26 @@ export async function createPatientHold(input: {
   for (const k of consentKeys) if (!input.consents[k]) fail("consent_required");
 
   return db.transaction(async (tx) => {
-    // one unpaid hold per account at a time (serialised per account)
+    // unpaid holds are serialised per account
     await tx.execute(sql`select id from users where id = ${input.accountId} for update`);
-    // an unfinished card/wallet payment holds nothing: starting again simply replaces it
-    await tx.execute(sql`update bookings set status = 'expired', hold_expires_at = null where account_id = ${input.accountId} and status = 'pending_payment'`);
-    const holds = (await tx.execute(sql`select count(*)::int as n from bookings where account_id = ${input.accountId}
-      and ((status = 'awaiting_transfer' and hold_expires_at > now()) or pending_hold_expires_at > now())`)) as unknown as { n: number }[];
-    if (Number(holds[0].n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
-    // the same limit across accounts: same device, same patient phone number; and a looser cap per network address
+    // an unfinished card/wallet payment for the same person holds nothing: starting again simply replaces it
+    await tx.execute(sql`update bookings set status = 'expired', hold_expires_at = null where account_id = ${input.accountId} and patient_id = ${input.patientId} and status = 'pending_payment'`);
     const active = sql`((b.status = 'awaiting_transfer' and b.hold_expires_at > now()) or b.pending_hold_expires_at > now())`;
+    // the usual limit applies per person; family members on the same account may each hold one, up to FAMILY_HOLDS in all
+    const [mine] = (await tx.execute(sql`select count(*)::int as n, count(*) filter (where b.patient_id = ${input.patientId})::int as same
+      from bookings b where b.account_id = ${input.accountId} and ${active}`)) as unknown as { n: number; same: number }[];
+    if (Number(mine.same) >= policy.maxUnpaidHolds || Number(mine.n) >= Math.max(policy.maxUnpaidHolds, FAMILY_HOLDS)) fail("too_many_holds", 429);
+    // the same limit across other accounts: same device, same patient phone number; and a looser cap per network address
+    const others = sql`b.account_id is distinct from ${input.accountId}`;
     const [byPhone] = (await tx.execute(sql`select count(*)::int as n from bookings b join patient_profiles p on p.id = b.patient_id
-      where p.phone = (select phone from patient_profiles where id = ${input.patientId}) and ${active}`)) as unknown as { n: number }[];
+      where p.phone = (select phone from patient_profiles where id = ${input.patientId}) and ${others} and ${active}`)) as unknown as { n: number }[];
     if (Number(byPhone.n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
     if (input.deviceId) {
-      const [byDev] = (await tx.execute(sql`select count(*)::int as n from bookings b where b.device_id = ${input.deviceId} and ${active}`)) as unknown as { n: number }[];
+      const [byDev] = (await tx.execute(sql`select count(*)::int as n from bookings b where b.device_id = ${input.deviceId} and ${others} and ${active}`)) as unknown as { n: number }[];
       if (Number(byDev.n) >= policy.maxUnpaidHolds) fail("too_many_holds", 429);
     }
     if (input.ip && input.ip !== "local") {
-      const [byIp] = (await tx.execute(sql`select count(*)::int as n from bookings b where b.hold_ip = ${input.ip} and ${active}`)) as unknown as { n: number }[];
+      const [byIp] = (await tx.execute(sql`select count(*)::int as n from bookings b where b.hold_ip = ${input.ip} and ${others} and ${active}`)) as unknown as { n: number }[];
       if (Number(byIp.n) >= 3) fail("too_many_holds", 429);
     }
 

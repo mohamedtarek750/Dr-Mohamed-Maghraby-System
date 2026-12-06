@@ -12,14 +12,16 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
     L(locale, "احجز كشفك مع د. محمد مغربي في المهندسين أو التجمع الخامس أو أونلاين.", "Book your visit with Dr. Mohamed Maghraby in Mohandessin, Fifth Settlement or online."), { noindex: true });
 }
 
-export default async function BookPage({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ branch?: string }> }) {
+export default async function BookPage({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ branch?: string; date?: string; period?: string; after?: string }> }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  const { branch } = await searchParams;
+  const { branch, date, period, after } = await searchParams;
+  const uuid = /^[0-9a-f-]{36}$/;
+  const again = date && /^\d{4}-\d{2}-\d{2}$/.test(date) && period && uuid.test(period) ? { date, period, after: after && uuid.test(after) ? after : null } : undefined;
   const c = await getClinic();
   return (
     <>
-      <BookingWizard initialBranch={branch} policy={{ ...c.policy, whatsapp: c.transfer.whatsapp }}
+      <BookingWizard initialBranch={branch} again={again} policy={{ ...c.policy, whatsapp: c.transfer.whatsapp }}
         branches={c.branches.map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, addressAr: b.addressAr, addressEn: b.addressEn, isOnline: b.isOnline, prices: b.prices, daysText: daysText(b, locale) }))} />
       <div className="mx-auto max-w-2xl px-4 pb-4"><EmergencyNote locale={locale} number={c.contact.emergency} /></div>
       <p className="mx-auto max-w-2xl px-4 pb-6 text-xs text-muted">{L(locale, "هذا الموقع للحجز فقط ولا يقدم نصيحة طبية. في الطوارئ توجه لأقرب مستشفى أو اتصل بالإسعاف 123.", "This site is for booking only and gives no medical advice. In an emergency go to the nearest hospital or call the ambulance on 123.")}</p>

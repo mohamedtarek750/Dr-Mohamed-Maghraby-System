@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
-import { AlertTriangle, Check, ClipboardList, Search, Undo2, X } from "lucide-react";
+import { AlertTriangle, Check, ClipboardList, Search, Undo2, Users, X } from "lucide-react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { markSeenAction, readVisitFormAction } from "@/app/actions/staff";
 import { VisitFormAnswers } from "../visit-form-answers";
@@ -9,7 +9,7 @@ import type { Answers, FormKind } from "@/lib/visit-forms";
 import { Alert, useErr } from "../ui/form";
 import { L, cn, fileNo } from "@/lib/l";
 
-type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean };
+type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean; with: string[] };
 type Period = { id: string; key: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
 
 const t12 = (t: string, locale: string) => {
@@ -162,6 +162,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
           {v.visitType === "urgent" && <span className="chip bg-warn-soft text-warn">{L(locale, "مستعجل", "Urgent")}</span>}
           {v.visitType === "emergency" && <span className="chip bg-err-soft text-err">{L(locale, "طوارئ", "Emergency")}</span>}
           {v.time && <span className="chip bg-paper">{t12(v.time, locale)}</span>}
+          {v.with.length > 0 && <span className="chip gap-1 bg-paper text-ink-soft"><Users size={12} />{L(locale, `مع: ${v.with.join("، ")}`, `With: ${v.with.join(", ")}`)}</span>}
           {v.form ? (
             canReadForms
               ? <button type="button" onClick={() => openForm(v)} className={cn("chip gap-1", v.flagged ? "bg-err-soft text-err" : v.form === "submitted" ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn")}>
