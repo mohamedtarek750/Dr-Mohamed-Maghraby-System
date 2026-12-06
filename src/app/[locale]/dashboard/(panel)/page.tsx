@@ -9,7 +9,7 @@ import { Occ, Section, ActionButton } from "@/components/dash/kit";
 import { resolveAlertAction, setNoShowAction } from "@/app/actions/staff";
 import { L } from "@/lib/l";
 import { ALL_PERMISSIONS } from "@/server/lib/permissions";
-import { Plus, Wallet, Phone, CalendarDays, ListChecks, TrendingUp, UserRoundSearch } from "lucide-react";
+import { Plus, Wallet, Phone, CalendarDays, ListChecks, TrendingUp, UserRoundSearch, Stethoscope } from "lucide-react";
 
 function Tile({ href, icon, title, hint, count }: { href: string; icon: React.ReactNode; title: string; hint: string; count?: number }) {
   return (
@@ -55,6 +55,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
       )}
       {isOwner && (
         <div className="grid gap-3 sm:grid-cols-2">
+          <Tile href="/dashboard/clinic-day" icon={<Stethoscope size={26} />} title={L(locale, "عيادة اليوم", "Clinic today")} hint={L(locale, "مرضى الفترة: علّم على كل مريض بعد الكشف", "This period's patients: tap each one when seen")} />
           <Tile href="/dashboard/bookings" icon={<ListChecks size={26} />} title={L(locale, "الحجوزات", "Bookings")} hint={L(locale, "كل الحجوزات والمرضى في كل فترة", "All bookings and patients per period")} />
           <Tile href="/dashboard/schedule" icon={<CalendarDays size={26} />} title={L(locale, "المواعيد", "Schedule")} hint={L(locale, "أيام وساعات العمل والإجازات", "Working days, hours and days off")} />
           <Tile href="/dashboard/profit" icon={<TrendingUp size={26} />} title={L(locale, "الأرباح", "Profit")} hint={L(locale, "الإيراد والمصروفات والربح شهريًا", "Monthly revenue, expenses and profit")} />
@@ -77,12 +78,12 @@ export default async function Overview({ params, searchParams }: { params: Promi
       )}
       {att.length > 0 && (
         <Section title={L(locale, `حضور أمس — ${fmtShortDate(yesterday, locale)}`, `Yesterday's attendance — ${fmtShortDate(yesterday, locale)}`)}>
-          <p className="mb-2 text-xs text-muted">{L(locale, "الكل يُحسب حضورًا تلقائيًا. اضغطي «لم يحضر» فقط أمام من غاب.", "Everyone counts as attended. Tap “did not come” only for those who missed.")}</p>
+          <p className="mb-2 text-xs text-muted">{L(locale, "من علّم عليه الدكتور «تم الكشف» حضر. اضغطي «لم يحضر» فقط أمام من غاب.", "Patients the doctor marked as seen came. Tap “did not come” only for those who missed.")}</p>
           <ul className="divide-y divide-line">
             {att.map((x) => (
               <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                 <Link href={`/dashboard/bookings/${x.id}`} className="hover:underline">{x.name} <span className="text-muted">· {locale === "en" ? x.branchEn : x.branchAr}</span></Link>
-                {x.noShowAt
+                {x.seenAt ? <span className="chip bg-ok-soft text-ok">{L(locale, "تم الكشف", "Seen")}</span> : x.noShowAt
                   ? <span className="flex items-center gap-2"><span className="chip bg-warn-soft text-warn">{L(locale, "لم يحضر", "Did not come")}</span><ActionButton variant="ghost" action={setNoShowAction.bind(null, x.id, false)}>{L(locale, "تراجع", "Undo")}</ActionButton></span>
                   : <ActionButton action={setNoShowAction.bind(null, x.id, true)}>{L(locale, "لم يحضر", "Did not come")}</ActionButton>}
               </li>

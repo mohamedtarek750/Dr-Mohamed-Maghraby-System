@@ -462,7 +462,7 @@ export async function overview(today: string) {
 
 /** Yesterday's confirmed patients: everyone counts as attended unless booking staff mark "did not come". */
 export async function attendanceFor(date: string) {
-  return db.select({ id: schema.bookings.id, name: schema.patientProfiles.fullName, noShowAt: schema.bookings.noShowAt, startTime: schema.sessions.startTime, branchAr: schema.branches.nameAr, branchEn: schema.branches.nameEn })
+  return db.select({ id: schema.bookings.id, name: schema.patientProfiles.fullName, noShowAt: schema.bookings.noShowAt, seenAt: schema.bookings.seenAt, startTime: schema.sessions.startTime, branchAr: schema.branches.nameAr, branchEn: schema.branches.nameEn })
     .from(schema.bookings).innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
     .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
     .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))

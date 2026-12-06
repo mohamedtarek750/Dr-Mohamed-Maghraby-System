@@ -167,6 +167,9 @@ export async function setCallStatusAction(bookingId: string, status: string, not
 export async function receiptReceivedAction(bookingId: string) {
   return act(async () => { const a = await staff("bookings.confirm_transfer"); await B.receiptReceived(a.id, uuid.parse(bookingId)); });
 }
+export async function markSeenAction(bookingId: string, seen: boolean) {
+  return act(async () => { const a = await staff("visits.mark_seen"); await B.markSeen(a, uuid.parse(bookingId), z.boolean().parse(seen)); });
+}
 export async function setNoShowAction(bookingId: string, noShow: boolean) {
   return act(async () => { const a = await staff("bookings.reschedule"); await B.setNoShow(a, uuid.parse(bookingId), noShow); });
 }

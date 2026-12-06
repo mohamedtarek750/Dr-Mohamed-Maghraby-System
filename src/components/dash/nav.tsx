@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
 import { useLocale } from "next-intl";
-import { ArrowRight, ArrowLeft, Menu, X, LogOut, Home, Plus, Wallet, Phone, List, CalendarDays, Users, BarChart3, Undo2, Clock, Settings, FileText, ShieldCheck, History, Mail, UserRound, Repeat, Globe, TrendingUp, Receipt } from "lucide-react";
+import { ArrowRight, ArrowLeft, Menu, X, LogOut, Home, Plus, Wallet, Phone, List, CalendarDays, Users, BarChart3, Undo2, Clock, Settings, FileText, ShieldCheck, History, Mail, UserRound, Repeat, Globe, TrendingUp, Receipt, Stethoscope } from "lucide-react";
 
-const ICONS: Record<string, typeof Home> = { home: Home, plus: Plus, wallet: Wallet, phone: Phone, list: List, calendar: CalendarDays, users: Users, chart: BarChart3, undo: Undo2, clock: Clock, settings: Settings, file: FileText, shield: ShieldCheck, history: History, mail: Mail, user: UserRound, repeat: Repeat, globe: Globe, profit: TrendingUp, receipt: Receipt };
+const ICONS: Record<string, typeof Home> = { home: Home, plus: Plus, wallet: Wallet, phone: Phone, list: List, calendar: CalendarDays, users: Users, chart: BarChart3, undo: Undo2, clock: Clock, settings: Settings, file: FileText, shield: ShieldCheck, history: History, mail: Mail, user: UserRound, repeat: Repeat, globe: Globe, profit: TrendingUp, receipt: Receipt, stethoscope: Stethoscope };
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { signOutAction } from "@/app/actions/auth";
 import { L, cn } from "@/lib/l";

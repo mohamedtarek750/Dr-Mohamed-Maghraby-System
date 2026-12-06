@@ -16,6 +16,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
   (await import("@/server/services/bookings")).sweepSoon(); // expired transfer holds are closed during the day too
   const items: { href: string; label: string; icon: string; group: string; perm?: Permission[] }[] = [
     { group: "today", icon: "home", href: "/dashboard", label: L(locale, "الرئيسية", "Home") },
+    { group: "today", icon: "stethoscope", href: "/dashboard/clinic-day", label: L(locale, "عيادة اليوم", "Clinic today"), perm: ["visits.mark_seen"] },
     { group: "today", icon: "plus", href: "/dashboard/new-booking", label: L(locale, "حجز جديد", "New booking"), perm: ["bookings.create_manual"] },
     { group: "today", icon: "wallet", href: "/dashboard/transfers", label: L(locale, "تحويلات تنتظر التأكيد", "Transfers to confirm"), perm: ["bookings.confirm_transfer"] },
     { group: "today", icon: "phone", href: "/dashboard/calls", label: L(locale, "مكالمات التأكيد", "Confirmation calls"), perm: ["bookings.set_call_status"] },

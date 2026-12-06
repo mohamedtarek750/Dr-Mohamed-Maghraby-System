@@ -70,3 +70,35 @@ export async function patientFile(profileId: string) {
 }
 
 export function dayRange(from: string, to: string) { return { start: cairoToUtc(from, "00:00"), end: cairoToUtc(addDays(to, 1), "00:00") }; }
+
+/**
+ * The doctor's screen for one day: each period with its confirmed patients (emergencies sit in the period they fall in),
+ * split by the doctor's "seen" mark.
+ */
+export async function clinicDay(date: string) {
+  const periods = await db.select({ s: schema.sessions, br: schema.branches }).from(schema.sessions)
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .where(and(eq(schema.sessions.date, date), eq(schema.sessions.status, "open"))).orderBy(asc(schema.sessions.startsAt));
+  const rows = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles }).from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(and(eq(schema.sessions.date, date), eq(schema.bookings.status, "confirmed"), sql`${schema.sessions.status} <> 'cancelled'`))
+    .orderBy(asc(schema.patientProfiles.fullName));
+  type P = { id: string; key: string; branchId: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
+  type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null };
+  const out: P[] = periods.map(({ s, br }) => ({ id: s.id, key: s.id, branchId: br.id, branchAr: br.nameAr, branchEn: br.nameEn, isOnline: br.isOnline, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(), patients: [] }));
+  for (const { b, s, br, p } of rows) {
+    const visit: Visit = { id: b.id, code: b.code, patientId: p.id, fileNo: p.fileNo, name: p.fullName, age: p.age, visitType: b.visitType, isFollowUp: b.isFollowUp, time: b.appointmentTime, note: b.internalNotes, seenAt: b.seenAt?.toISOString() ?? null, noShowAt: b.noShowAt?.toISOString() ?? null };
+    // an emergency is stored on a holder row: show it inside the period of that branch it falls in (or the first one that day)
+    const same = out.filter((x) => x.branchId === s.branchId && x.startTime);
+    const host = out.find((x) => x.id === s.id) ?? same.find((x) => b.appointmentTime && b.appointmentTime >= x.startTime!.slice(0, 5) && b.appointmentTime < x.endTime!.slice(0, 5)) ?? same[0];
+    if (host) { host.patients.push(visit); continue; }
+    let own = out.find((x) => x.key === `em-${br.id}`);
+    if (!own) { own = { id: s.id, key: `em-${br.id}`, branchId: br.id, branchAr: br.nameAr, branchEn: br.nameEn, isOnline: br.isOnline, startTime: null, endTime: null, startsAt: null, endsAt: null, patients: [] }; out.push(own); }
+    own.patients.push(visit);
+  }
+  // emergencies first, then online by their set time, then by name
+  for (const x of out) x.patients.sort((a, b) => Number(b.visitType === "emergency") - Number(a.visitType === "emergency") || (a.time ?? "").localeCompare(b.time ?? "") || a.name.localeCompare(b.name, "ar"));
+  return out.filter((x) => x.patients.length);
+}

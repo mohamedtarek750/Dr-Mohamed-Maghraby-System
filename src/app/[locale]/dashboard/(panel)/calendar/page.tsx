@@ -5,6 +5,8 @@ import { getClinic } from "@/server/services/clinic";
 import { ensureSessions, sessionsWithCounts } from "@/server/services/schedule";
 import { addDays, cairoDate, fmtShortDate, fmtTime12, weekdayOf } from "@/server/lib/time";
 import { Occ } from "@/components/dash/kit";
+import { db, schema } from "@/server/db";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { L } from "@/lib/l";
 
 export default async function Calendar({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ branch?: string; start?: string }> }) {
@@ -24,6 +26,11 @@ export default async function Calendar({ params, searchParams }: { params: Promi
   const sessions = (branch ? await sessionsWithCounts({ from: start, to: end, branchId: branch.id }) : [])
     .filter((x) => x.date >= today || Number(x.takenRegular) + Number(x.takenUrgent) > 0);
   const occ = v.perms.has("bookings.view_occupancy");
+  // days already worked: how many of the confirmed patients the doctor marked as seen
+  const ids = sessions.filter((x) => x.date <= today).map((x) => x.id);
+  const seenRows = ids.length ? await db.select({ session_id: schema.bookings.sessionId, booked: sql<number>`count(*)::int`, seen: sql<number>`count(${schema.bookings.seenAt})::int` })
+    .from(schema.bookings).where(and(eq(schema.bookings.status, "confirmed"), inArray(schema.bookings.sessionId, ids))).groupBy(schema.bookings.sessionId) : [];
+  const seenBy = new Map(seenRows.map((r) => [r.session_id, r]));
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   return (
     <div className="space-y-4">
@@ -52,6 +59,7 @@ export default async function Calendar({ params, searchParams }: { params: Promi
                       <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "ع", "R")} />
                       {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "م", "U")} />}
                     </div>
+                    {seenBy.get(s.id) && <p className="mt-1 text-ok">{L(locale, `تم الكشف ${seenBy.get(s.id)!.seen} من ${seenBy.get(s.id)!.booked}`, `${seenBy.get(s.id)!.seen} of ${seenBy.get(s.id)!.booked} seen`)}</p>}
                     <p className="mt-1 font-semibold text-crimson">{L(locale, "عرض المرضى ‹", "View patients ›")}</p>
                   </Link>
                 ))}

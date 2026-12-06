@@ -207,6 +207,9 @@ export const bookings = pgTable("bookings", {
   deviceId: text("device_id"),
   holdIp: text("hold_ip"),
   noShowAt: timestamp("no_show_at", { withTimezone: true }),
+  /** the doctor finished seeing this patient (marked from the clinic-day screen) */
+  seenAt: timestamp("seen_at", { withTimezone: true }),
+  seenBy: uuid("seen_by"),
   callNote: text("call_note"),
   internalNotes: text("internal_notes"),
   meetingLink: text("meeting_link"),

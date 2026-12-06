@@ -11,6 +11,7 @@ export const PERMISSIONS = [
   ["bookings", "bookings.set_call_status", "تسجيل نتيجة مكالمة التأكيد", "Record the result of the confirmation call"],
   ["bookings", "bookings.edit_notes", "إضافة ملاحظات داخلية على الحجز", "Add internal notes to a booking"],
   ["bookings", "bookings.set_meeting_link", "تحديد رابط زووم للكشف الأونلاين", "Set the Zoom link of an online booking"],
+  ["bookings", "visits.mark_seen", "شاشة عيادة اليوم: تسجيل انتهاء كشف كل مريض", "Clinic-day screen: mark each patient as seen"],
   ["bookings", "bookings.export", "تصدير الحجوزات إلى ملف CSV", "Export bookings to CSV"],
   ["patients", "patients.view", "رؤية أسماء المرضى وتاريخ زياراتهم", "See patient names and visit history"],
   ["patients", "patients.view_contact", "رؤية أرقام الهواتف والبريد الإلكتروني", "See phone numbers and email addresses"],

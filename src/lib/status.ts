@@ -4,6 +4,7 @@ export const STATUS: Record<string, [string, string, string]> = {
   confirmed: ["مؤكد", "Confirmed", "bg-ok-soft text-ok"],
   completed: ["تم", "Completed", "bg-paper text-ink-soft"],
   no_show: ["لم يحضر", "Did not come", "bg-warn-soft text-warn"],
+  seen: ["تم الكشف", "Seen", "bg-ok-soft text-ok"],
   cancelled: ["ملغي", "Cancelled", "bg-line text-ink-soft"],
   expired: ["انتهت المهلة", "Expired", "bg-line text-ink-soft"],
   refund_pending: ["استرداد قيد المراجعة", "Refund pending", "bg-blush text-crimson"],

@@ -208,8 +208,9 @@ export function holdActive(b: Pick<Booking, "status" | "holdExpiresAt">, now = n
   return (b.status === "pending_payment" || b.status === "awaiting_transfer") && !!b.holdExpiresAt && b.holdExpiresAt > now;
 }
 /** Derived (not stored): confirmed bookings whose period has started are "completed". */
-export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt"> & { noShowAt?: Date | null }, startsAt: Date, now = new Date()) {
+export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt"> & { noShowAt?: Date | null; seenAt?: Date | null }, startsAt: Date, now = new Date()) {
   if (b.status === "confirmed" && b.noShowAt) return "no_show";
+  if (b.status === "confirmed" && b.seenAt) return "seen";
   if (b.status === "confirmed" && startsAt <= now) return "completed";
   if ((b.status === "pending_payment" || b.status === "awaiting_transfer") && b.holdExpiresAt && b.holdExpiresAt <= now) return "expired";
   return b.status;
@@ -645,9 +646,23 @@ export async function setNoShow(actor: { id: string; perms: Set<string> }, booki
     if (b.status !== "confirmed") fail("invalid_status");
     const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
     if (s.startsAt > new Date()) fail("not_started_yet");
-    await tx.update(schema.bookings).set({ noShowAt: noShow ? new Date() : null }).where(eq(schema.bookings.id, b.id));
+    await tx.update(schema.bookings).set(noShow ? { noShowAt: new Date(), seenAt: null, seenBy: null } : { noShowAt: null }).where(eq(schema.bookings.id, b.id));
     await logEvent(tx, b.id, noShow ? "no_show" : "no_show_undone", b.status, b.status, actor.id, {});
     await audit(actor.id, noShow ? "booking.no_show" : "booking.no_show_undone", "booking", b.id, {}, tx);
+  });
+}
+
+/** The doctor finished seeing a patient (or undoes it). Only on the day of the visit or after it. */
+export async function markSeen(actor: { id: string; perms: Set<string> }, bookingId: string, seen: boolean) {
+  if (!actor.perms.has("visits.mark_seen")) fail("forbidden", 403);
+  await db.transaction(async (tx) => {
+    const b = await lockBooking(tx, bookingId);
+    if (b.status !== "confirmed") fail("invalid_status");
+    const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
+    if (s.date > cairoDate()) fail("not_started_yet");
+    if (seen === !!b.seenAt) return; // already so (two screens, double tap)
+    await tx.update(schema.bookings).set(seen ? { seenAt: new Date(), seenBy: actor.id, noShowAt: null } : { seenAt: null, seenBy: null }).where(eq(schema.bookings.id, b.id));
+    await logEvent(tx, b.id, seen ? "seen" : "seen_undone", b.status, b.status, actor.id, {});
   });
 }
 

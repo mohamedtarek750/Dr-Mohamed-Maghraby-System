@@ -1,0 +1,145 @@
+"use client";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { useLocale } from "next-intl";
+import { Check, Search, Undo2 } from "lucide-react";
+import { Link, useRouter } from "@/i18n/navigation";
+import { markSeenAction } from "@/app/actions/staff";
+import { Alert, useErr } from "../ui/form";
+import { L, cn, fileNo } from "@/lib/l";
+
+type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null };
+type Period = { id: string; key: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
+
+const t12 = (t: string, locale: string) => {
+  const [h, m] = t.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? L(locale, "ص", "AM") : L(locale, "م", "PM")}`;
+};
+const hm = (iso: string, locale: string) => new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+
+/** The doctor's working screen: one period at a time, waiting patients on top, a single tap when each one is done. */
+export function ClinicDay({ periods, isToday, canMark, canOpenFile, initial }: { periods: Period[]; isToday: boolean; canMark: boolean; canOpenFile: boolean; initial?: string }) {
+  const locale = useLocale(); const err = useErr(); const router = useRouter();
+  // open the period running now (or the next one), unless one was asked for
+  const pick = () => {
+    if (initial && periods.some((p) => p.key === initial)) return initial;
+    const now = Date.now();
+    const live = periods.find((p) => p.startsAt && p.endsAt && Date.parse(p.startsAt) - 3600_000 <= now && now < Date.parse(p.endsAt) + 3600_000);
+    const next = periods.find((p) => p.startsAt && Date.parse(p.startsAt) > now);
+    return (live ?? next ?? periods[periods.length - 1])?.key;
+  };
+  const [sel, setSel] = useState(pick);
+  const [q, setQ] = useState("");
+  const [local, setLocal] = useState<Record<string, boolean>>({}); // marks not yet echoed back by the server
+  const [error, setError] = useState<string | null>(null);
+  const [, start] = useTransition();
+  // the list changes during the day (new bookings, other screens): refresh quietly
+  useEffect(() => { if (!isToday) return; const t = setInterval(() => router.refresh(), 45_000); return () => clearInterval(t); }, [isToday, router]);
+
+  const period = periods.find((p) => p.key === sel) ?? periods[0];
+  const seen = (v: Visit) => (v.id in local ? local[v.id] : !!v.seenAt);
+  const groups = useMemo(() => {
+    const list = (period?.patients ?? []).filter((v) => !q.trim() || v.name.includes(q.trim()) || fileNo(v.fileNo).toLowerCase().includes(q.trim().toLowerCase()));
+    return { waiting: list.filter((v) => !seen(v) && !v.noShowAt), done: list.filter((v) => seen(v)), missed: list.filter((v) => !seen(v) && v.noShowAt) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period, q, local]);
+
+  if (!periods.length) return <div className="card p-6 text-center text-muted">{L(locale, "لا توجد حجوزات مؤكدة في هذا اليوم.", "No confirmed bookings on this day.")}</div>;
+  const total = period.patients.length, doneN = period.patients.filter(seen).length;
+
+  const mark = (v: Visit, on: boolean) => {
+    setError(null); setLocal((x) => ({ ...x, [v.id]: on }));
+    start(async () => {
+      const r = await markSeenAction(v.id, on);
+      if (!r.ok) { setLocal((x) => { const y = { ...x }; delete y[v.id]; return y; }); setError(r.error); return; }
+      router.refresh();
+    });
+  };
+  const label = (p: Period) => `${locale === "en" ? p.branchEn : p.branchAr} · ${p.startTime ? (p.isOnline ? L(locale, "أونلاين", "Online") : t12(p.startTime, locale)) : L(locale, "طوارئ", "Emergency")}`;
+
+  return (
+    <div className="space-y-4">
+      {periods.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {periods.map((p) => {
+            const d = p.patients.filter(seen).length;
+            return (
+              <button key={p.key} type="button" onClick={() => { setSel(p.key); setQ(""); }}
+                className={cn("shrink-0 rounded-2xl border px-4 py-2 text-start text-sm", p.key === period.key ? "border-crimson bg-blush font-bold text-crimson" : "border-line bg-white")}>
+                {label(p)}<span className="block text-xs font-normal text-muted">{L(locale, `تم ${d} من ${p.patients.length}`, `${d} of ${p.patients.length} seen`)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="card p-3"><p className="text-xs text-muted">{L(locale, "حاجزون", "Booked")}</p><p className="text-2xl font-bold">{total}</p></div>
+        <div className="card p-3"><p className="text-xs text-muted">{L(locale, "تم الكشف", "Seen")}</p><p className="text-2xl font-bold text-ok">{doneN}</p></div>
+        <div className="card p-3"><p className="text-xs text-muted">{L(locale, "ينتظرون", "Waiting")}</p><p className="text-2xl font-bold text-crimson">{total - doneN - period.patients.filter((v) => !seen(v) && v.noShowAt).length}</p></div>
+      </div>
+
+      {total > 6 && (
+        <label className="relative block">
+          <Search size={18} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
+          <input className="input ps-10" value={q} onChange={(e) => setQ(e.target.value)} placeholder={L(locale, "ابحث بالاسم أو رقم الملف", "Search by name or file number")} />
+        </label>
+      )}
+      {error && <Alert>{err(error)}</Alert>}
+      {!canMark && isToday === false && <p className="text-sm text-muted">{L(locale, "يُسجَّل انتهاء الكشف يوم الموعد أو بعده.", "Visits are marked on the day or after.")}</p>}
+
+      <section className="card divide-y divide-line">
+        <h2 className="p-4 font-bold">{L(locale, `ينتظرون (${groups.waiting.length})`, `Waiting (${groups.waiting.length})`)}</h2>
+        {groups.waiting.map((v) => (
+          <div key={v.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <Who v={v} canOpenFile={canOpenFile} />
+            {canMark && <button type="button" onClick={() => mark(v, true)} className="btn btn-primary min-w-36 text-base"><Check size={18} /> {L(locale, "تم الكشف", "Seen")}</button>}
+          </div>
+        ))}
+        {!groups.waiting.length && <p className="p-4 text-sm text-muted">{q ? L(locale, "لا توجد نتائج.", "No results.") : L(locale, "لا أحد ينتظر في هذه الفترة.", "Nobody is waiting in this period.")}</p>}
+      </section>
+
+      {groups.done.length > 0 && (
+        <section className="card divide-y divide-line bg-paper">
+          <h2 className="p-4 font-bold text-ok">{L(locale, `تم الكشف (${groups.done.length})`, `Seen (${groups.done.length})`)}</h2>
+          {groups.done.map((v) => (
+            <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-4 opacity-80">
+              <Who v={v} canOpenFile={canOpenFile} seenAt={v.seenAt} />
+              {canMark && <button type="button" onClick={() => mark(v, false)} className="btn btn-ghost btn-sm"><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {groups.missed.length > 0 && (
+        <section className="card divide-y divide-line">
+          <h2 className="p-4 font-bold text-warn">{L(locale, `لم يحضروا (${groups.missed.length})`, `Did not come (${groups.missed.length})`)}</h2>
+          {groups.missed.map((v) => (
+            <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-4">
+              <Who v={v} canOpenFile={canOpenFile} />
+              {canMark && <button type="button" onClick={() => mark(v, true)} className="btn btn-secondary btn-sm"><Check size={14} /> {L(locale, "حضر وتم الكشف", "Came and was seen")}</button>}
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+
+  function Who({ v, canOpenFile, seenAt }: { v: Visit; canOpenFile: boolean; seenAt?: string | null }) {
+    const name = <span className="text-lg font-bold">{v.name}</span>;
+    return (
+      <div className="min-w-0 flex-1">
+        {canOpenFile ? <Link href={`/dashboard/patients/${v.patientId}`} className="hover:underline">{name}</Link> : name}
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-mono text-muted" dir="ltr">{fileNo(v.fileNo)}</span>
+          {v.age != null && <span className="text-muted">· {L(locale, `${v.age} سنة`, `${v.age} y`)}</span>}
+          <span className={cn("chip", v.isFollowUp ? "bg-paper" : "bg-blush text-crimson")}>{v.isFollowUp ? L(locale, "متابعة", "Follow-up") : L(locale, "أول زيارة", "First visit")}</span>
+          {v.visitType === "urgent" && <span className="chip bg-warn-soft text-warn">{L(locale, "مستعجل", "Urgent")}</span>}
+          {v.visitType === "emergency" && <span className="chip bg-err-soft text-err">{L(locale, "طوارئ", "Emergency")}</span>}
+          {v.time && <span className="chip bg-paper">{t12(v.time, locale)}</span>}
+          {seenAt && <span className="text-muted">· {L(locale, `الساعة ${hm(seenAt, locale)}`, `at ${hm(seenAt, locale)}`)}</span>}
+        </div>
+        {v.note && <p className="mt-1 text-sm text-ink-soft">{v.note}</p>}
+      </div>
+    );
+  }
+}
