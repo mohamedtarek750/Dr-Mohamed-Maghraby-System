@@ -22,6 +22,8 @@ export const PERMISSIONS = [
   ["patients", "patients.delete", "حذف مريض وبياناته", "Delete a patient and their data"],
   ["documents", "documents.view", "فتح الروشتات والملفات المرفوعة", "Open prescriptions and other uploaded files"],
   ["documents", "documents.upload", "رفع ملف إلى ملف المريض", "Upload a file to a patient's record"],
+  ["documents", "forms.view", "قراءة استمارات الزيارة (التاريخ المرضي والأعراض)", "Read visit forms (medical history and symptoms)"],
+  ["documents", "forms.fill", "ملء استمارة الزيارة مع المريض (لمن ليس له حساب)", "Fill the visit form with a patient (e.g. without an account)"],
   ["documents", "documents.delete", "حذف ملف مرفوع", "Delete an uploaded file"],
   ["payments", "payments.view", "رؤية المدفوعات وطرق الدفع", "See payments and their methods"],
   ["payments", "payments.record_manual", "تسجيل دفعة تمت خارج البوابة", "Record a payment received outside the gateway"],
@@ -74,7 +76,7 @@ export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwn
       "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link",
       "patients.view", "patients.view_contact", "patients.create", "patients.edit", "documents.upload",
       "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view",
-      "expenses.manage", "patients.followup",
+      "expenses.manage", "patients.followup", "forms.fill",
     ],
   },
   {

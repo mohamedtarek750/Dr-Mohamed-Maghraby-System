@@ -14,6 +14,9 @@ import { PatientEdit, StaffDocUpload, FixEmail } from "@/components/dash/patient
 import { blockPatientAction, deleteDocumentAction, deletePatientAction } from "@/app/actions/staff";
 import { L, money, fileNo } from "@/lib/l";
 import { countryName } from "@/lib/countries";
+import { formsOfPatient } from "@/server/services/visit-forms";
+import { VisitFormAnswers } from "@/components/visit-form-answers";
+import type { FormKind } from "@/lib/visit-forms";
 
 const TYPES: Record<string, [string, string]> = { prescription: ["روشتة", "Prescription"], lab: ["تحليل", "Lab result"], scan: ["أشعة", "Scan"], other: ["أخرى", "Other"], passport: ["جواز السفر", "Passport"], receipt: ["إيصال", "Receipt"] };
 
@@ -26,6 +29,7 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
   if (!f) notFound();
   await audit(v.user.id, "patient.file_opened", "patient", id);
   const has = (x: string) => v.perms.has(x as never);
+  const forms = has("forms.view") ? await formsOfPatient(f.p.id) : [];
   const docs = f.docs.filter(({ d }) => d.docType !== "receipt" || has("payments.view_receipts"));
   return (
     <div className="space-y-4">
@@ -67,6 +71,24 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
           {!f.bookings.length && <li className="py-2 text-muted">—</li>}
         </ul>
       </Section>
+
+      {has("forms.view") && (
+          <Section title={L(locale, "استمارات الزيارات", "Visit forms")}>
+            <div className="space-y-2">
+              {forms.map(({ f: x, date }, i) => (
+                <details key={x.id} open={i === 0} className="rounded-xl border border-line p-3">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    {fmtDate(date, locale)} · {x.kind === "followup" ? L(locale, "متابعة", "Follow-up") : L(locale, "بيانات وتاريخ مرضي", "Medical history")}
+                    {x.status !== "submitted" && <span className="chip ms-2 bg-warn-soft text-warn">{L(locale, "لم تُرسَل", "Not sent")}</span>}
+                    {x.flagged && <span className="chip ms-2 bg-err-soft text-err">{L(locale, "تحتاج انتباه", "Needs attention")}</span>}
+                  </summary>
+                  <div className="mt-3"><VisitFormAnswers kind={x.kind as FormKind} answers={x.answers} locale={locale} /></div>
+                </details>
+              ))}
+              {!forms.length && <p className="text-sm text-muted">{L(locale, "لا توجد استمارات بعد.", "No forms yet.")}</p>}
+            </div>
+          </Section>
+      )}
 
       {has("documents.view") ? (
         <Section title={L(locale, "الروشتات والملفات", "Prescriptions and documents")}>

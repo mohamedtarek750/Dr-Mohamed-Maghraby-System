@@ -78,6 +78,7 @@ export async function mergeProfiles(actor: { id: string; perms: Set<string> }, k
   await db.transaction(async (tx) => {
     await tx.update(schema.bookings).set({ patientId: keepId }).where(eq(schema.bookings.patientId, dropId));
     await tx.update(schema.documents).set({ patientId: keepId }).where(eq(schema.documents.patientId, dropId));
+    await tx.update(schema.visitForms).set({ patientId: keepId }).where(eq(schema.visitForms.patientId, dropId));
     await tx.delete(schema.patientProfiles).where(eq(schema.patientProfiles.id, dropId));
   });
   await audit(actor.id, "patient.merged", "patient", keepId, { dropped: dropId });
@@ -112,6 +113,7 @@ export async function anonymizeAccount(actorId: string, userId: string) {
     for (const p of profiles) {
       const docs = await tx.select().from(schema.documents).where(eq(schema.documents.patientId, p.id));
       for (const d of docs) { await tx.delete(schema.documents).where(eq(schema.documents.id, d.id)); fileIds.push(d.fileId); }
+      await tx.delete(schema.visitForms).where(eq(schema.visitForms.patientId, p.id));
       await tx.update(schema.patientProfiles).set({ fullName: "—", phone: "—", age: null, gender: null, notes: null, anonymized: true, accountId: null }).where(eq(schema.patientProfiles.id, p.id));
     }
     await tx.update(schema.bookings).set({ accountId: null, internalNotes: null, callNote: null, holdIp: null, deviceId: null }).where(eq(schema.bookings.accountId, userId));
@@ -136,6 +138,8 @@ export async function exportAccount(userId: string) {
     .where(eq(schema.bookings.accountId, userId));
   const docs = await db.select({ type: schema.documents.docType, title: schema.documents.title, createdAt: schema.documents.createdAt }).from(schema.documents)
     .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.documents.patientId)).where(eq(schema.patientProfiles.accountId, userId));
-  return { account: u, profiles: profiles.map(({ id, fullName, age, phone, gender, createdAt }) => ({ id, fullName, age, phone, gender, createdAt })), bookings, documents: docs };
+  const forms = await db.select({ kind: schema.visitForms.kind, answers: schema.visitForms.answers, status: schema.visitForms.status, submittedAt: schema.visitForms.submittedAt })
+    .from(schema.visitForms).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.visitForms.patientId)).where(eq(schema.patientProfiles.accountId, userId));
+  return { visitForms: forms, account: u, profiles: profiles.map(({ id, fullName, age, phone, gender, createdAt }) => ({ id, fullName, age, phone, gender, createdAt })), bookings, documents: docs };
 }
 void ne;

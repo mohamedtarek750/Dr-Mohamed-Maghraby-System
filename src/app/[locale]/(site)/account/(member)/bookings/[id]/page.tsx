@@ -1,7 +1,8 @@
 import { whenLabel } from "@/lib/when";
 import { notFound } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
-import { CalendarPlus, MapPin } from "lucide-react";
+import { CalendarPlus, ClipboardList, MapPin } from "lucide-react";
+import { Link } from "@/i18n/navigation";
 import { requirePatient } from "@/server/web/current";
 import { patientBooking } from "@/server/services/views";
 import { displayStatus, holdActive } from "@/server/services/bookings";
@@ -16,7 +17,7 @@ import { DrawnCheck } from "@/components/motion";
 import { Alert } from "@/components/ui/form";
 import { Countdown, WhatsAppButtons, ReceiptUpload, CancelBooking, PayDifference, PayAgain } from "@/components/account-client";
 
-export default async function BookingPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ new?: string; paid?: string }> }) {
+export default async function BookingPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ new?: string; paid?: string; form?: string }> }) {
   const { locale, id } = await params;
   setRequestLocale(locale);
   const sp = await searchParams;
@@ -44,6 +45,8 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
     `نوع الكشف: ${b.visitType === "urgent" ? "كشف مستعجل" : "كشف عادي"}`, `المبلغ: ${b.price - b.amountPaid} جنيه`, `مرفق صورة التحويل.`,
   ].join("\n");
   const link = b.meetingLink || s.meetingLink;
+  const [vf] = await db.select({ status: schema.visitForms.status }).from(schema.visitForms).where(eq(schema.visitForms.bookingId, b.id));
+  const formOpen = ["confirmed", "awaiting_transfer", "pending_payment"].includes(b.status) && s.startsAt > now;
 
   return (
     <div className="space-y-5">
@@ -79,6 +82,24 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
           </div>
         )}
       </div>
+
+      {sp.form === "sent" && <Alert kind="ok">{L(locale, "وصلت استمارتك إلى الطبيب. شكرًا لك.", "Your form reached the doctor. Thank you.")}</Alert>}
+      {(formOpen || vf) && b.status !== "cancelled" && (
+        <div className={`card flex flex-wrap items-center justify-between gap-3 p-5 ${!vf || vf.status !== "submitted" ? "border-crimson/30 bg-blush/40" : ""}`}>
+          <div className="flex items-start gap-3">
+            <ClipboardList className="mt-0.5 shrink-0 text-crimson" size={22} />
+            <div>
+              <h2 className="font-bold">{b.isFollowUp ? L(locale, "استمارة المتابعة", "Follow-up form") : L(locale, "استمارة البيانات والتاريخ المرضي", "Medical history form")}</h2>
+              <p className="text-sm text-ink-soft">{vf?.status === "submitted"
+                ? L(locale, "تم إرسالها للطبيب. يمكنك تعديلها حتى موعدك.", "Sent to the doctor. You can edit it until your visit.")
+                : vf ? L(locale, "بدأت ملأها ولم تُرسَل بعد. أكملها وأرسلها قبل موعدك.", "Started but not sent yet. Finish and send it before your visit.")
+                : L(locale, "املأها قبل موعدك (دقائق قليلة) ليطّلع عليها الطبيب ويوفّر وقت الكشف.", "Fill it in before your visit (a few minutes) so the doctor can read it and save time.")}</p>
+            </div>
+          </div>
+          {formOpen ? <Link href={`/account/bookings/${b.id}/form`} className={`btn btn-sm ${vf?.status === "submitted" ? "btn-secondary" : "btn-primary"}`}>{vf?.status === "submitted" ? L(locale, "عرض أو تعديل", "View or edit") : vf ? L(locale, "إكمال الاستمارة", "Finish the form") : L(locale, "املأ الاستمارة", "Fill in the form")}</Link>
+            : <Link href={`/account/bookings/${b.id}/form`} className="btn btn-secondary btn-sm">{L(locale, "عرض", "View")}</Link>}
+        </div>
+      )}
 
       {b.status === "awaiting_transfer" && holdActive(b) && (
         <div className="card space-y-4 p-5">

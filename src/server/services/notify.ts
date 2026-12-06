@@ -37,6 +37,12 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
   if (!u?.email && row.p.accountId) [u] = await db.select().from(schema.users).where(eq(schema.users.id, row.p.accountId));
   if (!u?.email) return;
   const { b, s, br } = row;
+  // the doctor's questionnaire: in the confirmation, and again in the reminder while it is not sent
+  let formLine: string | null = null;
+  if ((kind === "confirmed" || kind === "reminder" || kind === "rescheduled") && b.status === "confirmed" && s.startsAt > new Date()) {
+    const [vf] = await db.select({ status: schema.visitForms.status }).from(schema.visitForms).where(eq(schema.visitForms.bookingId, b.id));
+    if (vf?.status !== "submitted") formLine = `/account/bookings/${b.id}/form`;
+  }
   const [sa, se] = kind === "meeting_link" && row.b.callByPhone ? ["موعد مكالمتك مع الطبيب", "Your call with the doctor"] : SUBJECTS[kind];
   const lines = (l: "ar" | "en") => {
     const name = l === "ar" ? br.nameAr : br.nameEn;
@@ -72,6 +78,7 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
         ? "وصلنا منك دفع لهذا الحجز لم يكن مطلوبًا (دفع مكرر، أو حجز ملغى، أو حجز قديم ولك حجز آخر في نفس اليوم). لم يتغير شيء في مواعيدك.\nسيتواصل معك فريق العيادة لإرجاع المبلغ."
         : "We received a payment this booking did not need (a repeated payment, a cancelled booking, or an old booking while you already have another one that day). Your appointments did not change.\nThe clinic team will contact you to return the money.");
     }
+    if (formLine) out.push(l === "ar" ? `املأ استمارة الزيارة قبل موعدك ليطّلع عليها الطبيب: ${env.appUrl()}${formLine}` : `Please fill in the visit form before your appointment so the doctor can read it: ${env.appUrl()}/en${formLine}`);
     if (extra?.note) out.push(extra.note);
     out.push((l === "ar" ? "تفاصيل الحجز: " : "Booking details: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/account/bookings/${b.id}`);
     return out.join("\n");

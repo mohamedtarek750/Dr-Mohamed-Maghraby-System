@@ -16,6 +16,8 @@ export default async function MyBookings({ params }: { params: Promise<{ locale:
   const now = new Date();
   const upcoming = rows.filter((r) => r.s.endsAt > now && !["cancelled", "expired", "refunded"].includes(displayStatus(r.b, r.s.startsAt)));
   const past = rows.filter((r) => !upcoming.includes(r));
+  const { formStates } = await import("@/server/services/visit-forms");
+  const forms = await formStates(upcoming.map((r) => r.b.id));
   const Card = ({ r }: { r: (typeof rows)[number] }) => {
     const st = displayStatus(r.b, r.s.startsAt);
     return (
@@ -24,6 +26,9 @@ export default async function MyBookings({ params }: { params: Promise<{ locale:
           <p className="font-bold">{fmtDate(r.s.date, locale)}</p>
           <p className="text-sm text-ink-soft">{whenLabel(locale, r.br, r.s, r.b)} · {locale === "en" ? r.br.nameEn : r.br.nameAr}</p>
           <p className="mt-1 text-xs text-muted">{r.p.fullName} · {r.b.code} · {money(r.b.price, locale)}</p>
+          {upcoming.includes(r) && r.s.startsAt > now && r.b.status === "confirmed" && forms.get(r.b.id)?.status !== "submitted" && (
+            <p className="mt-1 text-xs font-semibold text-crimson">{L(locale, "• املأ استمارة الزيارة قبل موعدك", "• Fill in the visit form before your visit")}</p>
+          )}
         </div>
         <span className={`chip ${STATUS[st]?.[2] ?? ""}`}>{STATUS[st]?.[locale === "en" ? 1 : 0] ?? st}</span>
       </Link>

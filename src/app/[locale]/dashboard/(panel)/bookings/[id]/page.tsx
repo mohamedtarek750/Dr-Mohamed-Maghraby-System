@@ -14,7 +14,10 @@ import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, R
 import { L, money, fileNo } from "@/lib/l";
 import { countryName } from "@/lib/countries";
 import { audit } from "@/server/lib/audit";
-import { db } from "@/server/db";
+import { db, schema } from "@/server/db";
+import { eq } from "drizzle-orm";
+import { VisitFormAnswers } from "@/components/visit-form-answers";
+import type { FormKind } from "@/lib/visit-forms";
 
 export default async function BookingDetail({ params }: { params: Promise<{ locale: string; id: string }> }) {
   const { locale, id } = await params;
@@ -32,6 +35,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
   const misses = await noShowCount(db, p.id);
   const cash = await bookingMoney(b);
   const dayClosed = s.status === "cancelled"; // the clinic closed that day: it can still be cancelled and refunded
+  const [vf] = await db.select().from(schema.visitForms).where(eq(schema.visitForms.bookingId, b.id));
+  if (vf && has("forms.view")) await audit(v.user.id, "visit_form.opened", "booking", b.id, { patientId: p.id });
   const branches = c.branches.map((x) => ({ id: x.id, name: locale === "en" ? x.nameEn : x.nameAr }));
   return (
     <div className="space-y-4">
@@ -42,6 +47,18 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
         </div>
         <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
       </div>
+
+      {b.status !== "cancelled" && b.status !== "expired" && (vf || has("forms.fill")) && (
+        <Section title={b.isFollowUp ? L(locale, "استمارة المتابعة", "Follow-up form") : L(locale, "استمارة البيانات والتاريخ المرضي", "Medical history form")}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className={`chip ${vf?.status === "submitted" ? "bg-ok-soft text-ok" : vf ? "bg-warn-soft text-warn" : "bg-paper text-muted"}`}>
+              {vf?.status === "submitted" ? (vf.byStaff ? L(locale, "مُلئت في العيادة", "Filled at the clinic") : L(locale, "أرسلها المريض", "Sent by the patient")) : vf ? L(locale, "بدأها المريض ولم يُرسلها", "Started, not sent") : L(locale, "لم تُملأ بعد", "Not filled yet")}
+            </span>
+            {has("forms.fill") && <Link href={`/dashboard/bookings/${b.id}/form`} className="btn btn-secondary btn-sm">{vf ? L(locale, "تعديل الاستمارة", "Edit the form") : L(locale, "املأ الاستمارة مع المريض", "Fill in with the patient")}</Link>}
+          </div>
+          {vf && has("forms.view") && <VisitFormAnswers kind={vf.kind as FormKind} answers={vf.answers} locale={locale} />}
+        </Section>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title={L(locale, "المريض", "Patient")}>

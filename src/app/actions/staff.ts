@@ -345,6 +345,7 @@ export async function deletePatientAction(profileId: string) {
     if (!p) fail("not_found", 404);
     const docs = await db.select().from(schema.documents).where(eq(schema.documents.patientId, p!.id));
     for (const d of docs) await deleteDocument(a.id, d.id);
+    await db.delete(schema.visitForms).where(eq(schema.visitForms.patientId, p!.id));
     await db.update(schema.patientProfiles).set({ fullName: "—", phone: "—", age: null, gender: null, notes: null, anonymized: true }).where(eq(schema.patientProfiles.id, p!.id));
     await db.update(schema.bookings).set({ internalNotes: null, callNote: null }).where(eq(schema.bookings.patientId, p!.id));
     await audit(a.id, "patient.deleted", "patient", p!.id);
@@ -490,4 +491,20 @@ export async function saveExpenseAction(id: string | null, v: { date: string; ca
 }
 export async function deleteExpenseAction(id: string) {
   return act(async () => { const a = await staff("expenses.manage"); await B2.deleteExpense(a, uuid.parse(id)); });
+}
+
+/* ---------- visit forms ---------- */
+export async function saveVisitFormStaffAction(bookingId: string, answers: unknown, submit: boolean) {
+  return act(async () => {
+    const a = await staff("forms.fill");
+    const { saveForm } = await import("@/server/services/visit-forms");
+    return saveForm({ kind: "staff", id: a.id, perms: a.perms }, uuid.parse(bookingId), answers, !!submit);
+  });
+}
+export async function readVisitFormAction(bookingId: string) {
+  return act(async () => {
+    const a = await staff("forms.view");
+    const { readForm } = await import("@/server/services/visit-forms");
+    return readForm(a, uuid.parse(bookingId));
+  });
 }

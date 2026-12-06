@@ -25,7 +25,7 @@ export default async function ClinicDayPage({ params, searchParams }: { params: 
         </div>
       </div>
       <ClinicDay key={date} periods={periods} isToday={date === today} canMark={v.perms.has("visits.mark_seen") && date <= today}
-        canOpenFile={v.perms.has("patients.view")} initial={sp.period} />
+        canOpenFile={v.perms.has("patients.view")} canReadForms={v.perms.has("forms.view")} initial={sp.period} />
     </div>
   );
 }

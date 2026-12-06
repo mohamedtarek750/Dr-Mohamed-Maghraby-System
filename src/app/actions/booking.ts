@@ -210,3 +210,12 @@ export async function onlineQuoteAction(sessionId: string, residence: string, na
     return onlineQuote(z.string().uuid().parse(sessionId), z.string().regex(/^[A-Z]{2}$/).parse(residence), z.string().regex(/^[A-Z]{2}$/).parse(nationality));
   });
 }
+
+/* ---------- visit form (filled by the patient before the visit) ---------- */
+export async function saveVisitFormAction(bookingId: string, answers: unknown, submit: boolean) {
+  return act(async () => {
+    const v = await patient();
+    const { saveForm } = await import("@/server/services/visit-forms");
+    return saveForm({ kind: "patient", userId: v.user.id }, z.string().uuid().parse(bookingId), answers, !!submit);
+  });
+}

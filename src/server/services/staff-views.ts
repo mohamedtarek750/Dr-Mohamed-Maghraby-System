@@ -86,10 +86,12 @@ export async function clinicDay(date: string) {
     .where(and(eq(schema.sessions.date, date), eq(schema.bookings.status, "confirmed"), sql`${schema.sessions.status} <> 'cancelled'`))
     .orderBy(asc(schema.patientProfiles.fullName));
   type P = { id: string; key: string; branchId: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
-  type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null };
+  type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean };
+  const forms = await (await import("./visit-forms")).formStates(rows.map((r) => r.b.id));
   const out: P[] = periods.map(({ s, br }) => ({ id: s.id, key: s.id, branchId: br.id, branchAr: br.nameAr, branchEn: br.nameEn, isOnline: br.isOnline, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(), patients: [] }));
   for (const { b, s, br, p } of rows) {
-    const visit: Visit = { id: b.id, code: b.code, patientId: p.id, fileNo: p.fileNo, name: p.fullName, age: p.age, visitType: b.visitType, isFollowUp: b.isFollowUp, time: b.appointmentTime, note: b.internalNotes, seenAt: b.seenAt?.toISOString() ?? null, noShowAt: b.noShowAt?.toISOString() ?? null };
+    const visit: Visit = { id: b.id, code: b.code, patientId: p.id, fileNo: p.fileNo, name: p.fullName, age: p.age, visitType: b.visitType, isFollowUp: b.isFollowUp, time: b.appointmentTime, note: b.internalNotes, seenAt: b.seenAt?.toISOString() ?? null, noShowAt: b.noShowAt?.toISOString() ?? null,
+      form: (forms.get(b.id)?.status as "submitted" | "draft" | undefined) ?? null, flagged: !!forms.get(b.id)?.flagged };
     // an emergency is stored on a holder row: show it inside the period of that branch it falls in (or the first one that day)
     const same = out.filter((x) => x.branchId === s.branchId && x.startTime);
     const host = out.find((x) => x.id === s.id) ?? same.find((x) => b.appointmentTime && b.appointmentTime >= x.startTime!.slice(0, 5) && b.appointmentTime < x.endTime!.slice(0, 5)) ?? same[0];

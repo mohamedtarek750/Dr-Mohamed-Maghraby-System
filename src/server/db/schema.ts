@@ -322,6 +322,22 @@ export const documents = pgTable("documents", {
   createdAt: createdAt(),
 }, (t) => [index("documents_patient_idx").on(t.patientId), index("documents_file_idx").on(t.fileId)]);
 
+/* ---------------- Visit forms (the doctor's first-visit and follow-up questionnaires) ---------------- */
+export const visitForms = pgTable("visit_forms", {
+  id: id(),
+  bookingId: uuid("booking_id").notNull().references(() => bookings.id, { onDelete: "cascade" }),
+  patientId: uuid("patient_id").notNull().references(() => patientProfiles.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(), // intake | followup
+  answers: jsonb("answers").$type<Record<string, string | string[] | number | null>>().notNull().default({}),
+  status: text("status").notNull().default("draft"), // draft | submitted
+  flagged: boolean("flagged").notNull().default(false), // an answer the doctor should see first
+  filledBy: uuid("filled_by"),
+  byStaff: boolean("by_staff").notNull().default(false),
+  submittedAt: ts("submitted_at"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("visit_forms_booking_uq").on(t.bookingId), index("visit_forms_patient_idx").on(t.patientId)]);
+
 /* ---------------- Settings & content ---------------- */
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),

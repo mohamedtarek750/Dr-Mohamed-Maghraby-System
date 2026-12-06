@@ -67,3 +67,6 @@ input[type="date"].input, input[type="time"].input { -webkit-appearance: none; a
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* pages with their own bottom action bar (the visit form) hide the floating WhatsApp button */
+body:has([data-hide-fab]) .wa-fab { display: none; }

@@ -83,6 +83,8 @@
     "not_found": "Not found.",
     "file_too_large": "The file is larger than 4 MB. Send a smaller photo or a lighter PDF.",
     "account_has_open_bookings": "You have a paid visit ahead, a transfer under review or a refund on its way. Cancel or finish it first, or contact the clinic.",
+    "form_closed": "The form can no longer be changed because the visit has started.",
+    "form_incomplete": "Please answer the required questions in the form.",
     "upload_quota": "This account has reached its limit of stored files. Contact the clinic if you need to send more.",
     "too_many_profiles": "This account already has the most patient files allowed. Contact the clinic to add more.",
     "file_type": "Unsupported file type. Upload an image or a PDF.",
