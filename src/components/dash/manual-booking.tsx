@@ -1,4 +1,5 @@
 "use client";
+import { sendUpload } from "@/lib/upload-client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
@@ -51,7 +52,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const [sameDay, setSameDay] = useState<{ saveAs: "confirmed" | "awaiting_transfer"; code: string } | null>(null);
   const save = (saveAs: "confirmed" | "awaiting_transfer", allowSameDay = false) => run(async () => {
     let receiptFileId: string | null = null;
-    if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
+    if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await sendUpload(fd, staffUploadAction); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
     return manualBookingAction({
       ...(em.on ? { emergency: { branchId: em.branchId, date: em.date, time: em.time } } : { sessionId: slot!.sessionId }), visitType: slot!.visitType, isFollowUp: followUp, ...(onlineSid ? { residenceCountry: res.country, nationality: res.nationality } : {}),
       patient: patientId ? { id: patientId } : { fullName: np.fullName, age: np.age ? Number(np.age) : null, phone: np.phone },

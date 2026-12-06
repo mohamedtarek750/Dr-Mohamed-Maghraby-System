@@ -1,4 +1,5 @@
 "use client";
+import { sendUpload } from "@/lib/upload-client";
 import { DatePicker } from "./date-picker";
 import { useEffect, useMemo, useState } from "react";
 import { sortedCountries } from "@/lib/countries";
@@ -54,7 +55,7 @@ export function TransferActions({ bookingId, patientId, active, amount, receipts
       <div className="flex flex-wrap gap-2">
         <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(async () => {
           let receiptFileId: string | null = null;
-          if (file) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("bookingId", bookingId); fd.set("docType", "receipt"); const up = await staffUploadAction(fd); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
+          if (file) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("bookingId", bookingId); fd.set("docType", "receipt"); const up = await sendUpload(fd, staffUploadAction); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
           return confirmTransferAction(bookingId, { method, reference: ref || undefined, receiptFileId });
         })}>{L(locale, `تأكيد استلام ${amount} جنيه`, `Confirm ${amount} EGP received`)}</button>
         <ActionButton action={() => receiptReceivedAction(bookingId)}>{L(locale, "وصلتني صورة التحويل على واتساب (ثبّت المكان)", "Got the screenshot on WhatsApp (keep the place)")}</ActionButton>
@@ -160,7 +161,7 @@ export function StaffCancel({ bookingId, paid = 0, canReturn = false }: { bookin
       <input className="input" placeholder={L(locale, "السبب (مطلوب)", "Reason (required)")} value={reason} onChange={(e) => setReason(e.target.value)} />
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clinic} onChange={(e) => setClinic(e.target.checked)} className="accent-[#a32035]" />{L(locale, "العيادة هي التي ألغت (يستحق المريض نقلًا مجانيًا أو استردادًا كاملًا)", "Cancelled by the clinic (patient gets a free move or a full refund)")}</label>
       {withReturn && <>
-        <p className="rounded-lg bg-paper p-2 text-sm">{L(locale, `المريض دفع ${paid} جنيه. حوّلي له المبلغ المتفق عليه أولًا، ثم اكتبيه هنا. اكتبي 0 إذا لن يُرجَع شيء.`, `The patient paid ${paid} EGP. Send the agreed amount first, then enter it here. Enter 0 if nothing is returned.`)}</p>
+        <p className="rounded-lg bg-paper p-2 text-sm">{L(locale, `مع العيادة ${paid} جنيه من هذا المريض. حوّلي له المبلغ المتفق عليه أولًا، ثم اكتبيه هنا. اكتبي 0 إذا لن يُرجَع شيء.`, `The clinic holds ${paid} EGP from this patient. Send the agreed amount first, then enter it here. Enter 0 if nothing is returned.`)}</p>
         <ReturnFields max={paid} v={ret} set={setRet} />
       </>}
       {view}

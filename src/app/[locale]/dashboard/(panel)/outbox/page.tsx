@@ -20,7 +20,7 @@ export default async function Outbox({ params, searchParams }: { params: Promise
         {rows.map((m) => (
           <details key={m.id} className="card p-3">
             <summary className="cursor-pointer text-sm"><b dir="ltr">{m.to}</b> · {m.subject} · <span className="text-muted">{fmtDateTime(m.createdAt, locale)} · {m.status}</span></summary>
-            <pre className="mt-2 whitespace-pre-wrap text-sm text-ink-soft">{m.body}</pre>
+            <pre className="mt-2 whitespace-pre-wrap text-sm text-ink-soft">{m.body.replace(/(\/dashboard\/invite\/)[^\s]+/g, "$1••••••")}</pre>
             {m.error && <p className="text-sm text-err">{m.error}</p>}
           </details>
         ))}

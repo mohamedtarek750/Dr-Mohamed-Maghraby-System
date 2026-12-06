@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
@@ -48,10 +48,14 @@ export async function inviteStaff(a: Actor, input: { email: string; name: string
   if (exists) fail("email_taken");
   const token = randomToken();
   const [u] = await db.insert(schema.users).values({ kind: "staff", email, name: input.name, roleId: input.roleId, inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) }).returning();
-  const link = `${env.appUrl()}/dashboard/invite/${token}`;
-  await sendEmail({ to: email, subject: "Your staff account / حساب الموظف", text: `تمت دعوتك لاستخدام لوحة تحكم العيادة. اختر كلمة المرور من الرابط (صالح 7 أيام):\n${link}\n\nYou were invited to the clinic dashboard. Set your password here (valid for 7 days):\n${link}` });
+  const link = await sendInvite(email, token);
   await audit(a.id, "user.invited", "user", u.id, { email, roleId: input.roleId });
   return { user: u, link: env.showCodesOnScreen() ? link : null };
+}
+async function sendInvite(email: string, token: string) {
+  const link = `${env.appUrl()}/dashboard/invite/${token}`;
+  await sendEmail({ to: email, subject: "Your staff account / حساب الموظف", text: `تمت دعوتك لاستخدام لوحة تحكم العيادة. اختر كلمة المرور من الرابط (صالح 7 أيام):\n${link}\n\nYou were invited to the clinic dashboard. Set your password here (valid for 7 days):\n${link}` });
+  return link;
 }
 
 export async function updateStaff(a: Actor, userId: string, input: { name?: string; email?: string; roleId?: string; active?: boolean }) {
@@ -64,12 +68,19 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
     await guardRoleAssign(a, input.roleId);
   }
   const patch: Partial<typeof schema.users.$inferInsert> = {};
+  let newInvite: { email: string; token: string } | null = null;
   if (input.name != null) patch.name = input.name;
   if (input.email != null) {
     const e = normalizeEmail(input.email);
     const [t] = await db.select().from(schema.users).where(and(eq(schema.users.email, e), ne(schema.users.id, userId)));
     if (t) fail("email_taken");
     patch.email = e;
+    // an invitation not yet accepted: the old link (sent to the wrong address) stops working and a new one goes to the new address
+    if (u!.inviteTokenHash && e !== u!.email) {
+      const token = randomToken();
+      patch.inviteTokenHash = sha256(token); patch.inviteExpiresAt = new Date(Date.now() + 7 * 86400_000);
+      newInvite = { email: e, token };
+    }
   }
   if (input.roleId != null) patch.roleId = input.roleId;
   if (input.active != null) patch.active = input.active;
@@ -77,13 +88,16 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
   if (patch.active === false || (patch.roleId && patch.roleId !== u!.roleId)) {
     const [ownerRole] = await db.select().from(schema.roles).where(eq(schema.roles.isOwner, true));
     if (u!.roleId === ownerRole.id) {
-      const owners = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.roleId, ownerRole.id), eq(schema.users.active, true), ne(schema.users.id, userId)));
+      // only owners who can actually sign in count (an invitation not yet accepted does not)
+      const owners = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.roleId, ownerRole.id), eq(schema.users.active, true), ne(schema.users.id, userId), isNull(schema.users.inviteTokenHash), isNotNull(schema.users.passwordHash)));
       if (!owners.length) fail("last_owner");
     }
   }
   await db.update(schema.users).set(patch).where(eq(schema.users.id, userId));
   if (patch.active === false) await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
-  await audit(a.id, "user.updated", "user", userId, { ...patch, passwordHash: undefined });
+  await audit(a.id, "user.updated", "user", userId, { ...patch, passwordHash: undefined, inviteTokenHash: undefined });
+  if (newInvite) { const link = await sendInvite(newInvite.email, newInvite.token); return { link: env.showCodesOnScreen() ? link : null }; }
+  return { link: null };
 }
 
 export async function resetStaffPassword(a: Actor, userId: string) {
@@ -313,7 +327,11 @@ export async function closeDate(a: Actor, input: { branchId: string; date: strin
       const receiptIn = x.booking.status === "awaiting_transfer" && (
         (!!x.booking.holdExpiresAt && x.booking.holdExpiresAt >= x.session.startsAt)
         || (await tx.select({ id: schema.documents.id }).from(schema.documents).where(and(eq(schema.documents.bookingId, x.booking.id), eq(schema.documents.docType, "receipt"))).limit(1)).length > 0);
-      if (receiptIn) { transferSent.push(x.booking.id); continue; }
+      if (receiptIn) {
+        // money sent for a day that no longer exists: keep it in the transfer queue for two weeks, past the period's start
+        await tx.update(schema.bookings).set({ holdExpiresAt: new Date(Math.max(Date.now() + 14 * 86_400_000, x.booking.holdExpiresAt?.getTime() ?? 0)) }).where(eq(schema.bookings.id, x.booking.id));
+        transferSent.push(x.booking.id); continue;
+      }
       await tx.update(schema.bookings).set({ status: "cancelled", holdExpiresAt: null, cancelledBy: "clinic", cancelReason: "day_closed" }).where(eq(schema.bookings.id, x.booking.id));
       unpaid.push(x.booking.id);
     }

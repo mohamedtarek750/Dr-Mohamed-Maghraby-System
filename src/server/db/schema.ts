@@ -282,7 +282,7 @@ export const payments = pgTable("payments", {
   processedAt: ts("processed_at"),
   raw: jsonb("raw"),
   createdAt: createdAt(),
-}, (t) => [uniqueIndex("payments_txn_uq").on(t.provider, t.providerTxnId), index("payments_booking_idx").on(t.bookingId)]);
+}, (t) => [uniqueIndex("payments_txn_uq").on(t.provider, t.providerTxnId), index("payments_booking_idx").on(t.bookingId), index("payments_processed_idx").on(t.processedAt)]);
 
 export const refunds = pgTable("refunds", {
   id: id(),
@@ -298,7 +298,7 @@ export const refunds = pgTable("refunds", {
   approvedAt: ts("approved_at"),
   sentAt: ts("sent_at"),
   createdAt: createdAt(),
-});
+}, (t) => [index("refunds_booking_idx").on(t.bookingId)]);
 
 /* ---------------- Files ---------------- */
 export const files = pgTable("files", {
@@ -320,7 +320,7 @@ export const documents = pgTable("documents", {
   title: text("title"),
   uploadedBy: uuid("uploaded_by").references(() => users.id),
   createdAt: createdAt(),
-}, (t) => [index("documents_patient_idx").on(t.patientId)]);
+}, (t) => [index("documents_patient_idx").on(t.patientId), index("documents_file_idx").on(t.fileId)]);
 
 /* ---------------- Settings & content ---------------- */
 export const settings = pgTable("settings", {
@@ -345,8 +345,9 @@ export const emailOutbox = pgTable("email_outbox", {
   provider: text("provider").notNull(),
   status: text("status").notNull(), // logged | sent | failed
   error: text("error"),
+  attempts: integer("attempts").notNull().default(1),
   createdAt: createdAt(),
-});
+}, (t) => [index("email_outbox_created_idx").on(t.createdAt)]);
 
 export const auditLog = pgTable("audit_log", {
   id: serial("id").primaryKey(),
@@ -373,6 +374,7 @@ export const employees = pgTable("employees", {
   name: text("name").notNull(),
   title: text("title").notNull().default(""),
   monthlySalary: integer("monthly_salary").notNull(),
+  amountHistory: jsonb("amount_history").$type<{ from: string; amount: number }[]>().notNull().default([]), // earlier salaries, by first month
   startMonth: text("start_month").notNull(), // YYYY-MM
   endMonth: text("end_month"), // YYYY-MM, last paid month
   createdBy: uuid("created_by"),
@@ -384,6 +386,7 @@ export const recurringExpenses = pgTable("recurring_expenses", {
   name: text("name").notNull(),
   category: text("category").notNull(), // rent | installment | other
   monthlyAmount: integer("monthly_amount").notNull(),
+  amountHistory: jsonb("amount_history").$type<{ from: string; amount: number }[]>().notNull().default([]),
   startMonth: text("start_month").notNull(),
   endMonth: text("end_month"),
   createdBy: uuid("created_by"),

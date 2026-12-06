@@ -35,7 +35,7 @@ npm run db:seed                  # idempotent: branches, prices, schedule, roles
 npm run dev
 ```
 
-Any Postgres 15+ works locally. With `EMAIL_PROVIDER=log` (default) no email is sent: messages go to Dashboard → Email outbox, and outside production verification codes are also shown on screen.
+Any Postgres 15+ works locally. With `EMAIL_PROVIDER=log` (default) no email is sent: messages go to Dashboard → Email outbox, and outside production verification codes are also shown on screen. For a trial run on Vercel before email is set up, add `SHOW_DEV_CODES=true` so codes and invite links appear on screen; remove it before real patients use the site. Invite links are always hidden in the outbox.
 
 ### Tests
 

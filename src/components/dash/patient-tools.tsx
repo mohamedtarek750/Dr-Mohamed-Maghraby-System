@@ -1,4 +1,5 @@
 "use client";
+import { sendUpload } from "@/lib/upload-client";
 import { useState } from "react";
 import { useLocale } from "next-intl";
 import { useRun } from "./kit";
@@ -27,7 +28,7 @@ export function PatientEdit({ p }: { p: { id: string; fullName: string; age: num
 export function StaffDocUpload({ patientId }: { patientId: string }) {
   const locale = useLocale(); const { run, pending, view, ok } = useRun();
   return (
-    <form className="grid gap-2 sm:grid-cols-[auto_1fr_auto]" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); fd.set("patientId", patientId); const form = e.currentTarget; run(() => staffUploadAction(fd), () => form.reset()); }}>
+    <form className="grid gap-2 sm:grid-cols-[auto_1fr_auto]" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); fd.set("patientId", patientId); const form = e.currentTarget; run(() => sendUpload(fd, staffUploadAction), () => form.reset()); }}>
       <select name="docType" className="input"><option value="prescription">{L(locale, "روشتة", "Prescription")}</option><option value="lab">{L(locale, "تحليل", "Lab")}</option><option value="scan">{L(locale, "أشعة", "Scan")}</option><option value="other">{L(locale, "أخرى", "Other")}</option></select>
       <input name="file" type="file" accept="image/*,application/pdf" required className="input py-2 text-sm" />
       <button className="btn btn-secondary" disabled={pending}>{L(locale, "رفع", "Upload")}</button>

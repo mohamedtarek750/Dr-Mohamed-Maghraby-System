@@ -53,6 +53,28 @@ export async function sendEmail(m: EmailMessage) {
   await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text.replace(/^((?:الرمز|Code)\s*:\s*)\d{4,8}$/gm, "$1••••••") + (m.attachments?.length ? `\n\n[${m.attachments.map((a) => a.filename).join(", ")}]` : ""), provider: p.name, status, error });
 }
 
+/**
+ * Daily: emails that failed are tried again (up to 3 tries in all, within two days). Emails with a hidden code or an
+ * attachment are not repeated (the code has expired; the attachment was not kept). After the last try the team is told.
+ */
+export async function retryFailedEmails(limit = 50) {
+  const { and, eq, gt, lt, sql } = await import("drizzle-orm");
+  const rows = await db.select().from(schema.emailOutbox).where(and(eq(schema.emailOutbox.status, "failed"), lt(schema.emailOutbox.attempts, 3),
+    gt(schema.emailOutbox.createdAt, new Date(Date.now() - 2 * 86_400_000)))).limit(limit);
+  const p = emailProvider();
+  let sent = 0;
+  for (const m of rows) {
+    const repeatable = p.name !== "log" && !m.body.includes("••••••") && !/\n\n\[[^\]]+\]$/.test(m.body);
+    let error: string | null = repeatable ? null : "not repeatable";
+    if (repeatable) { try { await p.send({ to: m.to, subject: m.subject, text: m.body }); sent++; } catch (e) { error = String((e as Error).message); } }
+    const attempts = repeatable ? m.attempts + 1 : 3;
+    await db.update(schema.emailOutbox).set({ status: error ? "failed" : "sent", error, attempts }).where(eq(schema.emailOutbox.id, m.id));
+    if (error && attempts >= 3) await db.insert(schema.staffAlerts).values({ kind: "email_failed", message: `لم تصل رسالة "${m.subject}" إلى ${m.to} بعد عدة محاولات — تواصلوا معه بطريقة أخرى / Email could not be delivered` });
+  }
+  void sql;
+  return sent;
+}
+
 /* ---- SMS (prepared, switched off) ---- */
 export interface SmsProvider { name: string; send(to: string, text: string): Promise<void> }
 export class NoSmsProvider implements SmsProvider {

@@ -299,7 +299,11 @@ export async function editPatientAction(id: string, input: { fullName: string; a
     const a = await staff("patients.edit");
     const { normalizePhone } = await import("@/server/auth/core");
     const phone = normalizePhone(input.phone); if (!phone) fail("phone_invalid");
-    await db.update(schema.patientProfiles).set({ fullName: (await import("@/server/services/patients")).cleanName(input.fullName), age: input.age, phone: phone!, gender: input.gender || null, notes: input.notes ?? null }).where(eq(schema.patientProfiles.id, uuid.parse(id)));
+    const [cur] = await db.select({ fullName: schema.patientProfiles.fullName }).from(schema.patientProfiles).where(eq(schema.patientProfiles.id, uuid.parse(id)));
+    if (!cur) fail("not_found", 404);
+    // an old name saved before the name rules came in can stay as it is; a changed name must follow them
+    const fullName = input.fullName.trim() === cur!.fullName ? cur!.fullName : (await import("@/server/services/patients")).cleanName(input.fullName);
+    await db.update(schema.patientProfiles).set({ fullName, age: input.age, phone: phone!, gender: input.gender || null, notes: input.notes ?? null }).where(eq(schema.patientProfiles.id, uuid.parse(id)));
     await audit(a.id, "patient.edited", "patient", id);
   });
 }
@@ -446,7 +450,7 @@ export async function inviteStaffAction(input: { email: string; name: string; ro
   return act(async () => { const a = await staff("users.manage"); const r = await A.inviteStaff(a, { email: z.string().email().parse(input.email), name: z.string().min(1).max(100).parse(input.name), roleId: uuid.parse(input.roleId) }); return { link: r.link }; });
 }
 export async function updateStaffAction(userId: string, input: { name?: string; email?: string; roleId?: string; active?: boolean }) {
-  return act(async () => { const a = await staff("users.manage"); await A.updateStaff(a, uuid.parse(userId), input); });
+  return act(async () => { const a = await staff("users.manage"); return A.updateStaff(a, uuid.parse(userId), input); });
 }
 export async function resetStaffPasswordAction(userId: string) {
   return act(async () => { const a = await staff("users.manage"); return { temp: await A.resetStaffPassword(a, uuid.parse(userId)) }; });

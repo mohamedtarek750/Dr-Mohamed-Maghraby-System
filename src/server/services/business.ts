@@ -50,39 +50,72 @@ export async function listMoney() {
   return { emps, rec, one };
 }
 
+type History = { from: string; amount: number }[];
+/** A changed monthly amount counts from this month on; months already passed keep what was paid then. */
+function nextHistory(old: { amount: number; startMonth: string; history: History } | null, amount: number, startMonth: string): History {
+  if (!old || old.amount === amount) return old?.history ?? [];
+  const from = [cairoDate().slice(0, 7), startMonth].sort()[1];
+  const h = old.history.length ? old.history : [{ from: old.startMonth, amount: old.amount }];
+  return [...h.filter((x) => x.from < from), { from, amount }];
+}
+/** The amount of a month: the last change that started on or before it (or the current amount if it never changed). */
+export function amountIn(m: string, current: number, history: History) {
+  let v: number | null = null;
+  for (const x of [...history].sort((a, b) => a.from.localeCompare(b.from))) if (x.from <= m) v = x.amount;
+  return v ?? (history.length ? [...history].sort((a, b) => a.from.localeCompare(b.from))[0].amount : current);
+}
+
 export async function saveEmployee(a: Actor, id: string | null, v: { name: string; title: string; monthlySalary: number; startMonth: string; endMonth: string | null }) {
   need(a, "expenses.manage");
   if (!MONTH.test(v.startMonth) || (v.endMonth && !MONTH.test(v.endMonth)) || v.monthlySalary < 0) fail("invalid_input");
-  if (id) await db.update(schema.employees).set(v).where(eq(schema.employees.id, id));
-  else await db.insert(schema.employees).values({ ...v, createdBy: a.id });
-  await audit(a.id, id ? "employee.updated" : "employee.created", "employee", id, { name: v.name });
+  if (id) {
+    const [old] = await db.select().from(schema.employees).where(eq(schema.employees.id, id));
+    if (!old) fail("not_found", 404);
+    const amountHistory = nextHistory({ amount: old!.monthlySalary, startMonth: old!.startMonth, history: old!.amountHistory }, v.monthlySalary, v.startMonth);
+    await db.update(schema.employees).set({ ...v, amountHistory }).where(eq(schema.employees.id, id));
+    await audit(a.id, "employee.updated", "employee", id, { name: v.name, from: old!.monthlySalary, to: v.monthlySalary });
+  } else {
+    await db.insert(schema.employees).values({ ...v, createdBy: a.id });
+    await audit(a.id, "employee.created", "employee", null, { name: v.name, salary: v.monthlySalary });
+  }
 }
 export async function deleteEmployee(a: Actor, id: string) {
   need(a, "expenses.manage");
-  await db.delete(schema.employees).where(eq(schema.employees.id, id));
-  await audit(a.id, "employee.deleted", "employee", id);
+  const [old] = await db.delete(schema.employees).where(eq(schema.employees.id, id)).returning();
+  await audit(a.id, "employee.deleted", "employee", id, old ? { name: old.name, salary: old.monthlySalary, startMonth: old.startMonth, endMonth: old.endMonth } : undefined);
 }
 export async function saveRecurring(a: Actor, id: string | null, v: { name: string; category: string; monthlyAmount: number; startMonth: string; endMonth: string | null }) {
   need(a, "expenses.manage");
   if (!MONTH.test(v.startMonth) || (v.endMonth && !MONTH.test(v.endMonth)) || v.monthlyAmount < 0) fail("invalid_input");
-  if (id) await db.update(schema.recurringExpenses).set(v).where(eq(schema.recurringExpenses.id, id));
-  else await db.insert(schema.recurringExpenses).values({ ...v, createdBy: a.id });
-  await audit(a.id, "recurring_expense.saved", "recurring_expense", id, { name: v.name });
+  if (id) {
+    const [old] = await db.select().from(schema.recurringExpenses).where(eq(schema.recurringExpenses.id, id));
+    if (!old) fail("not_found", 404);
+    const amountHistory = nextHistory({ amount: old!.monthlyAmount, startMonth: old!.startMonth, history: old!.amountHistory }, v.monthlyAmount, v.startMonth);
+    await db.update(schema.recurringExpenses).set({ ...v, amountHistory }).where(eq(schema.recurringExpenses.id, id));
+  } else await db.insert(schema.recurringExpenses).values({ ...v, createdBy: a.id });
+  await audit(a.id, "recurring_expense.saved", "recurring_expense", id, { name: v.name, amount: v.monthlyAmount });
 }
 export async function deleteRecurring(a: Actor, id: string) {
   need(a, "expenses.manage");
-  await db.delete(schema.recurringExpenses).where(eq(schema.recurringExpenses.id, id));
+  const [old] = await db.delete(schema.recurringExpenses).where(eq(schema.recurringExpenses.id, id)).returning();
+  await audit(a.id, "recurring_expense.deleted", "recurring_expense", id, old ? { name: old.name, amount: old.monthlyAmount } : undefined);
 }
 export async function saveExpense(a: Actor, id: string | null, v: { date: string; category: string; amount: number; note: string | null }) {
   need(a, "expenses.manage");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date) || v.amount < 0) fail("invalid_input");
-  if (id) await db.update(schema.expenses).set(v).where(eq(schema.expenses.id, id));
-  else await db.insert(schema.expenses).values({ ...v, createdBy: a.id });
-  await audit(a.id, "expense.saved", "expense", id, { amount: v.amount });
+  if (id) {
+    const [old] = await db.select().from(schema.expenses).where(eq(schema.expenses.id, id));
+    await db.update(schema.expenses).set(v).where(eq(schema.expenses.id, id));
+    await audit(a.id, "expense.saved", "expense", id, { amount: v.amount, was: old?.amount, date: v.date });
+  } else {
+    await db.insert(schema.expenses).values({ ...v, createdBy: a.id });
+    await audit(a.id, "expense.saved", "expense", null, { amount: v.amount, date: v.date });
+  }
 }
 export async function deleteExpense(a: Actor, id: string) {
   need(a, "expenses.manage");
-  await db.delete(schema.expenses).where(eq(schema.expenses.id, id));
+  const [old] = await db.delete(schema.expenses).where(eq(schema.expenses.id, id)).returning();
+  await audit(a.id, "expense.deleted", "expense", id, old ? { amount: old.amount, date: old.date, category: old.category, note: old.note } : undefined);
 }
 
 /* ---------------- Profit ---------------- */
@@ -108,8 +141,8 @@ export async function profitForYear(year: number): Promise<MonthProfit[]> {
     if (m > nowMonth) break;
     const revenue = Number(pays.find((x) => x.m === m)?.v ?? 0);
     const refunds = Number(refs.find((x) => x.m === m)?.v ?? 0);
-    const salaries = emps.filter((e) => inMonth(m, e.startMonth, e.endMonth)).reduce((s, e) => s + e.monthlySalary, 0);
-    const fixed = rec.filter((r) => inMonth(m, r.startMonth, r.endMonth)).reduce((s, r) => s + r.monthlyAmount, 0);
+    const salaries = emps.filter((e) => inMonth(m, e.startMonth, e.endMonth)).reduce((s, e) => s + amountIn(m, e.monthlySalary, e.amountHistory), 0);
+    const fixed = rec.filter((r) => inMonth(m, r.startMonth, r.endMonth)).reduce((s, r) => s + amountIn(m, r.monthlyAmount, r.amountHistory), 0);
     const other = one.filter((x) => x.date >= `${m}-01` && x.date <= lastDay(m)).reduce((s, x) => s + x.amount, 0);
     out.push({ month: m, revenue, refunds, salaries, fixed, other, profit: revenue - refunds - salaries - fixed - other });
   }

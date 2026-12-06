@@ -23,7 +23,8 @@ export async function updateBasicsAction(input: { name: string; phone: string; l
     const d = z.object({ name: z.string().trim().min(2).max(120), phone: z.string().max(30), locale: z.enum(["ar", "en"]) }).parse(input);
     const phone = normalizePhone(d.phone);
     if (!phone) fail("phone_invalid");
-    await db.update(schema.users).set({ name: d.name, phone, locale: d.locale }).where(eq(schema.users.id, v.user.id));
+    const { cleanName } = await import("@/server/services/patients");
+    await db.update(schema.users).set({ name: cleanName(d.name), phone, locale: d.locale }).where(eq(schema.users.id, v.user.id));
     await audit(v.user.id, "account.updated", "user", v.user.id);
   });
 }

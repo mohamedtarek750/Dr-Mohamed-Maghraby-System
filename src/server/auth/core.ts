@@ -162,30 +162,35 @@ async function recentCount(key: string, windowSec: number) {
 }
 
 /* ------------ sign-in ------------ */
+/** A correct password (or a reset) wipes the wrong-password counters of that account. */
+export async function clearSignInFailures(email: string) {
+  await db.execute(sql`delete from rate_limits where key = ${`signin-fail-acct:${email}`} or key like ${`signin-fail:${email.replace(/[\\%_]/g, "\\$&")}:%`}`);
+}
 export type SignInResult = { token: string; stage: "full" | "2fa"; method?: "totp" | "email"; code?: string | null; user: User };
 
 export async function signIn(input: { email: string; password: string; ip: string; staff: boolean; userAgent?: string }): Promise<SignInResult> {
   await rateLimit(`signin:${input.ip}`, 30, 900);
   const email = normalizeEmail(input.email);
-  // a wide cap per account (guessing from many places); wrong passwords are limited per account AND network address,
-  // so a stranger typing wrong passwords cannot lock the doctor or the team out of their own accounts
-  await rateLimit(`signin-email:${email}`, 100, 900);
-  const failKey = `signin-fail:${email}:${input.ip}`;
-  if ((await recentCount(failKey, 900)) >= 5) fail("too_many_attempts", 429);
+  // wrong passwords are limited per account AND network address (5), and per account from anywhere (30),
+  // so guessing from many places is slowed while a correct sign-in is never blocked by someone else's attempts elsewhere
+  const failKey = `signin-fail:${email}:${input.ip}`, acctKey = `signin-fail-acct:${email}`;
+  if ((await recentCount(failKey, 900)) >= 5 || (await recentCount(acctKey, 900)) >= 30) fail("too_many_attempts", 429);
+  const failed = async () => { await rateLimit(failKey, 1_000, 900).catch(() => {}); await rateLimit(acctKey, 1_000, 900).catch(() => {}); };
   const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email));
   if (!user || !user.active || (input.staff ? user.kind !== "staff" : user.kind !== "patient")) {
     await verifyPassword(input.password, "scrypt$AAAA$AAAA"); // equalise timing
-    await rateLimit(failKey, 1_000, 900).catch(() => {});
+    await failed();
     fail("bad_credentials");
   }
   const ok = await verifyPassword(input.password, user!.passwordHash);
   if (!ok) {
     await db.update(schema.users).set({ failedLogins: user!.failedLogins + 1 }).where(eq(schema.users.id, user!.id));
     await audit(user!.id, "auth.signin_failed", "user", user!.id);
-    await rateLimit(failKey, 1_000, 900).catch(() => {});
+    await failed();
     fail("bad_credentials");
   }
   await db.update(schema.users).set({ failedLogins: 0, lockedUntil: null }).where(eq(schema.users.id, user!.id));
+  await clearSignInFailures(email);
   const u = user!;
   if (u.totpEnabled || u.emailOtp2fa) {
     const token = await createSession(u.id, "2fa", u.kind, input.userAgent);
@@ -289,6 +294,7 @@ export async function resetPassword(emailRaw: string, code: string, next: string
   const rule = u!.kind === "staff" ? passwordRule : patientPasswordRule;
   if (!rule(next)) fail("password_weak");
   await db.update(schema.users).set({ passwordHash: await hashPassword(next), failedLogins: 0, lockedUntil: null }).where(eq(schema.users.id, u!.id));
+  await clearSignInFailures(u!.email);
   await destroyOtherSessions(u!.id, null);
   await audit(u!.id, "auth.password_reset", "user", u!.id);
 }
@@ -296,7 +302,7 @@ export async function resetPassword(emailRaw: string, code: string, next: string
 /* ------------ staff invitations ------------ */
 export async function acceptInvite(token: string, password: string) {
   const [u] = await db.select().from(schema.users).where(and(eq(schema.users.inviteTokenHash, sha256(token)), gt(schema.users.inviteExpiresAt, new Date())));
-  if (!u) fail("invite_invalid");
+  if (!u || !u.active) fail("invite_invalid"); // a deactivated member cannot bring the account back with an old link
   if (!passwordRule(password)) fail("password_weak");
   await db.update(schema.users).set({ passwordHash: await hashPassword(password), inviteTokenHash: null, inviteExpiresAt: null, mustChangePassword: false, emailVerifiedAt: new Date() }).where(eq(schema.users.id, u!.id));
   await audit(u!.id, "auth.invite_accepted", "user", u!.id);

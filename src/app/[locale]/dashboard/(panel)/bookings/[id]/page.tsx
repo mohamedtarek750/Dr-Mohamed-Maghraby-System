@@ -4,7 +4,7 @@ import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { bookingDetail } from "@/server/services/views";
-import { displayStatus, holdActive, noShowCount } from "@/server/services/bookings";
+import { displayStatus, holdActive, noShowCount, bookingMoney } from "@/server/services/bookings";
 import { getClinic } from "@/server/services/clinic";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
@@ -30,6 +30,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
   const has = (x: string) => v.perms.has(x as never);
   const started = s.startsAt <= new Date();
   const misses = await noShowCount(db, p.id);
+  const cash = await bookingMoney(b);
+  const dayClosed = s.status === "cancelled"; // the clinic closed that day: it can still be cancelled and refunded
   const branches = c.branches.map((x) => ({ id: x.id, name: locale === "en" ? x.nameEn : x.nameAr }));
   return (
     <div className="space-y-4">
@@ -64,14 +66,14 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
             {b.status === "confirmed" && started && has("bookings.reschedule") && (b.noShowAt
               ? <ActionButton action={setNoShowAction.bind(null, b.id, false)}>{L(locale, "إلغاء علامة «لم يحضر»", "Undo “did not come”")}</ActionButton>
               : <ActionButton action={setNoShowAction.bind(null, b.id, true)} confirmText={L(locale, "تسجيل أن المريض لم يحضر؟", "Mark that the patient did not come?")}>{L(locale, "لم يحضر", "Did not come")}</ActionButton>)}
-            {["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status) && !started && has("bookings.cancel") && <StaffCancel bookingId={b.id} paid={b.amountPaid} canReturn={has("payments.record_manual") || has("payments.refund")} />}
+            {["confirmed", "pending_payment", "awaiting_transfer", "needs_resolution"].includes(b.status) && (!started || dayClosed) && has("bookings.cancel") && <StaffCancel bookingId={b.id} paid={cash.held} canReturn={has("payments.record_manual") || has("payments.refund")} />}
           </div>
-          {started && b.status === "confirmed" && <p className="mt-2 text-xs text-muted">{L(locale, "الموعد مرّ، لذلك لا يمكن إلغاؤه. لو المريض لم يحضر يمكنك تغيير موعده إلى يوم آخر وسيصله بريد بالموعد الجديد.", "This appointment has passed, so it cannot be cancelled. If the patient did not come, you can move it to another day and they will get an email with the new time.")}</p>}
+          {started && !dayClosed && b.status === "confirmed" && <p className="mt-2 text-xs text-muted">{L(locale, "الموعد مرّ، لذلك لا يمكن إلغاؤه. لو المريض لم يحضر يمكنك تغيير موعده إلى يوم آخر وسيصله بريد بالموعد الجديد.", "This appointment has passed, so it cannot be cancelled. If the patient did not come, you can move it to another day and they will get an email with the new time.")}</p>}
           {(b.status === "awaiting_transfer" || (b.status === "expired" && b.holdKind === "transfer")) && has("bookings.confirm_transfer") && (
             <div className="mt-3"><TransferActions bookingId={b.id} patientId={p.id} active={holdActive(b)} amount={b.price - b.amountPaid} receipts={has("payments.view_receipts") ? d.receipts.map((r) => r.id) : []} /></div>
           )}
-          {b.status === "confirmed" && b.amountPaid > b.price && has("payments.record_manual") && (
-            <div className="mt-3"><p className="mb-1 text-sm font-semibold">{L(locale, `المريض دفع أكثر من سعر موعده الحالي بـ ${b.amountPaid - b.price} جنيه. سجّل إرجاع الباقي له إن أعطيته إياه.`, `The patient paid ${b.amountPaid - b.price} more than the current price. Record returning it once you hand it back.`)}</p><ReturnDifference bookingId={b.id} extra={b.amountPaid - b.price} /></div>
+          {b.status === "confirmed" && cash.extra > 0 && has("payments.record_manual") && (
+            <div className="mt-3"><p className="mb-1 text-sm font-semibold">{L(locale, `المريض دفع أكثر من سعر موعده الحالي بـ ${cash.extra} جنيه. سجّل إرجاع الباقي له إن أعطيته إياه.`, `The patient paid ${cash.extra} more than the current price. Record returning it once you hand it back.`)}</p><ReturnDifference bookingId={b.id} extra={cash.extra} /></div>
           )}
           {b.status === "confirmed" && b.amountPaid < b.price && has("payments.record_manual") && (
             <div className="mt-3"><p className="mb-1 text-sm font-semibold">{L(locale, "تسجيل دفعة متبقية", "Record a remaining payment")}</p><RecordPayment bookingId={b.id} due={b.price - b.amountPaid} canOverride={has("payments.override_amount")} /></div>

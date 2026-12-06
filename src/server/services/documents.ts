@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { fileTypeFromBuffer } from "file-type";
 import { db, schema } from "../db";
 import { fail } from "../lib/errors";
@@ -6,7 +6,39 @@ import { audit, rateLimit } from "../lib/audit";
 import { storage, storageFor } from "../providers/storage";
 import { signedFileToken } from "../lib/crypto";
 
-export const MAX_UPLOAD = 10 * 1024 * 1024;
+export const MAX_UPLOAD = 4 * 1024 * 1024; // the hosting limit for one request is about 4.5 MB
+/** Per patient account: stored files are capped so one account cannot fill the clinic's storage. */
+export const ACCOUNT_FILES = { count: 60, bytes: 150 * 1024 * 1024 };
+
+/** Before a patient uploads: verified email, and room left in the account's quota. */
+export async function assertPatientCanUpload(user: { id: string; emailVerifiedAt: Date | null }) {
+  if (!user.emailVerifiedAt) fail("email_not_verified", 403);
+  const [r] = (await db.execute(sql`select count(*)::int as n, coalesce(sum(f.size), 0)::bigint as bytes
+    from documents d join files f on f.id = d.file_id where d.uploaded_by = ${user.id}`)) as unknown as { n: number; bytes: string }[];
+  if (Number(r?.n ?? 0) >= ACCOUNT_FILES.count || Number(r?.bytes ?? 0) >= ACCOUNT_FILES.bytes) fail("upload_quota");
+}
+
+/** A file can be shared by a document and a payment (a transfer receipt): remove it only when nothing points to it. */
+export async function removeFileIfUnused(fileId: string) {
+  const [used] = (await db.execute(sql`select 1 from documents where file_id = ${fileId}
+    union all select 1 from payments where receipt_file_id = ${fileId} limit 1`)) as unknown as unknown[];
+  if (used) return false;
+  const [f] = await db.select().from(schema.files).where(eq(schema.files.id, fileId));
+  if (!f) return false;
+  await storageFor(f.storage).remove(f).catch(() => {});
+  await db.delete(schema.files).where(eq(schema.files.id, f.id));
+  return true;
+}
+
+/** Files nobody points to any more (an upload whose booking step failed, a deleted document...), older than a day. */
+export async function cleanupOrphanFiles(limit = 200) {
+  const rows = (await db.execute(sql`select f.id from files f where f.created_at < now() - interval '1 day'
+    and not exists (select 1 from documents d where d.file_id = f.id)
+    and not exists (select 1 from payments p where p.receipt_file_id = f.id) limit ${limit}`)) as unknown as { id: string }[];
+  let n = 0;
+  for (const r of rows) if (await removeFileIfUnused(r.id)) n++;
+  return n;
+}
 const IMAGE = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif"];
 
 /** Validates by content, re-encodes images (dropping all metadata), stores privately. */
@@ -68,9 +100,8 @@ export async function readFile(fileId: string) {
 export async function deleteDocument(actorId: string, documentId: string) {
   const [d] = await db.select().from(schema.documents).where(eq(schema.documents.id, documentId));
   if (!d) fail("not_found", 404);
-  const [f] = await db.select().from(schema.files).where(eq(schema.files.id, d!.fileId));
   await db.delete(schema.documents).where(eq(schema.documents.id, d!.id));
-  if (f) { await storageFor(f.storage).remove(f).catch(() => {}); await db.delete(schema.files).where(eq(schema.files.id, f.id)); }
+  await removeFileIfUnused(d!.fileId); // a transfer receipt stays while its payment points to it
   await audit(actorId, "document.deleted", "document", d!.id, { patientId: d!.patientId });
 }
 void and;

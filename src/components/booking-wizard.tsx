@@ -1,4 +1,5 @@
 "use client";
+import { sendUpload } from "@/lib/upload-client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
 import { motion } from "motion/react";
@@ -305,7 +306,7 @@ export function BookingWizard({ branches, policy, initialBranch }: { branches: W
                 }
                 try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
                 const pendingDoc = (window as unknown as { __mmDoc?: FormData }).__mmDoc;
-                if (pendingDoc) { pendingDoc.set("bookingId", r.data!.bookingId); await uploadPatientDocumentAction(pendingDoc); }
+                if (pendingDoc) { pendingDoc.set("bookingId", r.data!.bookingId); await sendUpload(pendingDoc, uploadPatientDocumentAction); }
                 if (r.data!.redirectUrl) {
                   if (r.data!.redirectUrl.startsWith("http")) window.location.href = r.data!.redirectUrl;
                   else router.push(r.data!.redirectUrl);
@@ -438,7 +439,7 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
                 const file = x.target.files?.[0] ?? null; setDoc(file);
                 if (file && patientId) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("docType", "prescription"); (window as unknown as { __mmDoc?: FormData }).__mmDoc = fd; }
               }} />
-              <p className="text-xs text-muted">{L(locale, "صورة أو PDF حتى 10 ميجابايت. يراها الطبيب فقط.", "Image or PDF up to 10 MB. Only the doctor can see it.")}</p>
+              <p className="text-xs text-muted">{L(locale, "صورة أو PDF حتى 4 ميجابايت (الصور الكبيرة تُصغَّر تلقائيًا). يراها الطبيب فقط.", "Image or PDF up to 4 MB (large photos are made smaller automatically). Only the doctor can see it.")}</p>
               {doc && <p className="text-xs text-ok"><Check size={12} className="inline" /> {doc.name}</p>}
             </div>
           )}
@@ -521,7 +522,7 @@ function ResidenceStep({ branchId, sessionId, patientId, visitType, setVisitType
         <input type="file" accept="image/*,application/pdf" className="block w-full text-sm" disabled={uploading} onChange={(x) => {
           const file = x.target.files?.[0]; if (!file) return;
           const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("docType", "passport");
-          startUp(async () => { setE(null); const r = await uploadPatientDocumentAction(fd); if (r.ok) { setFileName(file.name); onChange({ ...value, passportDocId: (r.data as { documentId: string }).documentId }); } else setE(r.error); });
+          startUp(async () => { setE(null); const r = await sendUpload(fd, uploadPatientDocumentAction); if (r.ok) { setFileName(file.name); onChange({ ...value, passportDocId: (r.data as { documentId: string }).documentId }); } else setE(r.error); });
         }} />
         {uploading && <p className="text-xs text-muted">{L(locale, "جارٍ الرفع…", "Uploading…")}</p>}
         {value.passportDocId && value.passportDocId !== savedPassport && <p className="text-xs text-ok"><Check size={12} className="inline" /> {fileName ?? L(locale, "تم رفع الجواز", "Passport uploaded")}</p>}

@@ -1,4 +1,5 @@
 "use client";
+import { sendUpload } from "@/lib/upload-client";
 import { useEffect, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
 import { MessageCircle, Upload } from "lucide-react";
@@ -50,7 +51,7 @@ export function ReceiptUpload({ bookingId, patientId, uploaded }: { bookingId: s
     <form className="space-y-2" onSubmit={(ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.currentTarget); fd.set("bookingId", bookingId); fd.set("patientId", patientId); fd.set("docType", "receipt");
-      start(async () => { const r = await uploadPatientDocumentAction(fd); if (r.ok) { setOk(true); router.refresh(); } else setE(r.error); });
+      start(async () => { const r = await sendUpload(fd, uploadPatientDocumentAction); if (r.ok) { setOk(true); router.refresh(); } else setE(r.error); });
     }}>
       {e && <Alert>{err(e)}</Alert>}
       {(ok || uploaded > 0) && <Alert kind="ok">{L(locale, "تم رفع صورة التحويل. سنراجعها ونؤكد حجزك.", "Transfer screenshot uploaded. We will check it and confirm your booking.")}</Alert>}

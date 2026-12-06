@@ -241,6 +241,13 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
     return "paid_after_cancel" as const;
   }
   const s = await lockSession(tx, b.sessionId);
+  if (s.status === "cancelled" && actorId) {
+    // staff confirmed money sent for a day the clinic closed: it is paid; the team moves it for free or refunds it
+    await tx.update(schema.bookings).set({ status: "confirmed", amountPaid: b.amountPaid + paid, confirmedAt: new Date(), holdExpiresAt: null }).where(eq(schema.bookings.id, b.id));
+    await tx.insert(schema.staffAlerts).values({ kind: "paid_closed_day", bookingId: b.id, message: `تأكد دفع حجز في يوم أغلقته العيادة (${b.code}) — انقلوا الموعد مجانًا أو ألغوه وأرجعوا المبلغ` });
+    await logEvent(tx, b.id, "confirmed", b.status, "confirmed", actorId, { paid, closedDay: true });
+    return "confirmed" as const;
+  }
   const stillHeld = holdActive(b);
   // card/wallet payments do not hold a place while the patient is paying: the place is taken only now, if still free
   // (a transfer hold that is still live keeps its place)
@@ -249,8 +256,9 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
     const taken = await takenSeats(tx, s.id, b.visitType, b.id);
     seatFree = taken < (await capacityNow(tx, s, b.visitType, b.id)) && s.status === "open";
   }
-  // an older checkout finished late while the patient already has another booking that day
-  const sameDay = seatFree ? await sameDayBooking(tx, b.patientId, s.date, b.id) : null;
+  // an older online checkout finished late while the patient already has another booking that day
+  // (staff confirming a transfer or cash decide that themselves)
+  const sameDay = seatFree && !actorId ? await sameDayBooking(tx, b.patientId, s.date, b.id) : null;
   if (sameDay) seatFree = false;
   if (seatFree) {
     await tx.update(schema.bookings).set({ status: "confirmed", amountPaid: b.amountPaid + paid, confirmedAt: new Date(), holdExpiresAt: null })
@@ -457,7 +465,13 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
 /** Called when a difference payment succeeds: move to the held seat in the same transaction. */
 export async function completeRescheduleAfterPayment(tx: Tx, bookingId: string, paid: number, paymentId: string) {
   const b = await lockBooking(tx, bookingId);
-  if (!b.pendingSessionId || !b.pendingVisitType) return "no_pending" as const;
+  if (!b.pendingSessionId || !b.pendingVisitType) {
+    // e.g. a retry that succeeded after the first attempt failed and cleared the request: return the money
+    await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId, amount: paid, reason: "difference_paid_nothing_pending" });
+    await tx.insert(schema.staffAlerts).values({ kind: "difference_no_seat", bookingId: b.id, message: `وصل دفع فرق نقل موعد ولا يوجد نقل معلّق (${b.code}) — أرجعوا ${paid} جنيه للمريض أو انقلوا الموعد يدويًا` });
+    await logEvent(tx, b.id, "difference_paid_nothing_pending", b.status, b.status, null, { paid });
+    return "refund_opened" as const;
+  }
   const s = await lockSession(tx, b.pendingSessionId);
   const held = !!b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > new Date();
   let ok = held;
@@ -532,19 +546,22 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
     const [cs] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
     // a day the clinic closed can still be cancelled (and refunded) after its date has passed
     if (cs && cs.startsAt <= new Date() && cs.status !== "cancelled") fail("booking_locked");
-    if (returned && (!Number.isInteger(returned.amount) || returned.amount < 0 || returned.amount > b.amountPaid)) fail("invalid_amount");
+    // what the clinic still holds for this booking (paid minus what already went back)
+    const t = await refundTotals(tx, b.id);
+    const room = Math.max(0, b.amountPaid - t.sent);
+    if (returned && (!Number.isInteger(returned.amount) || returned.amount < 0 || returned.amount > room)) fail("invalid_amount");
     // staff already sent the money back by hand: record it now (no separate approval step)
-    const to = b.amountPaid > 0 ? (returned ? (returned.amount > 0 ? "refunded" : "cancelled") : "refund_pending") : "cancelled";
+    const to = room > 0 ? (returned ? (returned.amount > 0 ? "refunded" : "cancelled") : "refund_pending") : t.sent > 0 ? "refunded" : "cancelled";
     await tx.update(schema.bookings).set({ status: to, holdExpiresAt: null, cancelReason: reason, cancelledBy: byClinic ? "clinic" : "staff", pendingSessionId: null, pendingHoldExpiresAt: null }).where(eq(schema.bookings.id, b.id));
-    if (b.amountPaid > 0) {
+    if (room > 0) {
       const [pay] = await tx.select().from(schema.payments).where(and(eq(schema.payments.bookingId, b.id), eq(schema.payments.status, "succeeded"))).orderBy(desc(schema.payments.createdAt)).limit(1);
-      const [open] = await tx.select().from(schema.refunds).where(and(eq(schema.refunds.bookingId, b.id), inArray(schema.refunds.status, ["requested", "approved"])));
       if (returned) {
-        if (open) await tx.update(schema.refunds).set({ status: "rejected" }).where(eq(schema.refunds.id, open.id));
+        // the money handed back now settles every refund still open on this booking
+        await tx.update(schema.refunds).set({ status: "rejected" }).where(and(eq(schema.refunds.bookingId, b.id), inArray(schema.refunds.status, ["requested", "approved"])));
         if (returned.amount > 0) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: returned.amount, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}`,
           status: "sent", method: returned.method, reference: returned.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() });
         sentAmount = returned.amount;
-      } else if (!open) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: b.amountPaid, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}` });
+      } else if (room - t.open > 0) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: room - t.open, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}` });
     }
     await logEvent(tx, b.id, byClinic ? "cancelled_by_clinic" : "cancelled_by_staff", b.status, to, actor.id, { reason, returned });
     await audit(actor.id, "booking.cancelled", "booking", b.id, { reason, byClinic, returned }, tx);
@@ -580,11 +597,7 @@ export async function markRefundSent(actor: { id: string; perms: Set<string> }, 
     const [r] = await tx.select().from(schema.refunds).where(eq(schema.refunds.id, refundId));
     if (!r || r.status !== "approved") fail("invalid_status");
     await tx.update(schema.refunds).set({ status: "sent", method: input.method, reference: input.reference, providerRef: input.providerRef, sentAt: new Date() }).where(eq(schema.refunds.id, refundId));
-    const b = await lockBooking(tx, r!.bookingId);
-    if (b.status === "refund_pending" || b.status === "needs_resolution") {
-      await tx.update(schema.bookings).set({ status: "refunded" }).where(eq(schema.bookings.id, b.id));
-      await logEvent(tx, b.id, "refunded", b.status, "refunded", actor.id, { amount: r!.amount });
-    }
+    await settleRefundStatus(tx, r!.bookingId, actor.id, refundId);
     await audit(actor.id, "refund.sent", "refund", refundId, { method: input.method, reference: input.reference }, tx);
     return r!;
   });
@@ -597,8 +610,7 @@ export async function rejectRefund(actor: { id: string; perms: Set<string> }, re
     const [r] = await tx.select().from(schema.refunds).where(eq(schema.refunds.id, refundId));
     if (!r || r.status !== "requested") fail("invalid_status");
     await tx.update(schema.refunds).set({ status: "rejected", approvedBy: actor.id, approvedAt: new Date() }).where(eq(schema.refunds.id, refundId));
-    const b = await lockBooking(tx, r!.bookingId);
-    if (b.status === "refund_pending") await tx.update(schema.bookings).set({ status: "cancelled" }).where(eq(schema.bookings.id, b.id));
+    await settleRefundStatus(tx, r!.bookingId, actor.id, refundId);
     await audit(actor.id, "refund.rejected", "refund", refundId, {}, tx);
   });
 }
@@ -719,7 +731,7 @@ export async function upcomingFor(tx: Tx | typeof db, patientId: string) {
 
 export async function sameDayBooking(tx: Tx | typeof db, patientId: string, date: string, excludeBookingId?: string) {
   const rows = (await tx.execute(sql`select b.code from bookings b join sessions s on s.id = b.session_id join patient_profiles p on p.id = b.patient_id
-    where s.date = ${date} and (b.patient_id = ${patientId} or p.phone = (select phone from patient_profiles where id = ${patientId}))
+    where s.date = ${date} and (b.patient_id = ${patientId} or (p.phone, p.full_name) = (select phone, full_name from patient_profiles where id = ${patientId}))
       and b.id <> ${excludeBookingId ?? "00000000-0000-0000-0000-000000000000"}
       and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now())) limit 1`)) as unknown as { code: string }[];
   return rows[0]?.code ?? null;
@@ -730,7 +742,7 @@ export async function returnDifference(actor: { id: string; perms: Set<string> }
   if (!actor.perms.has("payments.record_manual")) fail("forbidden", 403);
   await db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
-    const extra = b.amountPaid - b.price;
+    const extra = await extraHeld(tx, b); // a duplicate payment already has its own refund: never return it twice
     if (b.status !== "confirmed" || extra <= 0) fail("invalid_status");
     if (!Number.isInteger(input.amount) || input.amount <= 0 || input.amount > extra) fail("invalid_amount");
     await tx.insert(schema.refunds).values({ bookingId: b.id, amount: input.amount, reason: "reschedule_difference_returned", status: "sent", method: input.method, reference: input.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() });
@@ -759,11 +771,40 @@ export async function onlineQuote(sessionId: string, residence: string, national
   });
 }
 
+/** Refunds of a booking already sent back, and still open (requested/approved). "Difference returned" lowers amountPaid itself. */
+async function refundTotals(tx: Tx | typeof db, bookingId: string, exceptRefundId?: string) {
+  const [r] = (await tx.execute(sql`select coalesce(sum(amount) filter (where status = 'sent'), 0)::int as sent,
+      coalesce(sum(amount) filter (where status in ('requested','approved')), 0)::int as open,
+      count(*) filter (where status in ('requested','approved'))::int as open_count
+    from refunds where booking_id = ${bookingId} and reason <> 'reschedule_difference_returned' and id <> ${exceptRefundId ?? "00000000-0000-0000-0000-000000000000"}`)) as unknown as { sent: number; open: number; open_count: number }[];
+  return { sent: Number(r?.sent ?? 0), open: Number(r?.open ?? 0), openCount: Number(r?.open_count ?? 0) };
+}
 /** The most that can still be returned for a booking: what was paid minus what was already sent back. */
 async function refundRoom(tx: Tx, bookingId: string, amountPaid: number, exceptRefundId?: string) {
-  const [r] = (await tx.execute(sql`select coalesce(sum(amount), 0)::int as n from refunds where booking_id = ${bookingId} and status = 'sent'
-    and reason <> 'reschedule_difference_returned' and id <> ${exceptRefundId ?? "00000000-0000-0000-0000-000000000000"}`)) as unknown as { n: number }[];
-  return Math.max(0, amountPaid - Number(r?.n ?? 0));
+  return Math.max(0, amountPaid - (await refundTotals(tx, bookingId, exceptRefundId)).sent);
+}
+/** Money held above the price that no refund (sent or open) covers yet: what "return the difference" may still return. */
+export async function extraHeld(tx: Tx | typeof db, b: Pick<Booking, "id" | "amountPaid" | "price">) {
+  const t = await refundTotals(tx, b.id);
+  return Math.max(0, b.amountPaid - b.price - t.sent - t.open);
+}
+/** For the staff booking page: money the clinic still holds, and the part above the price no refund covers yet. */
+export async function bookingMoney(b: Pick<Booking, "id" | "amountPaid" | "price">) {
+  const t = await refundTotals(db, b.id);
+  return { held: Math.max(0, b.amountPaid - t.sent), extra: Math.max(0, b.amountPaid - b.price - t.sent - t.open) };
+}
+/** After a refund is sent or rejected: a cancelled booking is "refunded" once nothing is open and something went back. */
+async function settleRefundStatus(tx: Tx, bookingId: string, actorId: string, exceptRefundId: string) {
+  const b = await lockBooking(tx, bookingId);
+  if (b.status !== "refund_pending" && b.status !== "needs_resolution") return;
+  const t = await refundTotals(tx, b.id, exceptRefundId);
+  const [me] = await tx.select().from(schema.refunds).where(eq(schema.refunds.id, exceptRefundId));
+  if (t.openCount > 0) return; // another refund of this booking is still to be sent
+  const sentSomething = t.sent > 0 || (me?.status === "sent" && me.amount > 0);
+  if (b.status === "needs_resolution" && !sentSomething) return; // nothing went back: the team still decides
+  const to = sentSomething ? "refunded" : "cancelled";
+  await tx.update(schema.bookings).set({ status: to }).where(eq(schema.bookings.id, b.id));
+  await logEvent(tx, b.id, to, b.status, to, actorId, {});
 }
 
 /** Staff sent a pending refund by hand (e.g. a late payer who lost the last place): approve and record it in one step. */
@@ -777,11 +818,7 @@ export async function recordRefundReturned(actor: { id: string; perms: Set<strin
     const [bk] = await tx.select({ paid: schema.bookings.amountPaid }).from(schema.bookings).where(eq(schema.bookings.id, r!.bookingId));
     if (input.amount > (await refundRoom(tx, r!.bookingId, bk?.paid ?? 0, r!.id))) fail("invalid_amount");
     await tx.update(schema.refunds).set({ status: "sent", amount: input.amount, method: input.method, reference: input.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() }).where(eq(schema.refunds.id, r!.id));
-    const b = await lockBooking(tx, r!.bookingId);
-    if (b.status === "refund_pending" || b.status === "needs_resolution") {
-      await tx.update(schema.bookings).set({ status: "refunded" }).where(eq(schema.bookings.id, b.id));
-      await logEvent(tx, b.id, "refunded", b.status, "refunded", actor.id, { amount: input.amount });
-    }
+    await settleRefundStatus(tx, r!.bookingId, actor.id, r!.id);
     await audit(actor.id, "refund.returned_by_staff", "refund", r!.id, { ...input }, tx);
     return { ...r!, amount: input.amount };
   });

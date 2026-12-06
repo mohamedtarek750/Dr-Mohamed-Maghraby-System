@@ -5,7 +5,7 @@ import { useRouter } from "@/i18n/navigation";
 import { LoginForm } from "../auth-forms";
 import { Alert, Field, Submit, useErr } from "../ui/form";
 import { setFirstPasswordAction } from "@/app/actions/staff";
-import { acceptInviteAction, startTotpAction, confirmTotpAction } from "@/app/actions/auth";
+import { acceptInviteAction, startTotpAction, confirmTotpAction, signOutAction } from "@/app/actions/auth";
 import { L } from "@/lib/l";
 
 export function StaffLogin() {
@@ -58,7 +58,12 @@ export function StaffTotpSetup() {
       <button className="btn btn-primary w-full" onClick={() => { router.replace("/dashboard"); router.refresh(); }}>{L(locale, "متابعة", "Continue")}</button>
     </div>
   );
-  if (!qr) return <button className="btn btn-primary w-full" disabled={pending} onClick={() => start(async () => { const r = await startTotpAction(); if (r.ok) setQr(r.data!); else setE(r.error); })}>{L(locale, "ابدأ الإعداد", "Start setup")}</button>;
+  if (!qr) return (
+    <div className="space-y-3">
+      {e && <Alert>{err(e)}</Alert>}
+      <button className="btn btn-primary w-full" disabled={pending} onClick={() => start(async () => { setE(null); const r = await startTotpAction(); if (r.ok) setQr(r.data!); else setE(r.error); })}>{L(locale, "ابدأ الإعداد", "Start setup")}</button>
+    </div>
+  );
   return (
     <form className="space-y-4" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await confirmTotpAction({ code }); if (r.ok) setCodes(r.data!.backupCodes); else setE(r.error); }); }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -69,4 +74,11 @@ export function StaffTotpSetup() {
       <Submit pending={pending} className="w-full">{L(locale, "تفعيل", "Enable")}</Submit>
     </form>
   );
+}
+
+/** On the forced setup screens: a way out to sign in again (or as someone else). */
+export function SetupSignOut() {
+  const locale = useLocale(); const router = useRouter(); const [pending, start] = useTransition();
+  return <button type="button" className="mt-4 w-full text-center text-sm text-muted underline" disabled={pending}
+    onClick={() => start(async () => { await signOutAction(); router.replace("/dashboard/login"); router.refresh(); })}>{L(locale, "تسجيل الخروج", "Sign out")}</button>;
 }

@@ -12,7 +12,7 @@ const safeProfile = (p: { id: string; fullName: string; age: number | null; phon
   ({ id: p.id, fullName: p.fullName, age: p.age, phone: p.phone, gender: p.gender });
 import { createPatientHold, cancelByPatient, rescheduleBooking, cancelPendingReschedule, onlineOrBranchPrice } from "@/server/services/bookings";
 import { availableMethods, startGatewayPayment, mockCheckoutOutcome } from "@/server/services/payments";
-import { storeUpload, addDocument } from "@/server/services/documents";
+import { storeUpload, addDocument, assertPatientCanUpload } from "@/server/services/documents";
 import { notifyStaff } from "@/server/services/notify";
 
 async function patient() {
@@ -138,6 +138,7 @@ export async function uploadPatientDocumentAction(form: FormData) {
       const [b] = await db.select().from(schema.bookings).where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.accountId, v.user.id)));
       if (!b) fail("forbidden", 403);
     }
+    await assertPatientCanUpload(v.user);
     const fileId = await storeUpload(Buffer.from(await (file as File).arrayBuffer()), v.user.id);
     if (bookingId && docType === "receipt") {
       const { receiptReceived } = await import("@/server/services/bookings");

@@ -87,21 +87,44 @@ export async function backupZip(date: string) {
     from patient_profiles p left join users u on u.id = p.account_id where p.anonymized = false order by p.created_at desc`)) as unknown as Record<string, unknown>[];
   const bCsv = csv([["الكود", "التاريخ", "الساعة", "الفرع", "النوع", "الحالة", "متابعة", "لم يحضر", "رقم الملف", "المريض", "الموبايل", "السعر", "المدفوع", "المصدر", "بلد الإقامة", "تاريخ الحجز"], ...bookings.map((r) => Object.values(r))]);
   const pCsv = csv([["رقم الملف", "الاسم", "الموبايل", "السن", "النوع", "البريد", "تاريخ التسجيل", "عدد الحجوزات المؤكدة"], ...patients.map((r) => Object.values(r))]);
+  const payments = (await db.execute(sql`
+    select b.code, p.purpose, p.provider, p.method, p.amount, p.currency, p.status, p.reference, p.processed_at, p.created_at
+    from payments p join bookings b on b.id = p.booking_id order by p.created_at desc`)) as unknown as Record<string, unknown>[];
+  const refunds = (await db.execute(sql`
+    select b.code, r.amount, r.status, r.reason, r.method, r.reference, r.sent_at, r.created_at
+    from refunds r join bookings b on b.id = r.booking_id order by r.created_at desc`)) as unknown as Record<string, unknown>[];
+  const expenses = (await db.execute(sql`
+    select 'one-off' as kind, e.date::text as month_or_date, e.category, e.amount, coalesce(e.note, '') as note from expenses e
+    union all select 'monthly', r.start_month || ' → ' || coalesce(r.end_month, ''), r.category, r.monthly_amount, r.name from recurring_expenses r
+    union all select 'salary', m.start_month || ' → ' || coalesce(m.end_month, ''), m.title, m.monthly_salary, m.name from employees m
+    order by 1, 2 desc`)) as unknown as Record<string, unknown>[];
+  const payCsv = csv([["الكود", "الغرض", "الجهة", "الطريقة", "المبلغ", "العملة", "الحالة", "المرجع", "وقت التنفيذ", "وقت التسجيل"], ...payments.map((r) => Object.values(r))]);
+  const refCsv = csv([["الكود", "المبلغ", "الحالة", "السبب", "الطريقة", "المرجع", "وقت الإرسال", "وقت الطلب"], ...refunds.map((r) => Object.values(r))]);
+  const expCsv = csv([["النوع", "الشهر/التاريخ", "البند", "المبلغ", "ملاحظة/الاسم"], ...expenses.map((r) => Object.values(r))]);
   const { ZipWriter, Uint8ArrayWriter, TextReader } = await import("@zip.js/zip.js");
   const password = process.env.BACKUP_ZIP_PASSWORD || undefined;
   const w = new ZipWriter(new Uint8ArrayWriter(), password ? { password, encryptionStrength: 3 } : {});
   await w.add(`bookings-${date}.csv`, new TextReader(bCsv));
   await w.add(`patients-${date}.csv`, new TextReader(pCsv));
+  await w.add(`payments-${date}.csv`, new TextReader(payCsv));
+  await w.add(`refunds-${date}.csv`, new TextReader(refCsv));
+  await w.add(`expenses-${date}.csv`, new TextReader(expCsv));
   return { zip: Buffer.from(await w.close()), encrypted: !!password, bookings: bookings.length, patients: patients.length };
 }
 
 export async function sendWeeklyBackup(date: string) {
   const to = await ownerEmails();
   if (!to.length) return 0;
+  // patient data never travels by email unprotected: without the backup password only a reminder is sent
+  if (!process.env.BACKUP_ZIP_PASSWORD) {
+    for (const e of to) await sendEmail({ to: e, subject: `النسخة الاحتياطية الأسبوعية لم تُرسَل — ${date}`,
+      text: `لم نرفق النسخة الاحتياطية لأن كلمة سر حمايتها غير مضبوطة (BACKUP_ZIP_PASSWORD).\nيمكنك تنزيلها الآن من لوحة التحكم: ${env.appUrl()}/dashboard\nأو اطلب ضبط كلمة السر ليصلك الملف المحمي كل أسبوع.` });
+    return to.length;
+  }
   const z = await backupZip(date);
   for (const e of to) await sendEmail({
     to: e, subject: `نسخة احتياطية أسبوعية — ${date}`,
-    text: `مرفق ملف مضغوط فيه ملفان يفتحان في إكسل:\n• كل الحجوزات (${z.bookings})\n• كل المرضى (${z.patients})\n\n${z.encrypted ? "الملف محمي بكلمة سر النسخ الاحتياطي المتفق عليها." : "احتفظ به في مكان آمن؛ فيه بيانات المرضى."}`,
+    text: `مرفق ملف مضغوط محمي بكلمة سر النسخ الاحتياطي، يفتح في إكسل:\n• كل الحجوزات (${z.bookings})\n• كل المرضى (${z.patients})\n• المدفوعات والمبالغ المرتجعة والمصروفات`,
     attachments: [{ filename: `backup-${date}.zip`, content: z.zip }],
   });
   return to.length;

@@ -1,4 +1,5 @@
 "use client";
+import { sendUpload } from "@/lib/upload-client";
 import { useState, useTransition } from "react";
 import { useLocale } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
@@ -59,7 +60,7 @@ export function DocumentUpload({ profiles }: { profiles: { id: string; name: str
   return (
     <form className="card space-y-3 p-4" onSubmit={(ev) => {
       ev.preventDefault(); const form = ev.currentTarget; const fd = new FormData(form);
-      start(async () => { const r = await uploadPatientDocumentAction(fd); if (r.ok) { setOk(true); form.reset(); router.refresh(); } else setE(r.error); });
+      start(async () => { const r = await sendUpload(fd, uploadPatientDocumentAction); if (r.ok) { setOk(true); form.reset(); router.refresh(); } else setE(r.error); });
     }}>
       {e && <Alert>{err(e)}</Alert>}
       {ok && <Alert kind="ok">{L(locale, "تم رفع الملف.", "File uploaded.")}</Alert>}
@@ -68,7 +69,7 @@ export function DocumentUpload({ profiles }: { profiles: { id: string; name: str
         <Field label={L(locale, "النوع", "Type")}>{(id) => <select id={id} name="docType" className="input"><option value="prescription">{L(locale, "روشتة", "Prescription")}</option><option value="lab">{L(locale, "تحليل", "Lab result")}</option><option value="scan">{L(locale, "أشعة", "Scan")}</option><option value="other">{L(locale, "أخرى", "Other")}</option></select>}</Field>
       </div>
       <Field label={`${L(locale, "عنوان", "Title")} (${L(locale, "اختياري", "optional")})`}>{(id) => <input id={id} name="title" className="input" maxLength={120} />}</Field>
-      <Field label={L(locale, "الملف (صورة أو PDF حتى 10 ميجا)", "File (image or PDF, up to 10 MB)")}>{(id) => <input id={id} name="file" type="file" accept="image/*,application/pdf" required className="input py-2" />}</Field>
+      <Field label={L(locale, "الملف (صورة أو PDF حتى 4 ميجا)", "File (image or PDF, up to 4 MB)")}>{(id) => <input id={id} name="file" type="file" accept="image/*,application/pdf" required className="input py-2" />}</Field>
       <Submit pending={pending}>{L(locale, "رفع", "Upload")}</Submit>
     </form>
   );

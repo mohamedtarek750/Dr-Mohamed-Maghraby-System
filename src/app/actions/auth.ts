@@ -96,7 +96,8 @@ export async function startTotpAction() {
   return act(async () => {
     const v = await currentViewer();
     if (!v) fail("session_expired", 401);
-    requireFreshSignIn(v!);
+    // first-time setup (also the forced one for staff) works in any session; replacing an existing one needs a recent sign-in
+    if (v!.user.totpEnabled || v!.user.emailOtp2fa) requireFreshSignIn(v!);
     const { uri, secret } = await auth.startTotpSetup(v!.user.id, v!.user.email);
     const QR = (await import("qrcode")).default;
     return { qr: await QR.toDataURL(uri, { margin: 1, width: 220 }), secret };
@@ -113,7 +114,7 @@ export async function enableEmailOtpAction() {
   return act(async () => {
     const v = await currentViewer();
     if (!v) fail("session_expired", 401);
-    requireFreshSignIn(v!);
+    if (v!.user.totpEnabled || v!.user.emailOtp2fa) requireFreshSignIn(v!);
     return { backupCodes: await auth.enableEmailOtp(v!.user.id) };
   });
 }
@@ -158,7 +159,18 @@ export async function discardUnverifiedAction() {
     if (v.user.kind !== "patient" || v.user.emailVerifiedAt) fail("forbidden", 403);
     const [b] = await db.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.accountId, v.user.id)).limit(1);
     if (!b) {
-      await db.update(schema.patientProfiles).set({ accountId: null }).where(eq(schema.patientProfiles.accountId, v.user.id));
+      // nothing was booked: the profiles (and any files) this unconfirmed sign-up made go with it
+      const { removeFileIfUnused } = await import("@/server/services/documents");
+      const profiles = await db.select({ id: schema.patientProfiles.id }).from(schema.patientProfiles).where(eq(schema.patientProfiles.accountId, v.user.id));
+      for (const p of profiles) {
+        const docs = await db.delete(schema.documents).where(eq(schema.documents.patientId, p.id)).returning({ fileId: schema.documents.fileId });
+        for (const d of docs) await removeFileIfUnused(d.fileId);
+        const [used] = await db.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.patientId, p.id)).limit(1);
+        if (used) await db.update(schema.patientProfiles).set({ accountId: null }).where(eq(schema.patientProfiles.id, p.id));
+        else await db.delete(schema.patientProfiles).where(eq(schema.patientProfiles.id, p.id));
+      }
+      await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, v.user.id));
+      await db.delete(schema.verificationCodes).where(eq(schema.verificationCodes.userId, v.user.id));
       await db.delete(schema.users).where(eq(schema.users.id, v.user.id));
       await audit(null, "auth.unverified_discarded", "user", v.user.id);
     } else {

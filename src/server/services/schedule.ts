@@ -74,7 +74,9 @@ export async function ensureSessions(from: string, to: string, branchIds?: strin
     const v = byKey.get(`${c.branchId}|${c.date}|${c.startTime}`);
     if (!v) continue;
     await tx.update(schema.sessions).set({ status: "open", endTime: v.endTime, endsAt: v.endsAt, capacityRegular: v.capacityRegular, capacityUrgent: v.capacityUrgent,
-      templateId: v.templateId ?? null, exceptionId: v.exceptionId ?? null, meetingLink: v.meetingLink ?? c.meetingLink }).where(eq(schema.sessions.id, c.id));
+      templateId: v.templateId ?? null, exceptionId: v.exceptionId ?? null, meetingLink: v.meetingLink ?? c.meetingLink })
+      // never reopen a day closed meanwhile (the close may have happened after the list above was read)
+      .where(and(eq(schema.sessions.id, c.id), sql`not exists (select 1 from schedule_exceptions e where e.branch_id = ${c.branchId} and e.date = ${c.date} and e.kind = 'closed')`));
   }
   // Reconcile: upcoming periods that no longer match the weekly schedule or a one-off period are removed
   // (only when nobody booked them; booked ones stay visible to staff so they can be moved or cancelled).

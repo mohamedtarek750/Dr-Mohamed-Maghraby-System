@@ -169,10 +169,12 @@ export async function seed() {
         await db.update(schema.contentBlocks).set({ ar: f.ar.replace("ج: عدد محدود من الأماكن في كل فترة يُحجز بسعر الكشف المستعجل، ويمكن اختياره عند امتلاء الكشف العادي أو في أي وقت.", "ج: عدد محدود من الأماكن في كل فترة يُحجز بسعر الكشف المستعجل، ويُتاح فقط عندما تمتلئ أماكن الكشف العادي في الفترة."), en: f.en.replace("A: Each period has a small number of places booked at the urgent price. You can choose it when regular places are full, or at any time.", "A: Each period has a small number of places booked at the urgent price. They open only once the regular places in that period are full."), updatedAt: new Date() }).where(eq(schema.contentBlocks.key, "faq"));
       }
     }
-    if (faq && faq.ar.includes("معروضة دائمًا في صفحة الأسعار")) {
+    // read again: the steps above may have changed the text, and writing an old copy would undo them
+    const [fresh] = await db.select().from(schema.contentBlocks).where(eq(schema.contentBlocks.key, "faq"));
+    if (fresh && fresh.ar.includes("معروضة دائمًا في صفحة الأسعار")) {
       await db.update(schema.contentBlocks).set({
-        ar: faq.ar.replace(/س: ما سعر الكشف[?؟]\nج: [^\n]*\n\n/, ""),
-        en: faq.en.replace(/Q: How much is a visit\?\nA: [^\n]*\n\n/, ""),
+        ar: fresh.ar.replace(/س: ما سعر الكشف[?؟]\nج: [^\n]*\n\n/, ""),
+        en: fresh.en.replace(/Q: How much is a visit\?\nA: [^\n]*\n\n/, ""),
         updatedAt: new Date(),
       }).where(eq(schema.contentBlocks.key, "faq"));
     }

@@ -60,7 +60,8 @@ export async function clearSessionCookie() {
 
 export async function clientIp() {
   const h = await headers();
-  return (h.get("x-forwarded-for") || "").split(",")[0].trim() || h.get("x-real-ip") || "local";
+  // Vercel sets these itself; the first x-forwarded-for entry can be written by the visitor
+  return (h.get("x-vercel-forwarded-for") || "").split(",")[0].trim() || h.get("x-real-ip") || (h.get("x-forwarded-for") || "").split(",").pop()!.trim() || "local";
 }
 export async function userAgent() {
   return (await headers()).get("user-agent") || undefined;

@@ -4,6 +4,9 @@ import { fail } from "../lib/errors";
 import { normalizePhone } from "../auth/core";
 import { audit } from "../lib/audit";
 
+/** Patient files one account can hold (the patient and family members). */
+export const MAX_PROFILES = 10;
+
 export async function myProfiles(accountId: string) {
   return db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.accountId, accountId), eq(schema.patientProfiles.anonymized, false))).orderBy(schema.patientProfiles.createdAt);
 }
@@ -20,6 +23,10 @@ export async function createProfile(input: { accountId: string | null; fullName:
   if (!phone) fail("phone_invalid");
   const name = cleanName(input.fullName);
   if (name.split(" ").length < (input.accountId ? 3 : 2)) fail("name_three_parts");
+  if (input.accountId) {
+    const [c] = (await db.execute(sql`select count(*)::int as n from patient_profiles where account_id = ${input.accountId} and anonymized = false`)) as unknown as { n: number }[];
+    if (Number(c?.n ?? 0) >= MAX_PROFILES) fail("too_many_profiles");
+  }
   const [p] = await db.insert(schema.patientProfiles).values({
     accountId: input.accountId, fullName: name, age: input.age ?? null, phone: phone!, gender: input.gender || null, createdBy: input.createdBy,
   }).returning();
@@ -88,17 +95,36 @@ export async function searchPatients(q: string, limit = 30) {
 
 /** Patient-requested deletion: delete personal and medical data, keep anonymised financial records. */
 export async function anonymizeAccount(actorId: string, userId: string) {
+  const fileIds: string[] = [];
   await db.transaction(async (tx) => {
+    const [u] = await tx.select().from(schema.users).where(eq(schema.users.id, userId));
+    if (!u) fail("not_found", 404);
+    // money still in play (a paid visit ahead, a transfer under review, a refund not yet sent) must be settled first
+    const [busy] = (await tx.execute(sql`select b.id from bookings b join sessions s on s.id = b.session_id where b.account_id = ${userId} and (
+        (b.status = 'confirmed' and s.starts_at > now())
+        or b.status in ('needs_resolution', 'refund_pending')
+        or (b.status = 'awaiting_transfer' and b.hold_expires_at > now())) limit 1`)) as unknown as { id: string }[];
+    if (busy) fail("account_has_open_bookings");
+    // unpaid card/wallet checkouts simply end
+    await tx.update(schema.bookings).set({ status: "cancelled", holdExpiresAt: null, cancelReason: "account_deleted", cancelledBy: "patient" })
+      .where(and(eq(schema.bookings.accountId, userId), eq(schema.bookings.status, "pending_payment")));
     const profiles = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.accountId, userId));
     for (const p of profiles) {
       const docs = await tx.select().from(schema.documents).where(eq(schema.documents.patientId, p.id));
-      for (const d of docs) { await tx.delete(schema.documents).where(eq(schema.documents.id, d.id)); await tx.delete(schema.files).where(eq(schema.files.id, d.fileId)); }
+      for (const d of docs) { await tx.delete(schema.documents).where(eq(schema.documents.id, d.id)); fileIds.push(d.fileId); }
       await tx.update(schema.patientProfiles).set({ fullName: "—", phone: "—", age: null, gender: null, notes: null, anonymized: true, accountId: null }).where(eq(schema.patientProfiles.id, p.id));
     }
-    await tx.update(schema.bookings).set({ accountId: null, internalNotes: null, callNote: null }).where(eq(schema.bookings.accountId, userId));
+    await tx.update(schema.bookings).set({ accountId: null, internalNotes: null, callNote: null, holdIp: null, deviceId: null }).where(eq(schema.bookings.accountId, userId));
+    await tx.delete(schema.waitlist).where(or(eq(schema.waitlist.userId, userId), eq(schema.waitlist.email, u!.email)));
+    // copies of emails sent to the account (names, codes, links) are no longer kept
+    await tx.update(schema.emailOutbox).set({ to: `deleted-${userId}@deleted.invalid`, subject: "(removed)", body: "(removed: account deleted)" }).where(eq(schema.emailOutbox.to, u!.email));
     await tx.update(schema.users).set({ email: `deleted-${userId}@deleted.invalid`, name: "", phone: null, passwordHash: null, active: false, totpSecret: null, backupCodes: [] }).where(eq(schema.users.id, userId));
     await tx.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
+    await tx.delete(schema.verificationCodes).where(eq(schema.verificationCodes.userId, userId));
   });
+  // stored files go too (a transfer receipt stays while the clinic's payment record points to it)
+  const { removeFileIfUnused } = await import("./documents");
+  for (const id of fileIds) await removeFileIfUnused(id);
   await audit(actorId, "patient.account_deleted", "user", userId);
 }
 
