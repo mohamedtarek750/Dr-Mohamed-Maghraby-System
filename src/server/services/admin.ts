@@ -170,120 +170,12 @@ export async function addTemplate(a: Actor, input: { branchId: string; weekday: 
   return t;
 }
 
-/** Changing times or removing a period that has bookings requires resolving each booking first. */
-export async function updateTemplate(a: Actor, id: string, input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean }, opts: { moveBookings?: boolean } = {}) {
-  need(a, "schedule.manage");
-  const [t] = await db.select().from(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
-  if (!t) fail("not_found", 404);
-  const timeChanged = t!.startTime !== input.startTime || t!.endTime !== input.endTime;
-  const future = await futureSessionsOfTemplate(id);
-  if (timeChanged && input.active && opts.moveBookings) {
-    const affected = await affectedBookings(future.map((s) => s.id));
-    if (affected.length) return moveTemplateWithBookings(a, t!, input, future, affected);
-  }
-  if (timeChanged || !input.active) {
-    const list = await affectedBookings(future.map((s) => s.id));
-    if (list.length) fail("affected_bookings", 409, { canMove: timeChanged && input.active, count: list.length, bookings: list.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, date: x.session.date, startTime: x.session.startTime })) });
-  }
-  await db.transaction(async (tx) => {
-    await tx.update(schema.scheduleTemplates).set(input).where(eq(schema.scheduleTemplates.id, id));
-    if (timeChanged || !input.active) {
-      // no active bookings remain: drop future sessions of this period (history keeps sessions with past bookings)
-      for (const s of future) {
-        const [has] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, s.id)).limit(1);
-        if (has) await tx.update(schema.sessions).set({ status: "cancelled" }).where(eq(schema.sessions.id, s.id));
-        else await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
-      }
-    } else {
-      // capacity (lowering below bookings is allowed; existing bookings stay) and default link
-      const ids = future.map((s) => s.id);
-      if (ids.length) await tx.update(schema.sessions).set({ capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, meetingLink: input.defaultMeetingLink ?? null })
-        .where(and(inArray(schema.sessions.id, ids), sql`not exists (select 1 from schedule_exceptions e where e.branch_id = sessions.branch_id and e.date = sessions.date and e.kind = 'capacity' and e.start_time = sessions.start_time)`));
-    }
-  });
-  await audit(a.id, "schedule.template_updated", "template", id, { before: t, after: input });
-  const p = await getSetting("policy"); const today = cairoDate();
-  forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [t!.branchId]);
-  if (!timeChanged && input.active && (input.capacityRegular > t!.capacityRegular || input.capacityUrgent > t!.capacityUrgent)) {
-    const { notifyWaitlist } = await import("./waitlist");
-    for (const s of future) await notifyWaitlist(s.id); // more places in every upcoming period of this template
-  }
-}
-
-/**
- * The doctor changes a weekly period's time while patients are booked: everyone moves to the new time on the same date.
- * Refused (nothing changes) if, on any date, the new period has fewer places than the patients who would move there.
- */
-async function moveTemplateWithBookings(
-  a: Actor, t: typeof schema.scheduleTemplates.$inferSelect,
-  input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean },
-  future: (typeof schema.sessions.$inferSelect)[],
-  affected: Awaited<ReturnType<typeof affectedBookings>>,
-) {
-  // capacity check per date (including anyone already booked in a period that starts at the new time)
-  const short: { date: string; regular: number; urgent: number }[] = [];
-  for (const s of future) {
-    const here = affected.filter((x) => x.session.id === s.id);
-    if (!here.length) continue;
-    const [existing] = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, s.branchId), eq(schema.sessions.date, s.date), eq(schema.sessions.startTime, input.startTime)));
-    const alreadyR = existing && existing.id !== s.id ? await takenSeats(db, existing.id, "regular") : 0;
-    const alreadyU = existing && existing.id !== s.id ? await takenSeats(db, existing.id, "urgent") : 0;
-    const r = here.filter((x) => x.booking.visitType === "regular").length + alreadyR - input.capacityRegular;
-    const u = here.filter((x) => x.booking.visitType === "urgent").length + alreadyU - input.capacityUrgent;
-    if (r > 0 || u > 0) short.push({ date: s.date, regular: Math.max(0, r), urgent: Math.max(0, u) });
-  }
-  if (short.length) fail("move_capacity_short", 409, { short });
-
-  const moved: { bookingId: string; date: string }[] = [];
-  await db.transaction(async (tx) => {
-    await tx.update(schema.scheduleTemplates).set(input).where(eq(schema.scheduleTemplates.id, t.id));
-    for (const s of future) {
-      const here = affected.filter((x) => x.session.id === s.id);
-      let [target] = await tx.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, s.branchId), eq(schema.sessions.date, s.date), eq(schema.sessions.startTime, input.startTime)));
-      if (target && target.id === s.id) target = undefined as never;
-      if (target && target.status !== "open") {
-        if (target.status === "emergency") fail("invalid_input");
-        [target] = await tx.update(schema.sessions).set({ status: "open", endTime: input.endTime, endsAt: cairoToUtc(s.date, input.endTime), capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, templateId: t.id, exceptionId: null })
-          .where(eq(schema.sessions.id, target.id)).returning();
-      }
-      if (!target) {
-        [target] = await tx.insert(schema.sessions).values({
-          branchId: s.branchId, date: s.date, startTime: input.startTime, endTime: input.endTime,
-          startsAt: cairoToUtc(s.date, input.startTime), endsAt: cairoToUtc(s.date, input.endTime),
-          capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, templateId: t.id, meetingLink: s.meetingLink,
-        }).returning();
-      }
-      for (const x of here) {
-        await tx.update(schema.bookings).set({ sessionId: target.id, callStatus: "not_called" }).where(eq(schema.bookings.id, x.booking.id));
-        await tx.insert(schema.bookingEvents).values({ bookingId: x.booking.id, type: "moved_by_schedule_change", data: { from: `${s.startTime}-${s.endTime}`, to: `${input.startTime}-${input.endTime}`, date: s.date }, actorId: a.id });
-        moved.push({ bookingId: x.booking.id, date: s.date });
-      }
-      await tx.update(schema.bookings).set({ pendingSessionId: target.id }).where(eq(schema.bookings.pendingSessionId, s.id));
-      const [left] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, s.id)).limit(1);
-      if (left) await tx.update(schema.sessions).set({ status: "cancelled" }).where(eq(schema.sessions.id, s.id));
-      else await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
-    }
-    // future sessions of this period without bookings: drop, they will be recreated at the new time
-    for (const s of future.filter((s) => !affected.some((x) => x.session.id === s.id))) {
-      const [has] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, s.id)).limit(1);
-      if (!has) await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
-    }
-    const [br] = await tx.select().from(schema.branches).where(eq(schema.branches.id, t.branchId));
-    await tx.insert(schema.staffAlerts).values({
-      kind: "schedule_moved",
-      message: `تم تغيير موعد فترة ${br?.nameAr ?? ""} (${t.startTime}–${t.endTime} ← ${input.startTime}–${input.endTime}) ونقل ${moved.length} مريض للموعد الجديد. تم إرسال بريد لكل مريض؛ يُفضّل إبلاغهم على واتساب أيضًا.`,
-    });
-  });
-  await audit(a.id, "schedule.template_moved_with_bookings", "template", t.id, { before: t, after: input, moved: moved.length });
-  for (const m of moved) await notifyBooking(m.bookingId, "schedule_changed", { note: "تم تغيير موعد الفترة بواسطة العيادة، وتم نقل حجزك تلقائيًا للموعد الجديد في نفس اليوم دون أي تكلفة. / The clinic changed this period's time and your booking was moved to the new time on the same day at no cost." });
-  await notifyStaffScheduleMove(moved.map((m) => m.bookingId), `${t.startTime}–${t.endTime}`, `${input.startTime}–${input.endTime}`);
-  const p = await getSetting("policy"); const today = cairoDate();
-  forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [t.branchId]);
-  return { moved: moved.length };
-}
+/* Editing a weekly period (times, places, "effective from", booked dates kept or changed): see schedule-changes.ts */
+export { updateTemplate, type TemplateInput, type TemplateEditOpts } from "./schedule-changes";
+import { updateTemplate } from "./schedule-changes";
 
 /** Email to booking & confirmation staff listing the patients whose time changed. */
-async function notifyStaffScheduleMove(bookingIds: string[], from: string, to: string) {
+export async function notifyStaffScheduleMove(bookingIds: string[], from: string, to: string) {
   if (!bookingIds.length) return;
   const { permissionsOf } = await import("../auth/core");
   const rows = await db.select({ code: schema.bookings.code, name: schema.patientProfiles.fullName, phone: schema.patientProfiles.phone, date: schema.sessions.date })
@@ -302,47 +194,30 @@ export async function deleteTemplate(a: Actor, id: string) {
   need(a, "schedule.manage");
   const [t] = await db.select().from(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
   if (!t) fail("not_found", 404);
-  await updateTemplate(a, id, { ...t!, active: false });
+  await updateTemplate(a, id, { ...t!, active: false }, { bookedDates: "apply" }); // refused with the list while bookings remain
   const [any] = await db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.templateId, id)).limit(1);
   if (!any) await db.delete(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
 }
 
-export async function closeDate(a: Actor, input: { branchId: string; date: string; reason?: string; withBookings?: boolean }) {
+/**
+ * Close one date at one branch. If the date has bookings, nothing is saved: the list comes back and each booking must be
+ * moved to another period or cancelled with a full refund first (then close again).
+ */
+export async function closeDate(a: Actor, input: { branchId: string; date: string; reason?: string }) {
   need(a, "schedule.manage_exceptions");
   const sessions = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
   const affected = await affectedBookings(sessions.map((s) => s.id));
-  if (affected.length && !input.withBookings) fail("affected_bookings", 409, { canClose: true, count: affected.length, bookings: affected.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, date: x.session.date, startTime: x.session.startTime })) });
-  const unpaid: string[] = [], transferSent: string[] = [];
-  const wa = (await getSetting("transfer")).whatsapp;
+  if (affected.length) fail("affected_bookings", 409, { count: affected.length, bookings: affected.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, phone: x.patient.phone, date: x.session.date, startTime: x.session.startTime, endTime: x.session.endTime, branchId: x.session.branchId, status: x.booking.status })) });
   await db.transaction(async (tx) => {
     await tx.insert(schema.scheduleExceptions).values({ branchId: input.branchId, date: input.date, kind: "closed", reason: input.reason });
     for (const s of sessions) {
-      const [has] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, s.id)).limit(1);
+      const [has] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(sql`${schema.bookings.sessionId} = ${s.id} or ${schema.bookings.pendingSessionId} = ${s.id}`).limit(1);
       if (has) await tx.update(schema.sessions).set({ status: "cancelled" }).where(eq(schema.sessions.id, s.id));
       else await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
     }
-    // unpaid holds in a closed day simply end; paid bookings stay confirmed and the patient is moved for free.
-    // A transfer whose screenshot already arrived is money sent: it stays for the team to confirm, then move or refund.
-    for (const x of affected) if (x.booking.status !== "confirmed") {
-      const receiptIn = x.booking.status === "awaiting_transfer" && (
-        (!!x.booking.holdExpiresAt && x.booking.holdExpiresAt >= x.session.startsAt)
-        || (await tx.select({ id: schema.documents.id }).from(schema.documents).where(and(eq(schema.documents.bookingId, x.booking.id), eq(schema.documents.docType, "receipt"))).limit(1)).length > 0);
-      if (receiptIn) {
-        // money sent for a day that no longer exists: keep it in the transfer queue for two weeks, past the period's start
-        await tx.update(schema.bookings).set({ holdExpiresAt: new Date(Math.max(Date.now() + 14 * 86_400_000, x.booking.holdExpiresAt?.getTime() ?? 0)) }).where(eq(schema.bookings.id, x.booking.id));
-        transferSent.push(x.booking.id); continue;
-      }
-      await tx.update(schema.bookings).set({ status: "cancelled", holdExpiresAt: null, cancelledBy: "clinic", cancelReason: "day_closed" }).where(eq(schema.bookings.id, x.booking.id));
-      unpaid.push(x.booking.id);
-    }
-    if (affected.length) await tx.insert(schema.staffAlerts).values({ kind: "day_closed", message: `أُغلق يوم ${input.date} وفيه ${affected.length} حجز — تواصلوا معهم لنقل الموعد مجانًا أو إرجاع المبلغ${transferSent.length ? `. منهم ${transferSent.length} حوّلوا ورفعوا الإيصال ولم يُراجَع بعد: راجعوا التحويل أولًا` : ""} / Day ${input.date} closed with ${affected.length} bookings` });
   });
-  await audit(a.id, "schedule.date_closed", "branch", input.branchId, { ...input, affected: affected.length });
-  for (const x of affected) {
-    if (unpaid.includes(x.booking.id)) await notifyBooking(x.booking.id, "cancelled", { note: "أغلقت العيادة هذا اليوم. يمكنك حجز موعد آخر من الموقع. / The clinic closed this day. You can book another time on the website." });
-    else await notifyBooking(x.booking.id, "schedule_changed", { note: `نعتذر، أغلقت العيادة هذا اليوم. تواصل معنا على واتساب ${wa} لنقل موعدك مجانًا، أو لإلغائه واسترداد المبلغ كاملًا. / Sorry, the clinic closed this day. Contact us on WhatsApp ${wa} to move your appointment for free, or to cancel it for a full refund.` });
-  }
-  return { affected: affected.length };
+  await audit(a.id, "schedule.date_closed", "branch", input.branchId, input);
+  return { affected: 0 };
 }
 
 export async function addExtraPeriod(a: Actor, input: { branchId: string; date: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
@@ -371,6 +246,15 @@ export async function removeException(a: Actor, id: string) {
   need(a, "schedule.manage_exceptions");
   const [e] = await db.select().from(schema.scheduleExceptions).where(eq(schema.scheduleExceptions.id, id));
   if (!e) fail("not_found", 404);
+  if (e!.kind === "keep") {
+    // removing a "left as it was" date puts the edited period back on it: only while nobody is booked there
+    const sessions = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, e!.branchId), eq(schema.sessions.date, e!.date), eq(schema.sessions.startTime, e!.startTime!), eq(schema.sessions.status, "open")));
+    await guardAffected(sessions.map((s) => s.id));
+    await db.delete(schema.scheduleExceptions).where(eq(schema.scheduleExceptions.id, id));
+    forgetSessionsMemo(); await ensureSessions(e!.date, e!.date, [e!.branchId]);
+    await audit(a.id, "schedule.exception_removed", "exception", id, { kind: e!.kind, date: e!.date });
+    return;
+  }
   if (e!.kind === "extra") {
     const sessions = await db.select().from(schema.sessions).where(eq(schema.sessions.exceptionId, id));
     await guardAffected(sessions.map((s) => s.id));
@@ -414,7 +298,7 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   await db.update(schema.paymentMethods).set(input).where(eq(schema.paymentMethods.key, key));
   await audit(a.id, "payment_method.changed", "payment_method", key, input);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage" };
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {
   need(a, SETTING_PERM[key]);
   const before = await getSetting(key);

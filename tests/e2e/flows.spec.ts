@@ -101,6 +101,7 @@ test("manual transfer confirmed by booking staff", async ({ page, browser }) => 
   await page.getByRole("button", { name: "تأكيد والدفع" }).click();
   await page.waitForURL(/\/account\/bookings\//);
   await expect(page.getByText("أكمل التحويل لتأكيد الحجز")).toBeVisible();
+  await expect(page.getByText("ارفع إيصال التحويل خلال 20 دقيقة للاحتفاظ بمكانك.")).toBeVisible();
   const wa = page.locator('a[href^="https://wa.me/2"]').first();
   const href = decodeURIComponent((await wa.getAttribute("href"))!);
   expect(href).toContain("رقم الحجز");
@@ -110,6 +111,10 @@ test("manual transfer confirmed by booking staff", async ({ page, browser }) => 
   const staff = await ctx.newPage();
   await staffLogin(staff, "e2e-booking@test.local");
   await staff.goto(`/dashboard/transfers?q=${code}`);
+  // staff type the reference and the amount received, read from the banking app
+  const due = (await staff.locator("p.text-xl").first().textContent())!.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "");
+  await staff.getByPlaceholder("رقم العملية (مطلوب)").fill("IP-E2E-1");
+  await staff.getByPlaceholder("المبلغ المستلم (مطلوب)").fill(due);
   await staff.getByRole("button", { name: /تأكيد استلام/ }).click();
   await expect(staff.getByText(code)).toHaveCount(0, { timeout: 15000 });
   await ctx.close();

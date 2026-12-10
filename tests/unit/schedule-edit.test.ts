@@ -20,7 +20,7 @@ it("editing a weekly period replaces its future sessions", async () => {
   expect(times).toEqual(["11:00", "17:00"]);
 });
 
-it("the doctor can move a period with its booked patients; refused if the new period is too small", async () => {
+it("changing a period's time moves its booked patients with it and emails each one; a smaller period only warns", async () => {
   await resetDb();
   const owner = await staffActor("owner");
   const { createManualBooking } = await import("@/server/services/bookings");
@@ -33,23 +33,27 @@ it("the doctor can move a period with its booked patients; refused if the new pe
   const ids: string[] = [];
   for (let i = 0; i < 3; i++) { const { patient } = await makePatient(); ids.push((await createManualBooking(owner, { sessionId: sess.id, visitType: "regular", patientId: patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).id); }
 
-  // without permission to move: refused with the list
-  await expect(updateTemplate(owner, tpl.id, { ...tpl, startTime: "12:00", endTime: "14:00", active: true })).rejects.toThrow("affected_bookings");
-  // new period too small (2 places for 3 patients): refused, nothing changes
-  await expect(updateTemplate(owner, tpl.id, { ...tpl, startTime: "12:00", endTime: "14:00", capacityRegular: 2, active: true }, { moveBookings: true })).rejects.toThrow("move_capacity_short");
-  const [still] = await db.select().from(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, tpl.id));
-  expect(still.startTime).toBe("13:00");
-  // enough places: everyone moves to 12:00 on the same date
-  const r = await updateTemplate(owner, tpl.id, { ...tpl, startTime: "12:00", endTime: "14:00", active: true }, { moveBookings: true });
-  expect(r).toEqual({ moved: 3 });
+  // the Owner is first asked which dates the change applies to
+  const ask = await updateTemplate(owner, tpl.id, { ...tpl, startTime: "12:00", endTime: "14:00", active: true }).catch((e) => e);
+  expect(ask.code).toBe("affected_bookings");
+  expect(ask.details.needsChoice).toBe(true);
+  expect(ask.details.dates.map((d: { date: string }) => d.date)).toContain(sess.date);
+  // applied with only 2 places for 3 patients: everyone moves, nobody is dropped, a warning is shown
+  const r = await updateTemplate(owner, tpl.id, { ...tpl, startTime: "12:00", endTime: "14:00", capacityRegular: 2, active: true }, { bookedDates: "apply" });
+  expect(r.moved).toBe(3);
+  expect(r.warnings?.length).toBeGreaterThan(0);
   const moved = await db.select({ b: schema.bookings, s: schema.sessions }).from(schema.bookings).innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId));
   for (const id of ids) {
     const m = moved.find((x) => x.b.id === id)!;
     expect(m.s.startTime).toBe("12:00");
     expect(m.s.date).toBe(sess.date);
+    expect(m.b.status).toBe("confirmed");
+    expect(m.b.freeChangeUntil!.getTime()).toBe(m.s.startsAt.getTime()); // free move or full refund until the period starts
   }
   const alerts = await db.select().from(schema.staffAlerts).where(eq(schema.staffAlerts.kind, "schedule_moved"));
   expect(alerts.length).toBe(1);
   const mails = await db.select().from(schema.emailOutbox);
-  expect(mails.some((m) => m.subject.includes("تغيير موعد 3"))).toBe(true);
+  expect(mails.filter((m) => m.subject.includes("تغيير في موعدك")).length).toBe(3);
+  const notices = await db.select().from(schema.scheduleNotices);
+  expect(notices.filter((n) => n.kind === "time_changed" && n.informedAt === null).length).toBe(3);
 });

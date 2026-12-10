@@ -2,6 +2,36 @@ import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db, schema, type DbOrTx } from "../db";
 import { addDays, cairoDate, cairoToUtc, weekdayOf } from "../lib/time";
 import { getSetting } from "./settings";
+import { isRestDay, type RestCycle } from "../lib/rest-cycle";
+import { createHash } from "node:crypto";
+
+/** A weekly period is in force on a date (an edit "effective from" a date splits it into two rows). */
+export function templateOn(t: { validFrom: string | null; validTo: string | null }, date: string) {
+  return (!t.validFrom || date >= t.validFrom) && (!t.validTo || date <= t.validTo);
+}
+
+/** Is this date one of the doctor's rest days? (read from settings each time; no job needed) */
+export async function restDay(date: string, tx: DbOrTx = db, cycle?: RestCycle) {
+  return isRestDay(cycle ?? (await getSetting("restCycle", tx)), date);
+}
+
+/**
+ * New bookings are refused in a session that falls on a rest day, unless it is a one-off period the clinic added
+ * for that day (the only way in). Emergencies follow the same rule: allowed only if the branch has a one-off period that day.
+ */
+export async function closedForRest(tx: DbOrTx, s: { branchId: string; date: string; exceptionId: string | null }) {
+  if (!(await restDay(s.date, tx))) return false;
+  if (s.exceptionId) return false;
+  const [extra] = await tx.select({ id: schema.scheduleExceptions.id }).from(schema.scheduleExceptions)
+    .where(and(eq(schema.scheduleExceptions.branchId, s.branchId), eq(schema.scheduleExceptions.date, s.date), eq(schema.scheduleExceptions.kind, "extra"))).limit(1);
+  return !extra;
+}
+
+/** A stable id for a period shown on a rest day, shaped like every other period id. */
+export function restPeriodId(branchId: string, date: string, startTime: string) {
+  const h = createHash("sha256").update(`rest|${branchId}|${date}|${startTime}|${process.env.AUTH_SECRET ?? ""}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${"89ab"[parseInt(h[16], 16) % 4]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 
 export type Session = typeof schema.sessions.$inferSelect;
 export type PeriodState = "available" | "urgent_only" | "full" | "closed";
@@ -38,19 +68,32 @@ export async function ensureSessions(from: string, to: string, branchIds?: strin
   const ids = branches.map((b) => b.id);
   const templates = await tx.select().from(schema.scheduleTemplates).where(and(inArray(schema.scheduleTemplates.branchId, ids), eq(schema.scheduleTemplates.active, true)));
   const exceptions = await tx.select().from(schema.scheduleExceptions).where(and(inArray(schema.scheduleExceptions.branchId, ids), gte(schema.scheduleExceptions.date, from), lte(schema.scheduleExceptions.date, to)));
+  const cycle = await getSetting("restCycle", tx);
   const values: (typeof schema.sessions.$inferInsert)[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const wd = weekdayOf(d);
+    // the doctor's rest days: every branch is closed; only a one-off period added for that day opens
+    const resting = isRestDay(cycle, d);
     for (const b of branches) {
       const exs = exceptions.filter((e) => e.branchId === b.id && e.date === d);
       if (exs.some((e) => e.kind === "closed")) continue;
-      for (const t of templates.filter((t) => t.branchId === b.id && t.weekday === wd)) {
+      const kept = exs.filter((e) => e.kind === "keep" && e.startTime && e.endTime);
+      for (const t of resting ? [] : templates.filter((t) => t.branchId === b.id && t.weekday === wd && templateOn(t, d))) {
+        // a date left as it was when this weekly period was edited: the old period is generated below instead
+        if (kept.some((e) => e.templateId === t.id)) continue;
         const ov = exs.find((e) => e.kind === "capacity" && e.startTime === t.startTime);
         values.push({
           branchId: b.id, date: d, startTime: t.startTime, endTime: t.endTime,
           startsAt: cairoToUtc(d, t.startTime), endsAt: cairoToUtc(d, t.endTime),
           capacityRegular: ov?.capacityRegular ?? t.capacityRegular, capacityUrgent: ov?.capacityUrgent ?? t.capacityUrgent,
           templateId: t.id, meetingLink: t.defaultMeetingLink,
+        });
+      }
+      for (const e of resting ? [] : kept) {
+        values.push({
+          branchId: b.id, date: d, startTime: e.startTime!, endTime: e.endTime!,
+          startsAt: cairoToUtc(d, e.startTime!), endsAt: cairoToUtc(d, e.endTime!),
+          capacityRegular: e.capacityRegular ?? 0, capacityUrgent: e.capacityUrgent ?? 0, templateId: e.templateId, exceptionId: null,
         });
       }
       for (const e of exs.filter((e) => e.kind === "extra" && e.startTime && e.endTime)) {
@@ -140,7 +183,9 @@ export async function branchAvailability(branchId: string, now = new Date(), who
   const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
   const onlineRules = br?.isOnline ? await getSetting("onlineRules") : null;
   const releaseHours = onlineRules ? 0 : policy.urgentReleaseHours;
-  const list = await sessionsWithCounts({ from, to, branchId });
+  const cycle = await getSetting("restCycle");
+  // on a rest day only a one-off period added for that day is real; anything else there is never offered
+  const list = (await sessionsWithCounts({ from, to, branchId })).filter((s) => s.exceptionId || !isRestDay(cycle, s.date));
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
   const { onlineTier, onlinePlaces } = await import("./bookings");
@@ -154,6 +199,17 @@ export async function branchAvailability(branchId: string, now = new Date(), who
       st = !first ? "full" : first === "urgent" && onlineRules.regularTiers[tier] ? "urgent_only" : "available";
     }
     days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
+  }
+  // A rest day looks exactly like a fully booked day: the usual periods of that weekday, each "full"
+  // (or "closed" once booking would have closed anyway), with ids shaped like any other. Nothing tells the reason.
+  const tpls = await db.select().from(schema.scheduleTemplates).where(and(eq(schema.scheduleTemplates.branchId, branchId), eq(schema.scheduleTemplates.active, true)));
+  for (const [d, info] of Object.entries(days)) {
+    if (!isRestDay(cycle, d) || info.periods.length) continue;
+    for (const t of tpls.filter((t) => t.weekday === weekdayOf(d) && templateOn(t, d)).sort((a, b) => a.startTime.localeCompare(b.startTime))) {
+      const startsAt = cairoToUtc(d, t.startTime);
+      info.periods.push({ id: restPeriodId(branchId, d, t.startTime), startTime: t.startTime, endTime: t.endTime, startsAt: startsAt.toISOString(),
+        state: startsAt.getTime() - policy.closeBeforeMin * 60_000 <= now.getTime() ? "closed" : "full" });
+    }
   }
   for (const d of Object.values(days)) {
     if (!d.periods.length) continue;

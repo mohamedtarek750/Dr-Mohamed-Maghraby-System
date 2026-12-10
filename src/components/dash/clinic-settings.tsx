@@ -169,6 +169,7 @@ function Methods({ methods, transfer }: { methods: Method[]; transfer: Transfer 
   const locale = useLocale();
   const { save, pending, view } = useSave();
   const [tr, setTr] = useState(false);
+  const [lim, setLim] = useState(false);
   const [intl, setIntl] = useState(false);
   const on = (m: Method, v: boolean) => {
     if (v && !m.instant && !confirm(L(locale, "هذه الطريقة غير فورية: سيبقى مكان المريض محجوزًا حتى انتهاء مرجع الدفع. هل تريد تفعيلها؟", "This method is not instant: the place stays held until the payment reference expires. Turn it on?"))) return;
@@ -186,6 +187,11 @@ function Methods({ methods, transfer }: { methods: Method[]; transfer: Transfer 
         <SettingRow label={L(locale, "رقم واتساب لاستلام صور التحويل", "WhatsApp number for transfer screenshots")} value={<span dir="ltr">{transfer.whatsapp}</span>} onEdit={() => setTr(true)} />
         <SettingRow label={L(locale, "التحويل متاح للمرضى فقط من الساعة (وردية يارا)", "Transfers offered only between (Yara's shift)")} value={`${fmt12(transfer.windowOpen, locale)} – ${fmt12(transfer.windowClose, locale)}`} onEdit={() => setTr(true)} />
         <p className="text-xs text-muted">{L(locale, "خارج هذه الساعات يظهر للمرضى الدفع الإلكتروني فقط (Paymob)، لأنه يتأكد من الدفع ويؤكد الحجز تلقائيًا.", "Outside these hours patients only see online payment (Paymob), which confirms automatically.")}</p>
+        <SettingRow label={L(locale, "مهلة رفع الإيصال ورقم العملية", "Time to upload the receipt and reference")} value={L(locale, `${transfer.receiptWindowMin} دقيقة`, `${transfer.receiptWindowMin} minutes`)} onEdit={() => setLim(true)} />
+        <SettingRow label={L(locale, "تنبيهك بإيصال لم يُراجَع بعد (من مواعيد التواصل)", "Alert you about an unreviewed receipt after (contact hours)")} value={L(locale, `${transfer.reviewAlertMin} دقيقة`, `${transfer.reviewAlertMin} minutes`)} onEdit={() => setLim(true)} />
+        <SettingRow label={L(locale, "أقصى عدد أماكن تنتظر التحويل أو المراجعة في الفترة الواحدة", "Most places per period awaiting a transfer or under review")} value={String(transfer.maxPendingPerPeriod)} onEdit={() => setLim(true)} />
+        <SettingRow label={L(locale, "إيقاف التحويل لحساب بعد مهل منتهية بلا إيصال", "Stop transfers for an account after missed receipt windows")} value={transfer.strikeLimit ? L(locale, `بعد ${transfer.strikeLimit}`, `after ${transfer.strikeLimit}`) : L(locale, "لا يُوقف", "never")} onEdit={() => setLim(true)} />
+        <p className="text-xs text-muted">{L(locale, "هذه الحدود للحجز الذي يقوم به المريض بنفسه. الحجوزات التي يسجلها الفريق لمرضى واتساب لا تتأثر بها. عند الوصول للحد يُخفى التحويل ويبقى الدفع الإلكتروني متاحًا.", "These limits apply to bookings patients make themselves. Bookings staff make for WhatsApp patients are unaffected. When a limit is reached, transfer is hidden and online payment stays available.")}</p>
         {manual.map((m) => <Toggle key={m.key} label={locale === "en" ? m.nameEn : m.nameAr} checked={m.enabled} disabled={pending} onChange={(v) => on(m, v)}
           hint={m.key === "international_transfer" ? L(locale, "للاستشارات الأونلاين فقط", "Online consultations only") : undefined} />)}
         {im && <button type="button" className="btn btn-secondary btn-sm border-crimson text-crimson" onClick={() => setIntl(true)}>{L(locale, "تعديل بيانات التحويل الدولي", "Edit international transfer details")}</button>}
@@ -197,6 +203,7 @@ function Methods({ methods, transfer }: { methods: Method[]; transfer: Transfer 
           hint={!m.configured ? L(locale, "غير مُعدّة بعد في Paymob", "Not set up in Paymob yet") : !m.instant ? L(locale, "غير فورية", "Not instant") : undefined} />)}
       </section>
       {tr && <TransferSheet t={transfer} onClose={() => setTr(false)} />}
+      {lim && <TransferLimitsSheet t={transfer} onClose={() => setLim(false)} />}
       {intl && im && <IntlSheet m={im} onClose={() => setIntl(false)} />}
     </div>
   );
@@ -212,6 +219,23 @@ function TransferSheet({ t, onClose }: { t: Transfer; onClose: () => void }) {
         <TimeSelect label={L(locale, "التحويل متاح من", "Transfers from")} value={v.windowOpen} onChange={(x) => setV({ ...v, windowOpen: x })} />
         <TimeSelect label={L(locale, "إلى", "To")} value={v.windowClose === "23:59" ? "23:30" : v.windowClose} onChange={(x) => setV({ ...v, windowClose: x === "23:30" ? "23:59" : x })} />
       </div>
+      {view}
+    </Sheet>
+  );
+}
+function TransferLimitsSheet({ t, onClose }: { t: Transfer; onClose: () => void }) {
+  const locale = useLocale(); const { v, setV, dirty } = useDirty(t); const { save, pending, view } = useSave();
+  const num = (label: string, k: "receiptWindowMin" | "reviewAlertMin" | "maxPendingPerPeriod" | "strikeLimit", min: number, max: number, hint?: string) => (
+    <label className="block"><span className="label">{label}</span>
+      <input type="number" inputMode="numeric" min={min} max={max} className="input mt-1 text-xl font-bold" value={v[k]} onChange={(e) => setV({ ...v, [k]: Math.max(min, Math.min(max, Number(e.target.value) || 0)) })} />
+      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}</label>
+  );
+  return (
+    <Sheet open title={L(locale, "حدود التحويل اليدوي", "Manual transfer limits")} onClose={onClose} dirty={dirty} footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveTransferAction(v), onClose)} />}>
+      {num(L(locale, "مهلة رفع الإيصال ورقم العملية (دقيقة)", "Time to upload the receipt and reference (minutes)"), "receiptWindowMin", 5, 240, L(locale, "يظهر للمريض قبل بيانات التحويل. بعد رفع الإيصال يبقى المكان محجوزًا حتى تؤكد أو ترفض.", "Shown to the patient before the transfer details. Once the receipt is uploaded the place is kept until you confirm or reject."))}
+      {num(L(locale, "تنبيه المالك بإيصال لم يُراجَع بعد (دقيقة من مواعيد التواصل)", "Alert the Owner about an unreviewed receipt after (minutes of contact hours)"), "reviewAlertMin", 10, 2000)}
+      {num(L(locale, "أقصى عدد أماكن تنتظر التحويل أو المراجعة في الفترة", "Most places per period awaiting a transfer or under review"), "maxPendingPerPeriod", 0, 50, L(locale, "0 = لا يُعرض التحويل للمرضى أبدًا.", "0 = transfer is never offered to patients."))}
+      {num(L(locale, "إيقاف التحويل لحساب بعد عدد مهل منتهية بلا إيصال", "Stop transfers for an account after this many missed receipt windows"), "strikeLimit", 0, 20, L(locale, "0 = لا يُوقف أبدًا. يمكن لمن لديه صلاحية تعديل المرضى إعادة السماح من ملف المريض.", "0 = never. Anyone who can edit patients can allow it again from the patient file."))}
       {view}
     </Sheet>
   );
@@ -236,7 +260,7 @@ function Policies({ policy }: { policy: Policy }) {
     { k: "bookingWindowDays", label: L(locale, "المريض يقدر يحجز قبل الموعد بحد أقصى", "Patients can book up to"), value: L(locale, `${policy.bookingWindowDays} يوم`, `${policy.bookingWindowDays} days ahead`), unit: ["يوم", "days"], min: 1, max: 120 },
     { k: "closeBeforeMin", label: L(locale, "يتوقف الحجز الأونلاين قبل بداية الفترة بـ", "Online booking closes before the period"), value: L(locale, `${policy.closeBeforeMin} دقيقة`, `${policy.closeBeforeMin} minutes`), unit: ["دقيقة", "minutes"], max: 1440 },
     { k: "holdOnlineMin", label: L(locale, "مدة صلاحية رابط الدفع أونلاين (المكان لا يُحجز إلا بعد الدفع)", "Online payment link validity (the place is booked only after payment)"), value: L(locale, `${policy.holdOnlineMin} دقيقة`, `${policy.holdOnlineMin} minutes`), unit: ["دقيقة", "minutes"], min: 5, max: 120 },
-    { k: "holdTransferMin", label: L(locale, "مدة انتظار التحويل (داخل مواعيد التواصل)", "Waiting for a transfer (within contact hours)"), value: L(locale, `${policy.holdTransferMin} دقيقة`, `${policy.holdTransferMin} minutes`), unit: ["دقيقة", "minutes"], min: 15, max: 1440 },
+    { k: "holdTransferMin", label: L(locale, "مدة انتظار تحويل حجوزات الفريق لمرضى واتساب (داخل مواعيد التواصل)", "Waiting for a transfer on staff bookings for WhatsApp patients (within contact hours)"), value: L(locale, `${policy.holdTransferMin} دقيقة`, `${policy.holdTransferMin} minutes`), unit: ["دقيقة", "minutes"], min: 15, max: 1440 },
     { k: "urgentReleaseHours", label: L(locale, "الكشف المستعجل متاح حتى قبل الموعد بـ (بعدها يتحول لعادي)", "Urgent places sold until (then they become regular)"), value: L(locale, `${policy.urgentReleaseHours} ساعة`, `${policy.urgentReleaseHours} hours before`), unit: ["ساعة", "hours"], max: 168 },
     { k: "maxUnpaidHolds", label: L(locale, "عدد الحجوزات غير المدفوعة المسموح بها للمريض في نفس الوقت", "Unpaid bookings allowed per patient at once"), value: String(policy.maxUnpaidHolds), unit: ["", ""], min: 1, max: 5 },
   ];

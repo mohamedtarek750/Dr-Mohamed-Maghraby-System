@@ -4,14 +4,16 @@ import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { patientFile } from "@/server/services/staff-views";
-import { displayStatus } from "@/server/services/bookings";
+import { displayStatus, transferStrikes } from "@/server/services/bookings";
+import { getSetting } from "@/server/services/settings";
+import { db } from "@/server/db";
 import { audit } from "@/server/lib/audit";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, methodName } from "@/lib/status";
 import { Section, ActionButton } from "@/components/dash/kit";
 import { DocViewerButton } from "@/components/dash/booking-actions";
 import { PatientEdit, StaffDocUpload, FixEmail } from "@/components/dash/patient-tools";
-import { blockPatientAction, deleteDocumentAction, deletePatientAction } from "@/app/actions/staff";
+import { blockPatientAction, deleteDocumentAction, deletePatientAction, resetTransferStrikesAction } from "@/app/actions/staff";
 import { L, money, fileNo } from "@/lib/l";
 import { countryName } from "@/lib/countries";
 import { formsOfPatient } from "@/server/services/visit-forms";
@@ -28,6 +30,8 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
   const f = await patientFile(id);
   if (!f) notFound();
   await audit(v.user.id, "patient.file_opened", "patient", id);
+  const strikes = f.account ? await transferStrikes(db, f.account.id) : 0;
+  const strikeLimit = (await getSetting("transfer")).strikeLimit;
   const has = (x: string) => v.perms.has(x as never);
   const forms = has("forms.view") ? await formsOfPatient(f.p.id) : [];
   const docs = f.docs.filter(({ d }) => d.docType !== "receipt" || has("payments.view_receipts"));
@@ -117,6 +121,15 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
 
       {has("patients.edit") && <Section title={L(locale, "تعديل البيانات", "Edit details")}><PatientEdit p={{ id: f.p.id, fullName: f.p.fullName, age: f.p.age, phone: f.p.phone, gender: f.p.gender, notes: f.p.notes }} />
         {f.account && has("patients.view_contact") && <div className="mt-4 border-t border-line pt-3"><p className="mb-2 text-sm">{L(locale, "بريد حساب المريض:", "Patient account email:")} <span dir="ltr">{f.account.email}</span></p><FixEmail profileId={f.p.id} email={f.account.email} /></div>}</Section>}
+
+      {f.account && strikes > 0 && (
+        <div className={`rounded-2xl border p-3 text-sm ${strikeLimit > 0 && strikes >= strikeLimit ? "border-warn/30 bg-warn-soft text-warn" : "border-line bg-paper"}`}>
+          <p className="font-semibold">{strikeLimit > 0 && strikes >= strikeLimit
+            ? L(locale, `التحويل اليدوي موقوف لهذا الحساب: انتهت ${strikes} مهلة دون رفع الإيصال. الدفع الإلكتروني ما زال متاحًا.`, `Manual transfer is off for this account: ${strikes} receipt windows ended without a receipt. Online payment is still available.`)
+            : L(locale, `انتهت ${strikes} مهلة تحويل دون رفع الإيصال لهذا الحساب.`, `${strikes} transfer window(s) ended without a receipt on this account.`)}</p>
+          {has("patients.edit") && <div className="mt-2"><ActionButton action={resetTransferStrikesAction.bind(null, f.account.id)} confirmText={L(locale, "السماح بالتحويل اليدوي لهذا الحساب من جديد؟", "Allow manual transfer for this account again?")}>{L(locale, "السماح بالتحويل من جديد", "Allow transfer again")}</ActionButton></div>}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2">
         {f.account && has("patients.block") && <ActionButton action={blockPatientAction.bind(null, f.account.id, !f.account.blocked)}>{f.account.blocked ? L(locale, "إلغاء الحظر", "Unblock") : L(locale, "منع من الحجز الأونلاين", "Block online booking")}</ActionButton>}

@@ -58,8 +58,10 @@ describe("money held for a booking", () => {
     const s = await makeSession("mohandessin", 72);
     const t = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: (await makePatient()).patient.id, payment: null, saveAs: "awaiting_transfer" });
     await receiptReceived(owner.id, t.id);
-    await closeDate(owner, { branchId: s.branchId, date: s.date, withBookings: true });
-    expect((await booking(t.id)).holdExpiresAt!.getTime()).toBeGreaterThan(Date.now() + 13 * 86_400_000);
+    // closing a day with bookings is now refused until they are resolved; a period cancelled meanwhile is simulated
+    await expect(closeDate(owner, { branchId: s.branchId, date: s.date })).rejects.toThrow("affected_bookings");
+    await db.update(schema.sessions).set({ status: "cancelled" }).where(eq(schema.sessions.id, s.id));
+    expect((await booking(t.id)).holdExpiresAt!.getTime()).toBeGreaterThan(Date.now() + 13 * 86_400_000); // under review: never runs out
     expect(await confirmTransfer(owner.id, t.id, { method: "instapay" })).toBe("confirmed");
     const alerts = await db.select().from(schema.staffAlerts).where(eq(schema.staffAlerts.bookingId, t.id));
     expect(alerts.some((a) => a.kind === "paid_closed_day")).toBe(true);

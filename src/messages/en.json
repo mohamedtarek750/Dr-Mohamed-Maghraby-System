@@ -63,7 +63,7 @@
     "email_not_verified": "Please verify your email first to complete the booking.",
     "account_blocked": "Online booking is not available for this account. Please contact the clinic.",
     "too_many_holds": "There is already an unpaid booking for this patient or from this device. Complete it or wait for it to expire.",
-    "period_full": "This period is now full. Choose an urgent visit or another day.",
+    "period_full": "This period is unavailable now. Choose an urgent visit or another day.",
     "period_closed": "Online booking for this period is closed.",
     "visit_type_not_offered": "This visit type is not offered here.",
     "hold_expired": "The booking hold has expired. Please start again.",
@@ -88,7 +88,7 @@
     "upload_quota": "This account has reached its limit of stored files. Contact the clinic if you need to send more.",
     "too_many_profiles": "This account already has the most patient files allowed. Contact the clinic to add more.",
     "file_type": "Unsupported file type. Upload an image or a PDF.",
-    "affected_bookings": "Bookings are affected by this change. Move or cancel them first.",
+    "affected_bookings": "Bookings are affected by this change. Move each one to another period or cancel it with a full refund, then save.",
     "last_owner": "There must always be at least one active Owner.",
     "invite_invalid": "The invitation link is invalid or has expired.",
     "payment_required": "Record the payment, or save the booking as “awaiting transfer”.",
@@ -116,6 +116,17 @@
     "reauth_required": "To protect your account, sign out and sign in again before changing two-step sign-in.",
     "booking_not_found": "This booking was not found.",
     "session_not_found": "This period no longer exists. Please pick another time.",
-    "name_invalid": "The name cannot contain links or special symbols. Please type the name only."
+    "name_invalid": "The name cannot contain links or special symbols. Please type the name only.",
+    "rest_week": "This day is closed in the schedule. Bookings can only be added through a one-off period added by someone with the exceptions permission.",
+    "anchor_not_saturday": "The start date must be the Saturday that begins a closed week.",
+    "not_rest_week": "This week is not a closed week in the cycle.",
+    "already_rest_week": "This week is already closed in the cycle.",
+    "past_date": "A past date cannot be changed.",
+    "transfer_unavailable": "Manual transfer is not available for this booking right now. Pay by card or wallet and your booking is confirmed instantly.",
+    "transfer_period_cap": "Manual transfer is not available for this booking right now. Pay by card or wallet and your booking is confirmed instantly.",
+    "transfer_strikes": "Manual transfer is not available for this booking right now. Pay by card or wallet and your booking is confirmed instantly.",
+    "reference_required": "Type the transaction reference as shown in the banking or wallet app.",
+    "amount_required": "Type the amount received as shown in the banking or wallet app.",
+    "receipt_window_passed": "The time to upload the receipt has ended and the place was released. Contact the clinic on WhatsApp."
   }
 }

@@ -95,7 +95,9 @@ describe("schedule changes", () => {
     await expect(updateTemplate(owner, tpl.id, { ...tpl, startTime: "14:00", active: true })).rejects.toThrow("affected_bookings");
     await expect(closeDate(owner, { branchId: br.id, date: sess.date })).rejects.toThrow("affected_bookings");
     // lowering capacity is allowed, bookings stay
-    await updateTemplate(owner, tpl.id, { ...tpl, capacityRegular: 0, active: true });
+    await expect(updateTemplate(owner, tpl.id, { ...tpl, capacityRegular: 0, active: true })).rejects.toThrow("affected_bookings"); // asks which dates first
+    const r = await updateTemplate(owner, tpl.id, { ...tpl, capacityRegular: 0, active: true }, { bookedDates: "apply" });
+    expect(r.warnings?.length).toBeGreaterThan(0);
     const [still] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, bk.id));
     expect(still.status).toBe("confirmed");
     // resolve by cancelling, then the change goes through

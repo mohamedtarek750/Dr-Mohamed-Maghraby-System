@@ -81,15 +81,25 @@ describe("staff money entries", () => {
 });
 
 describe("closed days and schedules", () => {
-  it("closing a day keeps transfers whose screenshot arrived, and reminders skip closed days", async () => {
+  it("closing a day with held transfers is blocked until each one is moved or cancelled", async () => {
     const owner = await staffActor("owner");
     const s = await makeSession("mohandessin", 72);
     const { patient } = await makePatient();
     const t = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: patient.id, payment: null, saveAs: "awaiting_transfer" });
     await receiptReceived(owner.id, t.id);
     const u = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: (await makePatient()).patient.id, payment: null, saveAs: "awaiting_transfer" });
-    await closeDate(owner, { branchId: s.branchId, date: s.date, withBookings: true });
-    expect((await booking(t.id)).status).toBe("awaiting_transfer");
+    const err = await closeDate(owner, { branchId: s.branchId, date: s.date }).catch((e) => e);
+    expect(err.code).toBe("affected_bookings");
+    expect((err.details.bookings as { id: string }[]).map((x) => x.id).sort()).toEqual([t.id, u.id].sort());
+    // resolve: the transfer under review moves to another period (still held), the other is cancelled
+    const other = await makeSession("mohandessin", 96);
+    const { rescheduleBooking, cancelByStaff } = await import("@/server/services/bookings");
+    await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, t.id, { sessionId: other.id, visitType: "regular", scheduleChange: true });
+    await cancelByStaff(owner, u.id, "schedule_change", true, undefined, { scheduleChange: true });
+    await closeDate(owner, { branchId: s.branchId, date: s.date });
+    const moved = await booking(t.id);
+    expect(moved.status).toBe("awaiting_transfer");
+    expect(moved.sessionId).toBe(other.id);
     expect((await booking(u.id)).status).toBe("cancelled");
   });
 

@@ -229,7 +229,10 @@ describe("manual transfer and staff bookings", () => {
     const b = await createPatientHold({ accountId: p.user.id, patientId: p.patient.id, sessionId: s.id, visitType: "regular", holdKind: "transfer", isFollowUp: false, consents: CONSENTS });
     expect(b.status).toBe("awaiting_transfer");
     const yara = await staffActor("booking_staff");
-    await confirmTransfer(yara.id, b.id, { method: "instapay", reference: "IP-1" });
+    // a patient's own transfer needs the reference and the amount received, typed from the banking app
+    await expect(confirmTransfer(yara.id, b.id, { method: "instapay" })).rejects.toThrow("reference_required");
+    await expect(confirmTransfer(yara.id, b.id, { method: "instapay", reference: "IP-1001" })).rejects.toThrow("amount_required");
+    await confirmTransfer(yara.id, b.id, { method: "instapay", reference: "IP-1001", amount: b.price });
     const [bb] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, b.id));
     expect(bb.status).toBe("confirmed");
     const q = await makePatient();

@@ -5,8 +5,10 @@ import { DEFAULTS } from "../services/settings";
 import { CONTENT_DEFAULTS } from "./content-defaults";
 import { hashPassword } from "../lib/crypto";
 
-export const ONLINE_START = "23:00";
-export const ONLINE_END = "23:59";
+export const ONLINE_START = "20:30";
+export const ONLINE_END = "22:30";
+/** The doctor works Saturday to Wednesday; online consultations are on Sunday and Tuesday evenings (editable). */
+export const ONLINE_DAYS = [0, 2];
 
 const BRANCHES = [
   {
@@ -41,8 +43,8 @@ const BRANCHES = [
     addressAr: "متاحة داخل مصر وخارجها", addressEn: "Available inside and outside Egypt",
     landmarksAr: "", landmarksEn: "", mapUrl: null,
     isOnline: true, sort: 3,
-    // online: no fixed hours — one flexible slot per day; booking staff set the exact time afterwards
-    days: [6, 0, 1, 2, 3], periods: [[ONLINE_START, ONLINE_END]],
+    // online: one evening period on Sunday and Tuesday; booking staff set the exact time afterwards
+    days: ONLINE_DAYS, periods: [[ONLINE_START, ONLINE_END]],
     prices: { regular: 3000, urgent: 4500 }, urgentOffered: true, cap: [13, 2],
   },
 ];
@@ -245,6 +247,35 @@ export async function seed() {
         await db.execute(sql`update sessions set capacity_regular = 1, capacity_urgent = 1 where branch_id = ${online.id} and starts_at > now() and extract(dow from date::date) in (6,0,1,2,3)`);
       }
       await db.insert(schema.settings).values({ key: "migration_rules_v4", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
+  // online days v5 (one time): online consultations on Sunday and Tuesday 20:30–22:30 only. Every other online weekly
+  // period (Thursday/Friday placeholders, the old late-night slot) is switched off. Upcoming periods nobody booked are
+  // removed by the next schedule refresh; a booked one stays where it is, takes no new bookings, and staff move it.
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_online_days_v5"));
+    if (!mark) {
+      const [online] = await db.select().from(schema.branches).where(eq(schema.branches.isOnline, true));
+      if (online) {
+        const tpls = await db.select().from(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.branchId, online.id));
+        const ref = tpls.find((t) => t.active) ?? { capacityRegular: 1, capacityUrgent: 1 };
+        const keep = (t: (typeof tpls)[number]) => t.active && ONLINE_DAYS.includes(t.weekday) && t.startTime.slice(0, 5) === ONLINE_START && t.endTime.slice(0, 5) === ONLINE_END && !t.validTo;
+        for (const t of tpls) {
+          if (!t.active || keep(t)) continue;
+          await db.update(schema.scheduleTemplates).set({ active: false }).where(eq(schema.scheduleTemplates.id, t.id));
+          // booked upcoming periods of a switched-off template: keep their bookings, stop new ones
+          await db.execute(sql`update sessions s set
+              capacity_regular = (select count(*) from bookings b where b.session_id = s.id and b.visit_type = 'regular' and b.status in ('confirmed','pending_payment','awaiting_transfer','needs_resolution')),
+              capacity_urgent = (select count(*) from bookings b where b.session_id = s.id and b.visit_type = 'urgent' and b.status in ('confirmed','pending_payment','awaiting_transfer','needs_resolution'))
+            where s.template_id = ${t.id} and s.starts_at > now() and exists (select 1 from bookings b where b.session_id = s.id)`);
+        }
+        for (const wd of ONLINE_DAYS) {
+          if (tpls.some((t) => t.weekday === wd && keep(t))) continue;
+          await db.insert(schema.scheduleTemplates).values({ branchId: online.id, weekday: wd, startTime: ONLINE_START, endTime: ONLINE_END, capacityRegular: ref.capacityRegular, capacityUrgent: ref.capacityUrgent });
+        }
+        console.log("online consultations: Sunday and Tuesday 20:30–22:30");
+      }
+      await db.insert(schema.settings).values({ key: "migration_online_days_v5", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
   // one time: "order of arrival" applies to clinic visits only, not online consultations

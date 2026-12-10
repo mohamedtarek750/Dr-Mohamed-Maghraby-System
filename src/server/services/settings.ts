@@ -1,5 +1,6 @@
 import { eq, inArray } from "drizzle-orm";
 import { db, schema, type DbOrTx } from "../db";
+import { REST_CYCLE_DEFAULT, type RestCycle } from "../lib/rest-cycle";
 
 export type Policy = {
   holdOnlineMin: number;
@@ -18,7 +19,17 @@ export type Policy = {
 export type Contact = { numbers: string[]; open: string; close: string; helpline: string; email: string; emergency: string };
 export type Identity = { nameAr: string; nameEn: string; doctorAr: string; doctorEn: string; facebook: string; facebook2: string; instagram: string; youtube: string; tiktok: string };
 /** Manual transfers (InstaPay / Vodafone Cash) are offered only inside the booking staff shift. */
-export type Transfer = { number: string; accountName: string; whatsapp: string; windowOpen: string; windowClose: string };
+export type Transfer = {
+  number: string; accountName: string; whatsapp: string; windowOpen: string; windowClose: string;
+  /** minutes the patient has to send the receipt image and the transaction reference; the place is held meanwhile */
+  receiptWindowMin: number;
+  /** a receipt still not reviewed after this many minutes of contact hours is flagged to the Owner */
+  reviewAlertMin: number;
+  /** at most this many places per period may wait for a transfer or be under review at once */
+  maxPendingPerPeriod: number;
+  /** after this many missed receipt windows, manual transfer is switched off for the account (0 = never) */
+  strikeLimit: number;
+};
 /** Online consultation price depends on where the patient lives and their nationality. */
 export type OnlinePricing = { egypt: number; egyptianAbroad: number; foreignAbroad: number; urgentEgypt: number; urgentEgyptianAbroad: number; urgentForeignAbroad: number };
 
@@ -61,7 +72,8 @@ export const DEFAULTS = {
     youtube: "https://www.youtube.com/@dr.mohamedmaghraby",
     tiktok: "https://www.tiktok.com/@mohamed.maghrabyy",
   } as Identity,
-  transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59" } as Transfer,
+  transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59", receiptWindowMin: 20, reviewAlertMin: 120, maxPendingPerPeriod: 3, strikeLimit: 2 } as Transfer,
+  restCycle: REST_CYCLE_DEFAULT as RestCycle,
   onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } as OnlinePricing,
   onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: false, foreignAbroad: false }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "", abroadRegularOpenHours: 48, abroadSoonPriceDays: 7 } as OnlineRules,
 };

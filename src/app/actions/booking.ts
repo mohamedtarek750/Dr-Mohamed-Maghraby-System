@@ -55,10 +55,12 @@ export async function updateProfileAction(id: string, input: z.infer<typeof Prof
   });
 }
 
-export async function paymentOptionsAction(branchId: string) {
+export async function paymentOptionsAction(branchId: string, sessionId?: string) {
   return act(async () => {
     const [b] = await db.select().from(schema.branches).where(eq(schema.branches.id, z.string().uuid().parse(branchId)));
-    const methods = await availableMethods({ online: !!b?.isOnline, atCheckout: true });
+    const v = await currentViewer();
+    const sid = sessionId && z.string().uuid().safeParse(sessionId).success ? sessionId : null;
+    const methods = await availableMethods({ online: !!b?.isOnline, atCheckout: true, sessionId: sid, accountId: v?.user.kind === "patient" ? v.user.id : null });
     return methods.map((m) => ({ key: m.key, nameAr: m.nameAr, nameEn: m.nameEn, channel: m.channel, instant: m.instant, group: m.group, instructionsAr: m.instructionsAr, instructionsEn: m.instructionsEn }));
   });
 }
@@ -83,11 +85,12 @@ export async function createHoldAction(input: z.infer<typeof HoldInput>) {
     if (d.consents.privacy) consents.privacy = now;
     if (d.consents.telemedicine) consents.telemedicine = now;
     const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, d.sessionId));
-    if (!s) fail("not_found", 404);
+    if (!s) fail("period_full", 409, { visitType: d.visitType }); // unknown periods (e.g. on a rest day) answer exactly like a full one
     const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s!.branchId));
     const methods = await availableMethods({ online: !!br?.isOnline, atCheckout: true }); // online-only methods are not offered for clinic visits
     const m = methods.find((x) => x.key === d.method);
     if (!m) fail(["instapay", "vodafone_cash", "international_transfer"].includes(d.method) ? "transfer_closed_now" : "invalid_method");
+    // (the per-period cap and the missed-receipt rule are checked inside createPatientHold, under the period lock)
     const manual = m!.channel === "manual";
     const kiosk = m!.key === "paymob_kiosk";
     const { cookies } = await import("next/headers");
@@ -139,10 +142,21 @@ export async function uploadPatientDocumentAction(form: FormData) {
       if (!b) fail("forbidden", 403);
     }
     await assertPatientCanUpload(v.user);
+    // a transfer receipt for a held place: needs the transaction reference, and must arrive inside the receipt window
+    let forHold = false;
+    const ref = String(form.get("transferRef") || "").trim().slice(0, 60);
+    if (bookingId && docType === "receipt") {
+      const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, bookingId));
+      if (b?.status === "awaiting_transfer" && !b.receiptAt) {
+        if (!b.holdExpiresAt || b.holdExpiresAt <= new Date()) fail("receipt_window_passed");
+        if (ref.length < 4) fail("reference_required");
+        forHold = true;
+      }
+    }
     const fileId = await storeUpload(Buffer.from(await (file as File).arrayBuffer()), v.user.id);
     if (bookingId && docType === "receipt") {
       const { receiptReceived } = await import("@/server/services/bookings");
-      await receiptReceived(v.user.id, bookingId).catch(() => {}); // keeps the place while Yara reviews
+      if (forHold) await receiptReceived(v.user.id, bookingId, ref); // under review: the place is kept until staff decide
       await notifyStaff(bookingId, "receipt_uploaded").catch(() => {});
     }
     const doc = await addDocument({ patientId, bookingId, fileId, docType, title: String(form.get("title") || "").slice(0, 120) || undefined, uploadedBy: v.user.id });

@@ -74,12 +74,13 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
               {b.passportDocId && (has("payments.view_receipts") || has("documents.view")) && <div className="mt-2"><DocViewerButton documentId={b.passportDocId} label={L(locale, "عرض جواز السفر", "View passport")} /></div>}
             </div>
           )}
-          {b.status === "awaiting_transfer" && holdActive(b) && <p className="mt-1 text-sm text-warn">{L(locale, "المهلة حتى", "Hold until")} {fmtDateTime(b.holdExpiresAt!, locale)}</p>}
+          {b.status === "awaiting_transfer" && b.receiptAt && <p className="mt-1 text-sm text-warn">{L(locale, "الإيصال قيد المراجعة منذ", "Receipt under review since")} {fmtDateTime(b.receiptAt, locale)}{b.transferRef && <> · {L(locale, "رقم العملية", "Reference")} <b dir="ltr">{b.transferRef}</b></>}</p>}
+          {b.status === "awaiting_transfer" && !b.receiptAt && holdActive(b) && <p className="mt-1 text-sm text-warn">{L(locale, "المهلة حتى", "Hold until")} {fmtDateTime(b.holdExpiresAt!, locale)}</p>}
         </Section>
 
         <Section title={L(locale, "الإجراءات", "Actions")}>
           <div className="flex flex-wrap gap-2">
-            {(b.status === "confirmed") && has("bookings.reschedule") && (!started || has("bookings.reschedule_past")) && <StaffReschedule bookingId={b.id} branches={branches} past={started} defaultBranch={br.id} />}
+            {(b.status === "confirmed" || b.status === "needs_resolution") && has("bookings.reschedule") && (!started || has("bookings.reschedule_past")) && <StaffReschedule bookingId={b.id} branches={branches} past={started} defaultBranch={br.id} />}
             {b.status === "confirmed" && started && has("bookings.reschedule") && (b.noShowAt
               ? <ActionButton action={setNoShowAction.bind(null, b.id, false)}>{L(locale, "إلغاء علامة «لم يحضر»", "Undo “did not come”")}</ActionButton>
               : <ActionButton action={setNoShowAction.bind(null, b.id, true)} confirmText={L(locale, "تسجيل أن المريض لم يحضر؟", "Mark that the patient did not come?")}>{L(locale, "لم يحضر", "Did not come")}</ActionButton>)}
@@ -87,7 +88,7 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
           </div>
           {started && !dayClosed && b.status === "confirmed" && <p className="mt-2 text-xs text-muted">{L(locale, "الموعد مرّ، لذلك لا يمكن إلغاؤه. لو المريض لم يحضر يمكنك تغيير موعده إلى يوم آخر وسيصله بريد بالموعد الجديد.", "This appointment has passed, so it cannot be cancelled. If the patient did not come, you can move it to another day and they will get an email with the new time.")}</p>}
           {(b.status === "awaiting_transfer" || (b.status === "expired" && b.holdKind === "transfer")) && has("bookings.confirm_transfer") && (
-            <div className="mt-3"><TransferActions bookingId={b.id} patientId={p.id} active={holdActive(b)} amount={b.price - b.amountPaid} receipts={has("payments.view_receipts") ? d.receipts.map((r) => r.id) : []} /></div>
+            <div className="mt-3"><TransferActions bookingId={b.id} patientId={p.id} active={holdActive(b)} amount={b.price - b.amountPaid} receipts={has("payments.view_receipts") ? d.receipts.map((r) => r.id) : []} online={b.source === "online"} underReview={!!b.receiptAt} transferRef={b.transferRef} /></div>
           )}
           {b.status === "confirmed" && cash.extra > 0 && has("payments.record_manual") && (
             <div className="mt-3"><p className="mb-1 text-sm font-semibold">{L(locale, `المريض دفع أكثر من سعر موعده الحالي بـ ${cash.extra} جنيه. سجّل إرجاع الباقي له إن أعطيته إياه.`, `The patient paid ${cash.extra} more than the current price. Record returning it once you hand it back.`)}</p><ReturnDifference bookingId={b.id} extra={cash.extra} /></div>

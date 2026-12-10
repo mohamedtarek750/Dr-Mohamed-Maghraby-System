@@ -7,13 +7,14 @@ import { useLocale } from "next-intl";
 import { CalendarX, CalendarPlus, Users, Pencil, Trash2, Plus } from "lucide-react";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, useSave, useDirty, useToast, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
+import { AffectedList, type AffectedBooking } from "./affected-list";
 import { L, cn } from "@/lib/l";
 
-type Tpl = { id: string; weekday: number; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; active: boolean };
+type Tpl = { id: string; weekday: number; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; active: boolean; validFrom?: string | null; validTo?: string | null };
 type Exc = { id: string; date: string; kind: string; startTime: string | null; endTime: string | null; capacityRegular: number | null; capacityUrgent: number | null; reason: string | null };
 const DAYS: [string, string][] = [["الأحد", "Sunday"], ["الإثنين", "Monday"], ["الثلاثاء", "Tuesday"], ["الأربعاء", "Wednesday"], ["الخميس", "Thursday"], ["الجمعة", "Friday"], ["السبت", "Saturday"]];
 const ORDER = [6, 0, 1, 2, 3, 4, 5];
-const ONLINE_START = "23:00", ONLINE_END = "23:59";
+const ONLINE_START = "20:30", ONLINE_END = "22:30";
 const dayName = (d: number, locale: string) => DAYS[d][locale === "en" ? 1 : 0];
 const dateLabel = (d: string, locale: string) => new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(d + "T12:00:00Z"));
 
@@ -57,6 +58,7 @@ function WeeklyClinic({ branchId, templates, urgentOffered }: { branchId: string
                     <div>
                       <p className="text-lg font-bold">{fmt12(t.startTime, locale)} – {fmt12(t.endTime, locale)}</p>
                       <p className="text-sm text-ink-soft">{L(locale, `${t.capacityRegular} كشف عادي`, `${t.capacityRegular} regular`)}{urgentOffered && L(locale, ` + ${t.capacityUrgent} مستعجل`, ` + ${t.capacityUrgent} urgent`)}</p>
+                      {(t.validFrom || t.validTo) && <p className="text-xs text-warn">{t.validFrom && L(locale, `ابتداءً من ${dateLabel(t.validFrom, locale)}`, `From ${dateLabel(t.validFrom, locale)}`)}{t.validFrom && t.validTo && " · "}{t.validTo && L(locale, `حتى ${dateLabel(t.validTo, locale)}`, `Until ${dateLabel(t.validTo, locale)}`)}</p>}
                     </div>
                     <div className="flex gap-2">
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEdit({ tpl: t, weekday: d })}><Pencil size={15} />{L(locale, "تعديل", "Edit")}</button>
@@ -77,42 +79,55 @@ function WeeklyClinic({ branchId, templates, urgentOffered }: { branchId: string
   );
 }
 
+type Choice = { effectiveFrom: string; count: number; dates: { date: string; startTime: string; endTime: string; count: number }[] };
+type Warn = { date: string; startTime: string; booked: number; capacity: number };
+const cairoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+
 function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branchId: string; weekday: number; tpl?: Tpl; urgentOffered: boolean; onClose: () => void }) {
   const locale = useLocale();
   const init = { startTime: tpl?.startTime ?? "13:00", endTime: tpl?.endTime ?? "15:00", capacityRegular: tpl?.capacityRegular ?? 13, capacityUrgent: tpl?.capacityUrgent ?? (urgentOffered ? 2 : 0) };
   const { v, setV, dirty } = useDirty(init);
   const router = useRouter(); const toast = useToast();
   const [pending, start] = useTransition();
-  const [ask, setAsk] = useState<{ count: number; bookings: { id: string; code: string; name: string; date: string }[] } | null>(null);
-  const [short, setShort] = useState<{ date: string; regular: number; urgent: number }[] | null>(null);
+  const today = cairoToday();
+  const [from, setFrom] = useState(today);
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const [blocked, setBlocked] = useState<AffectedBooking[] | null>(null);
+  const [warnings, setWarnings] = useState<Warn[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const err = useErr();
   const bad = v.endTime <= v.startTime;
-  const submit = (move: boolean) => start(async () => {
-    setError(null); setShort(null);
-    const r = tpl ? await S.updateTemplateAction(tpl.id, { ...v, active: true }, move) : await S.addTemplateAction({ branchId, weekday, ...v });
+  const submit = (bookedDates?: "apply" | "keep") => start(async () => {
+    setError(null); setBlocked(null);
+    const r = tpl ? await S.updateTemplateAction(tpl.id, { ...v, active: true }, { effectiveFrom: from, bookedDates }) : await S.addTemplateAction({ branchId, weekday, ...v });
     if (r.ok) {
-      const moved = (r.data as { moved?: number } | undefined)?.moved;
-      toast(moved ? L(locale, `تم تغيير الموعد ونقل ${moved} مريض، ووصلهم بريد بالموعد الجديد`, `Changed; ${moved} patients moved and emailed`) : L(locale, "تم الحفظ", "Saved"));
-      router.refresh(); onClose(); return;
+      const d = (r.data ?? {}) as { moved?: number; kept?: number; warnings?: Warn[] };
+      toast(d.moved ? L(locale, `تم الحفظ، ونُقل ${d.moved} مريض مع الفترة ووصلهم بريد بالموعد الجديد`, `Saved; ${d.moved} patients moved with the period and were emailed`)
+        : d.kept ? L(locale, `تم الحفظ، وبقيت ${d.kept} فترة محجوزة كما كانت`, `Saved; ${d.kept} booked dates left unchanged`) : L(locale, "تم الحفظ", "Saved"));
+      router.refresh();
+      if (d.warnings?.length) { setChoice(null); setWarnings(d.warnings); return; }
+      onClose(); return;
     }
     const d = (r as { details?: Record<string, unknown> }).details;
-    if (r.error === "affected_bookings" && d?.canMove) { setAsk({ count: Number(d.count), bookings: (d.bookings as { id: string; code: string; name: string; date: string }[]) }); return; }
-    if (r.error === "move_capacity_short") { setShort(d?.short as { date: string; regular: number; urgent: number }[]); return; }
+    if (r.error === "affected_bookings" && d?.needsChoice) { setChoice(d as unknown as Choice); return; }
+    if (r.error === "affected_bookings" && d?.bookings) { setChoice(null); setBlocked(d.bookings as AffectedBooking[]); return; }
     setError(r.error);
   });
+  const footer = warnings ? <button type="button" className="btn btn-primary w-full" onClick={onClose}>{L(locale, "تم", "Done")}</button>
+    : blocked ? <button type="button" className="btn btn-secondary w-full" onClick={() => setBlocked(null)}>{L(locale, "رجوع لتعديل الفترة", "Back to editing")}</button>
+    : choice ? (
+      <div className="space-y-2">
+        <button type="button" className="btn btn-primary w-full" disabled={pending} onClick={() => submit("apply")}>
+          {pending && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+          {L(locale, "طبّق التغيير على هذه الأيام أيضًا", "Apply the change to these dates too")}
+        </button>
+        <button type="button" className="btn btn-secondary w-full" disabled={pending} onClick={() => submit("keep")}>{L(locale, "اترك هذه الأيام كما هي", "Leave these dates unchanged")}</button>
+        <button type="button" className="btn btn-ghost w-full" onClick={() => setChoice(null)}>{L(locale, "رجوع لتعديل الفترة", "Back to editing")}</button>
+      </div>
+    ) : <SaveBar pending={pending} disabled={bad} onCancel={onClose} onSave={() => submit()} />;
   return (
-    <Sheet open title={`${tpl ? L(locale, "تعديل فترة", "Edit period") : L(locale, "إضافة فترة", "Add period")} — ${dayName(weekday, locale)}`} onClose={onClose} dirty={dirty}
-      footer={ask ? (
-        <div className="space-y-2">
-          <button type="button" className="btn btn-primary w-full" disabled={pending} onClick={() => submit(true)}>
-            {pending && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
-            {L(locale, `نعم، انقل الـ ${ask.count} مريض للموعد الجديد`, `Yes, move all ${ask.count} patients`)}
-          </button>
-          <button type="button" className="btn btn-secondary w-full" onClick={() => { setAsk(null); setShort(null); }}>{L(locale, "رجوع لتعديل الموعد", "Back to editing")}</button>
-        </div>
-      ) : <SaveBar pending={pending} disabled={bad} onCancel={onClose} onSave={() => submit(false)} />}>
-      {!ask && <>
+    <Sheet open title={`${tpl ? L(locale, "تعديل فترة", "Edit period") : L(locale, "إضافة فترة", "Add period")} — ${dayName(weekday, locale)}`} onClose={onClose} dirty={dirty} footer={footer}>
+      {!choice && !blocked && !warnings && <>
         <div className="grid grid-cols-2 gap-3">
           <TimeSelect label={L(locale, "تبدأ الساعة", "Starts at")} value={v.startTime} onChange={(x) => setV({ ...v, startTime: x })} />
           <TimeSelect label={L(locale, "تنتهي الساعة", "Ends at")} value={v.endTime} onChange={(x) => setV({ ...v, endTime: x })} />
@@ -120,26 +135,31 @@ function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branc
         {bad && <p className="text-sm font-semibold text-err">{L(locale, "وقت النهاية يجب أن يكون بعد وقت البداية.", "The end time must be after the start time.")}</p>}
         <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.capacityRegular} onChange={(x) => setV({ ...v, capacityRegular: x })} />
         {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.capacityUrgent} onChange={(x) => setV({ ...v, capacityUrgent: x })} />}
-        {tpl && <p className="text-xs text-muted">{L(locale, "يطبق التغيير على كل الأسابيع القادمة.", "Applies to all coming weeks.")}</p>}
+        {tpl && (
+          <div>
+            <span className="label">{L(locale, "يبدأ التغيير من أي تاريخ؟", "Effective from which date?")}</span>
+            <div className="mt-1"><DatePicker value={from} min={today} onChange={setFrom} label={L(locale, "يبدأ من", "Effective from")} /></div>
+            <p className="mt-1 text-xs text-muted">{L(locale, "الأيام قبل هذا التاريخ تبقى كما هي. لو فيه أيام بعده عليها حجوزات، سنعرضها عليك لتختار.", "Dates before this stay as they are. If later dates already have bookings, we list them so you can choose.")}</p>
+          </div>
+        )}
       </>}
-      {ask && (
+      {choice && (
         <div className="space-y-3">
           <div className="rounded-2xl border border-warn/30 bg-warn-soft p-4 text-warn">
-            <p className="font-bold">{L(locale, `يوجد ${ask.count} مريض محجوز في هذه الفترة`, `${ask.count} patients are booked in this period`)}</p>
-            <p className="mt-1 text-sm">{L(locale, `هل تريد نقلهم كلهم إلى الموعد الجديد (${fmt12(v.startTime, locale)} – ${fmt12(v.endTime, locale)}) في نفس أيامهم؟ سيصل لكل مريض بريد بالموعد الجديد، وتنبيه ليارا وجنى في النظام وعلى البريد.`, `Move all of them to the new time (${fmt12(v.startTime, locale)} – ${fmt12(v.endTime, locale)}) on the same days? Each patient gets an email, and Yara and Jana get an alert.`)}</p>
+            <p className="font-bold">{L(locale, `هذه الأيام عليها ${choice.count} حجز`, `These dates already have ${choice.count} bookings`)}</p>
+            <p className="mt-1 text-sm">{L(locale, "لو طبّقت التغيير: إن تغيّر الوقت ينتقل المرضى مع الفترة في نفس اليوم ويصلهم بريد، ويحق لكل منهم نقل الموعد مرة مجانًا أو إلغاؤه برد كامل حتى بداية الموعد. إن قلّت الأماكن عن المحجوز يبقى الجميع ويتوقف الحجز الجديد. وإن أوقفت الفترة يجب نقل كل حجز أو إلغاؤه أولًا.", "If you apply it: a new time moves the patients with the period on the same day and emails them; each may move once for free or cancel with a full refund until it starts. Fewer places than bookings keeps everyone and stops new bookings. Switching the period off needs every booking moved or cancelled first.")}</p>
           </div>
           <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
-            {ask.bookings.map((b) => <li key={b.id} className="flex justify-between gap-2 rounded-lg bg-paper px-3 py-2"><span>{b.name}</span><span className="text-muted">{dateLabel(b.date, locale)}</span></li>)}
+            {choice.dates.map((x) => <li key={x.date + x.startTime} className="flex justify-between gap-2 rounded-lg bg-paper px-3 py-2"><span>{dateLabel(x.date, locale)} · {fmt12(x.startTime, locale)}</span><span className="text-muted">{L(locale, `${x.count} حجز`, `${x.count} booked`)}</span></li>)}
           </ul>
         </div>
       )}
-      {short && (
-        <div className="rounded-2xl border border-err/30 bg-err-soft p-4 text-sm text-err">
-          <p className="font-bold">{L(locale, "الموعد الجديد لا يتسع لكل المرضى المحجوزين:", "The new time is too small for everyone booked:")}</p>
-          <ul className="mt-2 list-disc space-y-1 ps-5">
-            {short.map((x) => <li key={x.date}>{dateLabel(x.date, locale)}: {L(locale, `${x.regular + x.urgent} مريض زيادة`, `${x.regular + x.urgent} extra`)}{x.urgent > 0 && L(locale, ` (منهم ${x.urgent} مستعجل)`, ` (${x.urgent} urgent)`)}</li>)}
-          </ul>
-          <p className="mt-2">{L(locale, "انقل المرضى الزيادة لموعد آخر من صفحة الحجوزات أولًا، أو ارجع وزوّد عدد الأماكن.", "Move the extra patients to another time first, or go back and add places.")}</p>
+      {blocked && <AffectedList bookings={blocked} onRetry={() => submit("apply")} />}
+      {warnings && (
+        <div className="rounded-2xl border border-warn/30 bg-warn-soft p-4 text-sm text-warn">
+          <p className="font-bold">{L(locale, "تنبيه: عدد الأماكن أقل من المحجوز في هذه الأيام", "Warning: fewer places than bookings on these dates")}</p>
+          <ul className="mt-2 list-disc space-y-1 ps-5">{warnings.map((w) => <li key={w.date + w.startTime}>{dateLabel(w.date, locale)} · {fmt12(w.startTime, locale)}: {L(locale, `${w.booked} محجوز و${w.capacity} مكان`, `${w.booked} booked, ${w.capacity} places`)}</li>)}</ul>
+          <p className="mt-2">{L(locale, "كل المحجوزين باقون في أماكنهم، ولن يُقبل حجز جديد في هذه الفترات حتى يقل العدد.", "Everyone booked keeps their place; no new bookings are taken in these periods until the number drops.")}</p>
         </div>
       )}
       {error && <p className="text-sm font-semibold text-err">{err(error)}</p>}
@@ -202,7 +222,8 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
       <span><span className="block font-bold">{title}</span><span className="block text-sm text-muted">{hint}</span></span>
     </button>
   );
-  const describe = (e: Exc) => e.kind === "closed" ? L(locale, `مغلق${e.reason ? ` — ${e.reason}` : ""}`, `Closed${e.reason ? ` — ${e.reason}` : ""}`)
+  const describe = (e: Exc) => e.kind === "keep" ? L(locale, `فترة ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} تبقى كما كانت (عليها حجوزات وقت تعديل الفترة)`, `Period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} left as it was (it had bookings when the period was edited)`)
+    : e.kind === "closed" ? L(locale, `مغلق${e.reason ? ` — ${e.reason}` : ""}`, `Closed${e.reason ? ` — ${e.reason}` : ""}`)
     : e.kind === "extra" ? L(locale, `فترة إضافية ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`, `Extra period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`)
     : L(locale, `عدد أماكن مختلف لفترة ${fmt12(e.startTime!, locale)}: ${e.capacityRegular} عادي${urgentOffered ? ` + ${e.capacityUrgent} مستعجل` : ""}`, `Different places for ${fmt12(e.startTime!, locale)}: ${e.capacityRegular} regular${urgentOffered ? ` + ${e.capacityUrgent} urgent` : ""}`);
   return (
@@ -240,42 +261,17 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
 const tomorrow = () => new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
 
 function CloseDaySheet({ branchId, onClose }: { branchId: string; onClose: () => void }) {
-  const locale = useLocale(); const router = useRouter(); const toast = useToast(); const { v, setV, dirty } = useDirty({ date: "", reason: "" });
-  const [pending, start] = useTransition(); const [error, setError] = useState<string | null>(null); const err = useErr();
-  const [ask, setAsk] = useState<{ count: number; bookings: { id: string; code: string; name: string }[] } | null>(null);
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
-  const submit = (withBookings: boolean) => start(async () => {
-    setError(null);
-    const r = await S.closeDateAction({ branchId, ...v, withBookings });
-    if (r.ok) {
-      const n = (r.data as { affected?: number } | undefined)?.affected ?? 0;
-      toast(n ? L(locale, `تم إغلاق اليوم، ووصل ${n} مريض بريد لاختيار موعد بديل مجانًا`, `Day closed; ${n} patients were emailed to pick a new time`) : L(locale, "تم إغلاق اليوم", "Day closed"));
-      router.refresh(); onClose(); return;
-    }
-    const d = (r as { details?: Record<string, unknown> }).details;
-    if (r.error === "affected_bookings" && d?.canClose) { setAsk({ count: Number(d.count), bookings: d.bookings as { id: string; code: string; name: string }[] }); return; }
-    setError(r.error);
-  });
+  const locale = useLocale(); const { v, setV, dirty } = useDirty({ date: "", reason: "" });
+  const { save, pending, view } = useSave();
+  const today = cairoToday();
   return (
     <Sheet open title={L(locale, "إغلاق يوم", "Close a day")} onClose={onClose} dirty={dirty}
-      footer={ask ? (
-        <div className="space-y-2">
-          <button type="button" className="btn btn-primary w-full" disabled={pending} onClick={() => submit(true)}>{L(locale, `نعم، أغلق اليوم وأرسل للـ ${ask.count} مريض رابط اختيار موعد بديل`, `Yes, close and email the ${ask.count} patients`)}</button>
-          <button type="button" className="btn btn-secondary w-full" onClick={() => setAsk(null)}>{L(locale, "رجوع", "Back")}</button>
-        </div>
-      ) : <SaveBar pending={pending} disabled={!v.date} saveLabel={L(locale, "إغلاق اليوم", "Close the day")} onCancel={onClose} onSave={() => submit(false)} />}>
-      {ask ? (
-        <div className="space-y-2">
-          <p className="font-semibold">{L(locale, `في هذا اليوم ${ask.count} حجز:`, `${ask.count} bookings on this day:`)}</p>
-          <ul className="space-y-1 text-sm">{ask.bookings.map((b) => <li key={b.id} className="rounded-lg bg-paper p-2">{b.name} · <span dir="ltr">{b.code}</span></li>)}</ul>
-          <p className="text-sm text-muted">{L(locale, "سيصل كل مريض بريد فيه رابط يختار منه موعدًا بديلًا مجانًا أو يسترد المبلغ كاملًا، وسيظهر تنبيه ليارا وجنى. الحجوزات غير المدفوعة تُلغى.", "Each patient gets an email to pick a new time for free or get a full refund, and Yara and Jana get an alert. Unpaid holds are cancelled.")}</p>
-        </div>
-      ) : <>
-        <div><span className="label">{L(locale, "اليوم", "Day")}</span><div className="mt-1"><DatePicker value={v.date || today} min={today} onChange={(d) => setV({ ...v, date: d })} label={L(locale, "اليوم", "Day")} /></div></div>
-        <label className="block"><span className="label">{L(locale, "السبب (اختياري)", "Reason (optional)")}</span><input className="input mt-1" placeholder={L(locale, "مثلًا: سفر الدكتور", "e.g. doctor travelling")} value={v.reason} onChange={(e) => setV({ ...v, reason: e.target.value })} /></label>
-        {v.date && <p className="text-sm">{L(locale, "اليوم المختار:", "Selected:")} <b dir="ltr">{v.date}</b></p>}
-      </>}
-      {error && <Alert>{err(error)}</Alert>}
+      footer={<SaveBar pending={pending} disabled={!v.date} saveLabel={L(locale, "إغلاق اليوم", "Close the day")} onCancel={onClose} onSave={() => save(() => S.closeDateAction({ branchId, ...v }), onClose, L(locale, "تم إغلاق اليوم", "Day closed"))} />}>
+      <div><span className="label">{L(locale, "اليوم", "Day")}</span><div className="mt-1"><DatePicker value={v.date || today} min={today} onChange={(d) => setV({ ...v, date: d })} label={L(locale, "اليوم", "Day")} /></div></div>
+      <label className="block"><span className="label">{L(locale, "السبب (اختياري)", "Reason (optional)")}</span><input className="input mt-1" placeholder={L(locale, "مثلًا: سفر الدكتور", "e.g. doctor travelling")} value={v.reason} onChange={(e) => setV({ ...v, reason: e.target.value })} /></label>
+      {v.date && <p className="text-sm">{L(locale, "اليوم المختار:", "Selected:")} <b dir="ltr">{v.date}</b></p>}
+      <p className="text-xs text-muted">{L(locale, "لو في هذا اليوم حجوزات لن يُغلق: ستظهر لك القائمة لتنقل كل حجز أو تلغيه برد كامل، ثم تغلق اليوم.", "If the day has bookings it is not closed: you get the list to move or cancel each with a full refund, then close the day.")}</p>
+      {view}
     </Sheet>
   );
 }

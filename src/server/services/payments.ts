@@ -12,12 +12,18 @@ import { audit } from "../lib/audit";
 export type Method = typeof schema.paymentMethods.$inferSelect;
 
 /** Methods shown to patients: switched on, and (for the real gateway) with an integration ID configured. */
-export async function availableMethods(opts: { online: boolean; atCheckout?: boolean }) {
+export async function availableMethods(opts: { online: boolean; atCheckout?: boolean; sessionId?: string | null; accountId?: string | null }) {
   const all = await db.select().from(schema.paymentMethods).where(eq(schema.paymentMethods.enabled, true)).orderBy(asc(schema.paymentMethods.sort));
   const live = env.paymentProvider() === "paymob";
   // manual transfers are only accepted during the booking staff shift; outside it the gateway confirms automatically
   const tr = opts.atCheckout ? await getSetting("transfer") : null;
-  const transferOpen = !tr || insideWindow(new Date(), tr.windowOpen, tr.windowClose);
+  let transferOpen = !tr || insideWindow(new Date(), tr.windowOpen, tr.windowClose);
+  // the period already has its share of transfers waiting, or this account missed too many receipt windows:
+  // manual transfer is not offered (online payment stays available)
+  if (transferOpen && opts.atCheckout && (opts.sessionId || opts.accountId)) {
+    const { transferBlock } = await import("./bookings");
+    if (await transferBlock(db, { sessionId: opts.sessionId, accountId: opts.accountId })) transferOpen = false;
+  }
   return all.filter((m) => {
     if (m.onlineOnly && !opts.online) return false;
     if (m.channel === "manual" && !transferOpen) return false;

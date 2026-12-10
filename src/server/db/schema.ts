@@ -52,6 +52,8 @@ export const users = pgTable("users", {
   failedLogins: integer("failed_logins").notNull().default(0),
   lockedUntil: ts("locked_until"),
   blocked: boolean("blocked").notNull().default(false),
+  /** manual-transfer strikes are counted from this moment (set when staff re-allow transfers for the account) */
+  transferResetAt: timestamp("transfer_reset_at", { withTimezone: true }),
   consentAt: ts("consent_at"),
   consentVersion: text("consent_version"),
   deletionRequestedAt: ts("deletion_requested_at"),
@@ -150,6 +152,9 @@ export const scheduleTemplates = pgTable("schedule_templates", {
   capacityUrgent: integer("capacity_urgent").notNull(),
   defaultMeetingLink: text("default_meeting_link"),
   active: boolean("active").notNull().default(true),
+  /** an edit "effective from" a date splits a weekly period: the old row ends the day before, the new one starts that day */
+  validFrom: date("valid_from"),
+  validTo: date("valid_to"),
   createdAt: createdAt(),
 });
 
@@ -157,7 +162,9 @@ export const scheduleExceptions = pgTable("schedule_exceptions", {
   id: id(),
   branchId: uuid("branch_id").notNull().references(() => branches.id, { onDelete: "cascade" }),
   date: date("date").notNull(),
-  kind: text("kind").notNull(), // closed | extra
+  kind: text("kind").notNull(), // closed | extra | capacity | keep
+  /** kind "keep": on this date the weekly period `templateId` is left as it was (start/end/places below) */
+  templateId: uuid("template_id"),
   startTime: text("start_time"),
   endTime: text("end_time"),
   capacityRegular: integer("capacity_regular"),
@@ -226,6 +233,13 @@ export const bookings = pgTable("bookings", {
   pendingPrice: integer("pending_price"),
   cancelReason: text("cancel_reason"),
   cancelledBy: text("cancelled_by"), // patient | staff | clinic
+  /** the clinic changed this period's time: one free move or a full-refund cancel by the patient, until this moment */
+  freeChangeUntil: ts("free_change_until"),
+  /** manual transfer: the patient must send the receipt and the transaction reference by this moment */
+  receiptDueAt: ts("receipt_due_at"),
+  /** when the patient sent the receipt and the transaction reference */
+  receiptAt: ts("receipt_at"),
+  transferRef: text("transfer_ref"),
   consents: jsonb("consents").$type<Record<string, string>>(),
   createdBy: uuid("created_by").references(() => users.id),
   confirmedAt: ts("confirmed_at"),
@@ -383,6 +397,19 @@ export const staffAlerts = pgTable("staff_alerts", {
   resolvedAt: ts("resolved_at"),
   createdAt: createdAt(),
 });
+
+/** "Must inform": a booking a schedule change touched, kept on the calls screen until someone says the patient knows. */
+export const scheduleNotices = pgTable("schedule_notices", {
+  id: id(),
+  bookingId: uuid("booking_id").notNull().references(() => bookings.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(), // time_changed | moved | cancelled
+  before: jsonb("before").$type<NoticeSlot>().notNull(),
+  after: jsonb("after").$type<NoticeSlot | null>(),
+  informedAt: ts("informed_at"),
+  informedBy: uuid("informed_by"),
+  createdAt: createdAt(),
+}, (t) => [index("schedule_notices_booking_idx").on(t.bookingId), index("schedule_notices_open_idx").on(t.informedAt)]);
+export type NoticeSlot = { date: string; startTime: string; endTime: string; branchAr: string; branchEn: string };
 
 /* ---------------- Expenses & payroll ---------------- */
 export const employees = pgTable("employees", {

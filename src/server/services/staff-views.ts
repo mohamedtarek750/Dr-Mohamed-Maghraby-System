@@ -41,7 +41,8 @@ export async function transferQueue() {
     .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
     .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
     .where(or(eq(schema.bookings.status, "awaiting_transfer"), and(eq(schema.bookings.status, "expired"), eq(schema.bookings.holdKind, "transfer"), gte(schema.sessions.startsAt, new Date()))))
-    .orderBy(asc(schema.bookings.holdExpiresAt));
+    // receipts under review first (oldest first), then holds by how soon they end
+    .orderBy(sql`${schema.bookings.receiptAt} is null`, sql`coalesce(${schema.bookings.receiptAt}, ${schema.bookings.holdExpiresAt})`);
 }
 
 export async function callList(date: string) {

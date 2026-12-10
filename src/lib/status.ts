@@ -1,6 +1,7 @@
 export const STATUS: Record<string, [string, string, string]> = {
   pending_payment: ["في انتظار الدفع", "Waiting for payment", "bg-warn-soft text-warn"],
   awaiting_transfer: ["في انتظار التحويل", "Waiting for transfer", "bg-warn-soft text-warn"],
+  under_review: ["التحويل قيد المراجعة", "Transfer under review", "bg-warn-soft text-warn"],
   confirmed: ["مؤكد", "Confirmed", "bg-ok-soft text-ok"],
   completed: ["تم", "Completed", "bg-paper text-ink-soft"],
   no_show: ["لم يحضر", "Did not come", "bg-warn-soft text-warn"],

@@ -2,7 +2,8 @@ import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { transferQueue } from "@/server/services/staff-views";
-import { holdActive } from "@/server/services/bookings";
+import { holdActive, overdueReviews } from "@/server/services/bookings";
+import { getSetting } from "@/server/services/settings";
 import { db, schema } from "@/server/db";
 import { inArray, and, eq } from "drizzle-orm";
 import { fmtShortDate, fmtTime12 } from "@/server/lib/time";
@@ -17,11 +18,14 @@ export default async function Transfers({ params, searchParams }: { params: Prom
   const { q } = await searchParams;
   let rows = await transferQueue();
   if (q) rows = rows.filter((r) => r.b.code.includes(q.toUpperCase().trim()) || r.p.phone.includes(q.trim()));
+  const overdue = new Set((await overdueReviews()).map((r) => r.id));
+  const tr = await getSetting("transfer");
   const receipts = rows.length ? await db.select().from(schema.documents).where(and(inArray(schema.documents.bookingId, rows.map((r) => r.b.id)), eq(schema.documents.docType, "receipt"))) : [];
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold">{L(locale, "في انتظار التحويل", "Waiting for transfer")}</h1>
       <form className="flex gap-2"><input name="q" defaultValue={q} className="input" placeholder={L(locale, "ابحث برقم الحجز أو الهاتف", "Search by booking code or phone")} dir="ltr" /><button className="btn btn-secondary">{L(locale, "بحث", "Search")}</button></form>
+      {overdue.size > 0 && <p className="rounded-2xl border border-err/30 bg-err-soft p-3 text-sm font-semibold text-err">{L(locale, `${overdue.size} إيصال قيد المراجعة منذ أكثر من ${tr.reviewAlertMin} دقيقة من مواعيد التواصل. راجعها الآن.`, `${overdue.size} receipt(s) under review for more than ${tr.reviewAlertMin} minutes of contact hours. Review them now.`)}</p>}
       {!rows.length && <p className="text-muted">{L(locale, "لا توجد حجوزات تنتظر التحويل.", "No bookings are waiting for a transfer.")}</p>}
       <div className="grid gap-3">
         {rows.map(({ b, s, br, p }) => {
@@ -37,8 +41,10 @@ export default async function Transfers({ params, searchParams }: { params: Prom
                 </div>
                 <p className="text-xl font-bold">{money(b.price - b.amountPaid, locale)}</p>
               </div>
-              {active ? <Countdown until={b.holdExpiresAt!.toISOString()} /> : <p className="chip bg-line text-ink-soft">{L(locale, "انتهت المهلة", "Hold expired")}</p>}
-              <TransferActions bookingId={b.id} patientId={p.id} active={active} amount={b.price - b.amountPaid}
+              {b.status === "awaiting_transfer" && b.receiptAt
+                ? <p className={`chip ${overdue.has(b.id) ? "bg-err-soft text-err" : "bg-warn-soft text-warn"}`}>{L(locale, "الإيصال قيد المراجعة — المكان محجوز حتى تقرر", "Receipt under review — the place is held until you decide")}{overdue.has(b.id) && ` · ${L(locale, "متأخر", "overdue")}`}</p>
+                : active ? <Countdown until={b.holdExpiresAt!.toISOString()} /> : <p className="chip bg-line text-ink-soft">{L(locale, "انتهت المهلة", "Hold expired")}</p>}
+              <TransferActions bookingId={b.id} patientId={p.id} active={active} amount={b.price - b.amountPaid} online={b.source === "online"} underReview={!!b.receiptAt} transferRef={b.transferRef}
                 receipts={v.perms.has("payments.view_receipts") ? receipts.filter((r) => r.bookingId === b.id).map((r) => r.id) : []} />
             </div>
           );

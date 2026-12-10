@@ -5,6 +5,7 @@ import { X, Minus, Plus, CheckCircle2 } from "lucide-react";
 import { useRouter } from "@/i18n/navigation";
 import { Alert, useErr } from "../ui/form";
 import { L, cn } from "@/lib/l";
+import { AffectedList } from "./affected-list";
 
 type R = { ok: true; data?: unknown } | { ok: false; error: string; details?: Record<string, unknown> };
 
@@ -60,7 +61,9 @@ export function useSave() {
   const router = useRouter(); const toast = useToast(); const err = useErr(); const locale = useLocale();
   const [pending, start] = useTransition();
   const [error, setError] = useState<{ code: string; details?: Record<string, unknown> } | null>(null);
+  const last = useRef<{ fn: () => Promise<R>; onOk?: (d: unknown) => void; okMsg?: string } | null>(null);
   const save = (fn: () => Promise<R>, onOk?: (d: unknown) => void, okMsg?: string) => start(async () => {
+    last.current = { fn, onOk, okMsg };
     setError(null);
     const r = await fn();
     if (!r.ok) { setError({ code: r.error, details: r.details }); return; }
@@ -72,10 +75,10 @@ export function useSave() {
   const view = error ? (
     <Alert>
       <p>{err(error.code)}</p>
-      {list.length > 0 && <ul className="mt-2 space-y-1">{list.map((b) => <li key={b.id}><a className="underline" href={`${locale === "en" ? "/en" : ""}/dashboard/bookings/${b.id}`}>{b.code}</a> — {b.name} — {b.date}</li>)}</ul>}
     </Alert>
   ) : null;
-  return { save, pending, view, clear: () => setError(null) };
+  const affected = error && list.length > 0 ? <AffectedList bookings={list} onRetry={() => last.current && save(last.current.fn, last.current.onOk, last.current.okMsg)} /> : null;
+  return { save, pending, view: <>{view}{affected}</>, clear: () => setError(null) };
 }
 
 export function SaveBar({ onSave, onCancel, pending, disabled, saveLabel }: { onSave: () => void; onCancel: () => void; pending?: boolean; disabled?: boolean; saveLabel?: string }) {

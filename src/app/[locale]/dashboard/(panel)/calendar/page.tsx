@@ -32,6 +32,7 @@ export default async function Calendar({ params, searchParams }: { params: Promi
     .from(schema.bookings).where(and(eq(schema.bookings.status, "confirmed"), inArray(schema.bookings.sessionId, ids))).groupBy(schema.bookings.sessionId) : [];
   const seenBy = new Map(seenRows.map((r) => [r.session_id, r]));
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  const rest = await (await import("@/server/services/schedule-changes")).restLabels(start, end);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -51,6 +52,7 @@ export default async function Calendar({ params, searchParams }: { params: Promi
           return (
             <div key={d} className={`card min-h-24 p-2 ${d === today ? "border-crimson" : ""}`}>
               <p className="mb-2 text-xs font-bold">{fmtShortDate(d, locale)}</p>
+              {rest[d] && <p className="mb-2 rounded-lg bg-blush px-2 py-1 text-xs font-bold text-crimson">{rest[d] === "rest_week" ? L(locale, "أسبوع راحة", "Rest week") : L(locale, "يوم مغلق", "Closed day")}</p>}
               <div className="space-y-2">
                 {list.map((s) => (
                   <Link key={s.id} href={`/dashboard/bookings?session=${s.id}`} className="block rounded-lg border border-crimson/40 bg-white p-2 text-xs shadow-sm hover:border-crimson hover:bg-blush">

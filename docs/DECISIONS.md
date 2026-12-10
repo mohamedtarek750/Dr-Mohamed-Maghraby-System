@@ -36,16 +36,24 @@ Choices made during the build where the specification left room, or where a libr
 - Paymob integration uses the Unified Checkout / Intention API (`POST /v1/intention/`, redirect to `/unifiedcheckout/`), transaction-processed callback with SHA-512 HMAC over the documented field list, and the refund endpoint `POST /api/acceptance/void_refund/refund`. **The HMAC field order and endpoints were written from Paymob's documentation as known at build time and could not be checked against a live account.** Run the low-value live test in `docs/PAYMOB_SETUP.md` before launch.
 - Payment method list: cards (Visa, Mastercard, Meeza), mobile wallets (Vodafone Cash, Orange Cash, e& money, WE Pay — one integration), Apple Pay, Google Pay, valU, Sympl, Souhoola, Halan, Aman, Forsa, Contact, Premium, TRU, MOGO, bank installments, kiosk. Confirm availability on the clinic's Paymob account; each is hidden until its integration ID env var is set.
 
+## Rest weeks, schedule changes, transfer limits (December 2026)
+
+- **Rest weeks are date arithmetic, read at request time.** `restCycle` setting: on/off, working weeks, rest weeks, anchor Saturday, single-week moves and skips, separate closed dates, and a `past` list so a new anchor only changes dates from the day it is saved (`src/server/lib/rest-cycle.ts`). No background job.
+- **A rest day is indistinguishable from a full day for patients.** No real periods are generated on rest days; the public availability returns the weekday's usual periods with state `full` (or `closed` near the cutoff) and deterministic UUID-shaped ids. Holding, rescheduling into, or waiting-listing such a period answers like a full one (`period_full`). Error texts shipped to the browser never say rest, leave or vacation; the dashboard says «أسبوع راحة». The only way in is a one-off period (`schedule.manage_exceptions`).
+- **Changing a period with bookings:** a time change moves bookings with the period and gives each one free move or full-refund cancel until the period starts (`bookings.free_change_until`); removing a period or closing a date is refused with the list until each booking is moved or cancelled with a full refund; lowering capacity below bookings keeps them, stops new ones and warns; template edits take an effective-from date (`schedule_templates.valid_from/valid_to`) and booked dates can be left unchanged (exception kind `keep`). Every affected booking goes on the «يجب الإبلاغ» list (`schedule_notices`) until marked informed by someone with `bookings.set_call_status`.
+- **Manual transfer for patients' own bookings:** 20-minute receipt window (`receipt_due_at`); once the receipt and reference arrive the booking is under review and its hold is set to 9999-12-31 so every seat count keeps the place without special cases; the Owner is alerted after 120 contact-hour minutes; at most 3 transfer places per period (staff holds count too); 2 missed windows switch transfer off for the account (counted at read time since `users.transfer_reset_at`). Staff confirm with the reference and amount. Staff WhatsApp bookings are exempt.
+- **Online days:** Sunday and Tuesday 20:30–22:30 (one-time step `migration_online_days_v5` in the seed). Booked upcoming online periods on other days keep their bookings and take no new ones.
+
 ## Assumptions to confirm with the owner (also in the README)
 
 | Item | Default used |
 | --- | --- |
 | Regular visit price, Fifth Settlement | 2,500 EGP |
 | Mohandessin periods | 13:00–15:00 and 18:00–20:00, Sat–Tue |
-| Online consultation days / periods | Thu & Fri, 13:00–15:00 and 18:00–20:00 |
+| Online consultation days / periods | Sun & Tue, 20:30–22:30 (the doctor works Sat–Wed) |
 | Online capacity | 13 regular, no urgent |
 | Reschedule / cancel limits | 6 h, 24 h, 2 reschedules, 100 % refund |
-| Manual-transfer hold | 120 min inside contact hours |
+| Manual-transfer hold | Patients: 20 min to upload receipt + reference, then held while under review; staff WhatsApp bookings: 120 min inside contact hours |
 | Doctor's portrait, biography, qualifications | Placeholders (editable in Website content; portrait file `public/brand/doctor-portrait.jpg`) |
 | Mental-health helpline | Empty (Clinic settings → Contact) |
 | Cards issued outside Egypt | Not assumed — depends on the Paymob account |

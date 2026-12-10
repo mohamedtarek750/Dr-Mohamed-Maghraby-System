@@ -29,7 +29,7 @@ async function bookingPolicyText(locale: string) {
   const ar = `## الحجز
 - يمكن الحجز حتى ${p.bookingWindowDays} يومًا مقدمًا، ويُغلق الحجز الأونلاين قبل بداية الفترة بـ ${p.closeBeforeMin} دقيقة.
 - عند الدفع بالبطاقة أو المحفظة لا يُحجز المكان إلا بعد نجاح الدفع؛ وإذا اكتملت الفترة قبل إتمام دفعك يتواصل معك فريق العيادة لإرجاع المبلغ كاملًا. رابط الدفع صالح ${p.holdOnlineMin} دقيقة.
-- الدفع بتحويل إنستاباي أو فودافون كاش متاح من ${c.transfer.windowOpen} إلى ${c.transfer.windowClose}، ويُحجز مكانك ${p.holdTransferMin} دقيقة تُحسب داخل هذه الساعات فقط. خارجها يتاح الدفع الإلكتروني فقط.
+- الدفع بتحويل إنستاباي أو فودافون كاش متاح من ${c.transfer.windowOpen} إلى ${c.transfer.windowClose}، وعليك رفع صورة الإيصال ورقم العملية خلال ${c.transfer.receiptWindowMin} دقيقة للاحتفاظ بمكانك. بعد رفعهما يبقى مكانك محجوزًا حتى يراجع الفريق التحويل، وإن لم يصلا في المهلة يتحرر المكان. خارج هذه الساعات يتاح الدفع الإلكتروني فقط.
 - الكشف المستعجل متاح بعد اكتمال الكشف العادي، وحتى قبل الموعد بـ ${p.urgentReleaseHours} ساعة.
 - حجوزات الطوارئ لا تتم من الموقع، بل بالاتصال أو واتساب على ${c.contact.emergency}.
 - مسموح بحجز واحد غير مدفوع لكل مريض في نفس الوقت، وبحد أقصى ثلاثة حجوزات غير مدفوعة للحساب الواحد إذا كانت لأفراد مختلفين من الأسرة.
@@ -45,7 +45,7 @@ async function bookingPolicyText(locale: string) {
   const en = `## Booking
 - You can book up to ${p.bookingWindowDays} days ahead. Online booking closes ${p.closeBeforeMin} minutes before the period starts.
 - With card or wallet payment the place is booked only once the payment succeeds; if the period fills up before your payment completes, the clinic team contacts you to return the full amount. The payment link is valid for ${p.holdOnlineMin} minutes.
-- InstaPay / Vodafone Cash transfers are available from ${c.transfer.windowOpen} to ${c.transfer.windowClose}; your place is held for ${p.holdTransferMin} minutes counted only within those hours. Outside them, online payment only.
+- InstaPay / Vodafone Cash transfers are available from ${c.transfer.windowOpen} to ${c.transfer.windowClose}; upload your receipt and the transaction reference within ${c.transfer.receiptWindowMin} minutes to keep your seat. Once uploaded, your place stays held until the team checks the transfer; if they do not arrive in time, the place is released. Outside those hours, online payment only.
 - Urgent visits open once regular places are full, until ${p.urgentReleaseHours} hours before the appointment.
 - Emergency appointments are not booked on the site: call or WhatsApp ${c.contact.emergency}.
 - One unpaid booking per patient at a time, and at most three unpaid bookings per account when they are for different family members.

@@ -129,12 +129,13 @@ describe("round 4: receipt hold, closing a booked day, attendance", () => {
     const id = (h as { booking?: { id: string }; id?: string }).booking?.id ?? (h as { id: string }).id;
     await receiptReceived(null, id);
     const [b] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, id));
-    expect(b.holdExpiresAt!.getTime()).toBe(s.startsAt.getTime());
+    expect(b.receiptAt).not.toBeNull(); // under review: the place is held until staff decide, with no deadline
+    expect(b.holdExpiresAt!.getTime()).toBeGreaterThan(s.startsAt.getTime());
     await sweepExpiredHolds();
     const [still] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, id));
     expect(still.status).toBe("awaiting_transfer");
   });
-  it("closing a booked day asks first, then emails patients who can move for free", async () => {
+  it("closing a booked day is refused until each booking is moved, then goes through", async () => {
     const { closeDate, attendanceFor } = await import("@/server/services/admin");
     const owner = await staffActor("owner");
     const s = await makeSession("mohandessin", 100);
@@ -142,13 +143,11 @@ describe("round 4: receipt hold, closing a booked day, attendance", () => {
     const p = await makePatient();
     const b = await createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
     await expect(closeDate(owner, { branchId: s.branchId, date: s.date })).rejects.toThrow("affected_bookings");
-    const r = await closeDate(owner, { branchId: s.branchId, date: s.date, withBookings: true });
-    expect(r.affected).toBe(1);
-    const [cs] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, s.id));
-    expect(cs.status).toBe("cancelled");
-    // staff move the patient (patients contact the clinic to change a time)
-    const m = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: next.id, visitType: "regular" });
+    // staff move the patient to another period at no charge, then the day can be closed
+    const m = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: next.id, visitType: "regular", scheduleChange: true });
     expect(m.kind).toBe("moved");
+    const r = await closeDate(owner, { branchId: s.branchId, date: s.date });
+    expect(r.affected).toBe(0);
     expect(await attendanceFor(next.date)).toHaveLength(1);
   });
 });

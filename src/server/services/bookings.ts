@@ -11,7 +11,7 @@ export function insideWindow(at: Date, open: string, close: string) {
   return open <= close ? t >= open && t <= close : t >= open || t <= close;
 }
 import { getSetting, type OnlineRules } from "./settings";
-import { takenSeats, effectiveCapacity } from "./schedule";
+import { takenSeats, effectiveCapacity, closedForRest } from "./schedule";
 import { notifyBooking } from "./notify";
 
 export type Booking = typeof schema.bookings.$inferSelect;
@@ -23,9 +23,10 @@ export async function logEvent(tx: Tx, bookingId: string, type: string, from: st
 }
 
 /** Lock a session row and return it. */
-export async function lockSession(tx: Tx, sessionId: string) {
+export /** `missing`: what to answer for a period that does not exist (patients get the same answer as for a full one). */
+async function lockSession(tx: Tx, sessionId: string, missing: [string, number, Record<string, unknown>?] = ["session_not_found", 404]) {
   const rows = (await tx.execute(sql`select id from sessions where id = ${sessionId} for update`)) as unknown as { id: string }[];
-  if (!rows.length) fail("session_not_found", 404);
+  if (!rows.length) fail(missing[0], missing[1], missing[2]);
   const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
   return s;
 }
@@ -117,6 +118,48 @@ async function assertSeat(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: st
 /** Unpaid holds one account may keep at once when each is for a different family member. */
 export const FAMILY_HOLDS = 3;
 
+/**
+ * A transfer whose receipt and reference arrived in time is "under review": its place stays held until staff confirm
+ * or reject it and never runs out by itself. It is stored as a hold that ends in the far future, so every seat count
+ * (which counts transfer holds that have not ended) keeps holding the place without special cases.
+ */
+export const UNDER_REVIEW = new Date("9999-12-31T00:00:00Z");
+export const underReview = (b: Pick<Booking, "status" | "receiptAt">) => b.status === "awaiting_transfer" && !!b.receiptAt;
+
+/** Manual-transfer places taken in a period right now: waiting for the receipt, or under review. */
+export async function pendingTransfers(tx: Tx | typeof db, sessionId: string) {
+  const [r] = (await tx.execute(sql`select count(*)::int as n from bookings where session_id = ${sessionId} and status = 'awaiting_transfer' and hold_expires_at > now()`)) as unknown as { n: number }[];
+  return Number(r?.n ?? 0);
+}
+
+/**
+ * Missed receipt windows on an account (online transfers whose receipt and reference did not arrive in time),
+ * counted since staff last re-allowed transfers for it. Computed when read: nothing to keep in step.
+ */
+export async function transferStrikes(tx: Tx | typeof db, accountId: string) {
+  const [r] = (await tx.execute(sql`select count(*)::int as n from bookings b join users u on u.id = b.account_id
+    where b.account_id = ${accountId} and b.source = 'online' and b.hold_kind = 'transfer' and b.receipt_due_at is not null
+      and b.receipt_due_at <= now() and (b.receipt_at is null or b.receipt_at > b.receipt_due_at)
+      and b.status <> 'cancelled' and (u.transfer_reset_at is null or b.created_at > u.transfer_reset_at)`)) as unknown as { n: number }[];
+  return Number(r?.n ?? 0);
+}
+
+/** Why manual transfer is not offered to this patient for this period (null = it is offered). Online payment is unaffected. */
+export async function transferBlock(tx: Tx | typeof db, opts: { accountId?: string | null; sessionId?: string | null }): Promise<"transfer_period_cap" | "transfer_strikes" | null> {
+  const tr = await getSetting("transfer", tx);
+  if (opts.sessionId && tr.maxPendingPerPeriod >= 0 && (await pendingTransfers(tx, opts.sessionId)) >= tr.maxPendingPerPeriod) return "transfer_period_cap";
+  if (opts.accountId && tr.strikeLimit > 0 && (await transferStrikes(tx, opts.accountId)) >= tr.strikeLimit) return "transfer_strikes";
+  return null;
+}
+
+/** Staff (patients.edit) allow manual transfer again for an account that missed too many receipt windows. */
+export async function resetTransferStrikes(actor: { id: string; perms: Set<string> }, accountId: string) {
+  if (!actor.perms.has("patients.edit")) fail("forbidden", 403);
+  const [u] = await db.update(schema.users).set({ transferResetAt: new Date() }).where(and(eq(schema.users.id, accountId), eq(schema.users.kind, "patient"))).returning({ id: schema.users.id });
+  if (!u) fail("not_found", 404);
+  await audit(actor.id, "patient.transfer_strikes_reset", "user", accountId, {});
+}
+
 /* ------------------------------------------------------------------ */
 /* Patient: create a hold (payment step)                              */
 /* ------------------------------------------------------------------ */
@@ -163,7 +206,9 @@ export async function createPatientHold(input: {
       if (Number(byIp.n) >= 3) fail("too_many_holds", 429);
     }
 
-    const s = await lockSession(tx, input.sessionId);
+    const s = await lockSession(tx, input.sessionId, ["period_full", 409, { visitType: input.visitType }]);
+    // a rest day answers like a full period: patients never learn the reason
+    if (await closedForRest(tx, s)) fail("period_full", 409, { visitType: input.visitType });
     if (await sameDayBooking(tx, input.patientId, s.date)) fail("already_booked_that_day", 409);
     const [branch] = await tx.select().from(schema.branches).where(eq(schema.branches.id, s.branchId));
     if (s.status !== "open" || !branch.active) fail("period_closed");
@@ -177,6 +222,9 @@ export async function createPatientHold(input: {
     if (input.holdKind === "transfer") {
       const tr = await getSetting("transfer", tx);
       if (!insideWindow(new Date(), tr.windowOpen, tr.windowClose)) fail("transfer_closed_now");
+      // at most N transfer places per period at once; and none after too many missed receipt windows (online payment stays open)
+      const why = await transferBlock(tx, { accountId: input.accountId, sessionId: s.id });
+      if (why) fail(why, 409);
     }
     const now = new Date();
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
@@ -190,14 +238,15 @@ export async function createPatientHold(input: {
     await assertSeat(tx, s, input.visitType);
 
     let holdExpiresAt: Date;
-    if (input.holdKind === "transfer") { const tr = await getSetting("transfer", tx); holdExpiresAt = expiryWithinHours(now, policy.holdTransferMin, tr.windowOpen, tr.windowClose, closesAt); }
+    // transfer: a short window to send the receipt image and the transaction reference (then the place is held while staff review it)
+    if (input.holdKind === "transfer") { const tr = await getSetting("transfer", tx); holdExpiresAt = new Date(Math.min(now.getTime() + tr.receiptWindowMin * 60_000, closesAt.getTime())); }
     else if (input.holdKind === "kiosk" && input.kioskExpiry) holdExpiresAt = input.kioskExpiry < closesAt ? input.kioskExpiry : closesAt;
     else holdExpiresAt = new Date(Math.min(now.getTime() + policy.holdOnlineMin * 60_000, closesAt.getTime()));
 
     const status = input.holdKind === "transfer" ? "awaiting_transfer" : "pending_payment";
     const [b] = await tx.insert(schema.bookings).values({
       code: bookingCode(), sessionId: s.id, visitType: input.visitType, patientId: patient!.id, accountId: input.accountId,
-      status, holdExpiresAt, holdKind: input.holdKind, price, source: "online", deviceId: input.deviceId ?? null, holdIp: input.ip ?? null, isFollowUp: input.isFollowUp,
+      status, holdExpiresAt, holdKind: input.holdKind, price, source: "online", receiptDueAt: input.holdKind === "transfer" ? holdExpiresAt : null, deviceId: input.deviceId ?? null, holdIp: input.ip ?? null, isFollowUp: input.isFollowUp,
       consents: input.consents, createdBy: input.accountId,
       residenceCountry: branch.isOnline ? input.residenceCountry : null, nationality: branch.isOnline ? input.nationality : null, passportDocId: input.passportDocId ?? null,
     }).returning();
@@ -213,7 +262,8 @@ export function holdActive(b: Pick<Booking, "status" | "holdExpiresAt">, now = n
   return (b.status === "pending_payment" || b.status === "awaiting_transfer") && !!b.holdExpiresAt && b.holdExpiresAt > now;
 }
 /** Derived (not stored): confirmed bookings whose period has started are "completed". */
-export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt"> & { noShowAt?: Date | null; seenAt?: Date | null }, startsAt: Date, now = new Date()) {
+export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt"> & { noShowAt?: Date | null; seenAt?: Date | null; receiptAt?: Date | null }, startsAt: Date, now = new Date()) {
+  if (b.status === "awaiting_transfer" && b.receiptAt) return "under_review";
   if (b.status === "confirmed" && b.noShowAt) return "no_show";
   if (b.status === "confirmed" && b.seenAt) return "seen";
   if (b.status === "confirmed" && startsAt <= now) return "completed";
@@ -289,17 +339,24 @@ export async function confirmTransfer(actorId: string, bookingId: string, input:
     const b = await lockBooking(tx, bookingId);
     if (b.status !== "awaiting_transfer" && b.status !== "expired") fail("invalid_status");
     if (input.amount != null && (!Number.isInteger(input.amount) || input.amount <= 0)) fail("invalid_amount");
+    // patients' own transfers: staff type the transaction reference and the amount they see in the banking app
+    if (b.source === "online") {
+      if (!input.reference?.trim() || input.reference.trim().length < 4) fail("reference_required");
+      if (input.amount == null) fail("amount_required");
+    }
     const amount = input.amount ?? b.price - b.amountPaid;
     const [p] = await tx.insert(schema.payments).values({
       bookingId: b.id, provider: "manual", channel: "manual", method: input.method, amount, currency: b.currency, status: "succeeded",
       reference: input.reference, receiptFileId: input.receiptFileId ?? null, recordedBy: actorId, processedAt: new Date(),
     }).returning();
     const r = await confirmPaidBooking(tx, b.id, amount, actorId, p.id);
-    if (r === "needs_resolution") fail("period_full", 409);
+    // the hold had ended and the period is full: the money is recorded, a full refund is requested, and staff move the
+    // booking to another period at no charge (the refund request is then dropped) or send the refund
+    if (r === "needs_resolution") { await audit(actorId, "booking.transfer_confirmed_no_seat", "booking", b.id, { method: input.method }, tx); return r; }
     await audit(actorId, "booking.transfer_confirmed", "booking", b.id, { method: input.method }, tx);
     return r;
   });
-  await notifyBooking(bookingId, "confirmed");
+  if (res !== "needs_resolution") await notifyBooking(bookingId, "confirmed");
   return res;
 }
 
@@ -352,6 +409,8 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
     const s = await lockSession(tx, input.sessionId);
     const emergency = input.visitType === "emergency";
     if (emergency && s.status !== "emergency") fail("invalid_input");
+    // rest week: only a one-off period added for that day (schedule.manage_exceptions) takes bookings
+    if (await closedForRest(tx, s)) fail("rest_week", 409);
     // emergencies are agreed by phone and only recorded here: no place limit, and today's finished periods are allowed
     if (!emergency && s.status !== "open") fail("period_closed");
     if (!emergency && s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
@@ -403,20 +462,27 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
 /* ------------------------------------------------------------------ */
 export type RescheduleResult = { kind: "moved"; booking: Booking } | { kind: "needs_payment"; booking: Booking; difference: number };
 
-export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string; appointmentTime?: string; callByPhone?: boolean; residenceCountry?: string; nationality?: string }): Promise<RescheduleResult> {
+export async function rescheduleBooking(actor: { id: string; isPatient: boolean; perms: Set<string> }, bookingId: string, target: { sessionId: string; visitType: VisitType; reason?: string; appointmentTime?: string; callByPhone?: boolean; residenceCountry?: string; nationality?: string;
+  /** moved by staff because the clinic changed the schedule: the patient goes on the "Must inform" list */
+  scheduleChange?: boolean }): Promise<RescheduleResult> {
   const policy = await getSetting("policy");
   let fromDate = "", fromSession = "";
   const result = await db.transaction(async (tx): Promise<RescheduleResult> => {
     const b = await lockBooking(tx, bookingId);
-    if (actor.isPatient) fail("contact_clinic_to_reschedule", 403); // changes go through the clinic team
-    if (!actor.perms.has("bookings.reschedule")) fail("forbidden", 403);
-    if (b.status !== "confirmed") fail("invalid_status");
-    if (b.sessionId === target.sessionId && b.visitType === target.visitType) fail("same_slot");
+    // patients change bookings through the clinic team, except the one free move after the clinic changed the period's time
+    const free = actor.isPatient && b.accountId === actor.id && !!b.freeChangeUntil && b.freeChangeUntil > new Date();
+    if (actor.isPatient && !free) fail("contact_clinic_to_reschedule", 403);
+    if (!actor.isPatient && !actor.perms.has("bookings.reschedule")) fail("forbidden", 403);
+    const resolving = !actor.isPatient && b.status === "needs_resolution";
+    // a schedule change may also move a place that is still held (waiting for payment or for the transfer review)
+    const movingHold = !actor.isPatient && !!target.scheduleChange && holdActive(b);
+    if (b.status !== "confirmed" && !resolving && !movingHold) fail("invalid_status");
+    if (b.sessionId === target.sessionId && b.visitType === target.visitType && !resolving) fail("same_slot");
     const [cur] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
     const now = new Date();
     const started = cur.startsAt <= now;
     const clinicClosed = cur.status === "cancelled"; // the clinic closed that day: free move, no limits
-    if (actor.isPatient && !clinicClosed) {
+    if (actor.isPatient && !clinicClosed && !free) {
       if (started) fail("booking_locked");
       if (cur.startsAt.getTime() - policy.rescheduleCutoffHours * 3600_000 <= now.getTime()) fail("reschedule_cutoff_passed");
       if (b.rescheduleCount >= policy.maxReschedules) fail("reschedule_limit");
@@ -425,9 +491,12 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       if (!target.reason?.trim()) fail("reason_required");
     }
     // lock both sessions in a stable order to avoid deadlocks
-    for (const sid of [...new Set([b.sessionId, target.sessionId])].sort()) await lockSession(tx, sid);
+    for (const sid of [...new Set([b.sessionId, target.sessionId])].sort()) await lockSession(tx, sid, actor.isPatient ? ["period_full", 409, { visitType: target.visitType }] : undefined);
     const [tgt] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, target.sessionId));
     if (tgt.status !== "open") fail("period_closed");
+    if (await closedForRest(tx, tgt)) fail(actor.isPatient ? "period_full" : "rest_week", 409);
+    // the free move stays in the same clinic and visit type, so no price difference arises
+    if (free && (tgt.branchId !== cur.branchId || target.visitType !== b.visitType)) fail("invalid_input");
     if (tgt.endsAt <= now) fail("period_closed"); // never move into a period that is over
     if (actor.isPatient && tgt.date !== cur.date && (await sameDayBooking(tx, b.patientId, tgt.date, b.id))) fail("already_booked_that_day", 409);
     if (actor.isPatient && tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000 <= now.getTime()) fail("period_closed");
@@ -442,7 +511,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     const { full: overbooked } = await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
     const diff = targetPrice - b.amountPaid;
 
-    if (diff > 0 && actor.isPatient && !clinicClosed) {
+    if (diff > 0 && actor.isPatient && !clinicClosed && !free) {
       const exp = new Date(Math.min(now.getTime() + policy.holdOnlineMin * 60_000, tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000));
       const [u] = await tx.update(schema.bookings).set({ pendingSessionId: tgt.id, pendingVisitType: target.visitType, pendingHoldExpiresAt: exp, pendingPrice: targetPrice })
         .where(eq(schema.bookings.id, b.id)).returning();
@@ -451,14 +520,24 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     }
     const keepTime = !actor.isPatient && tb?.isOnline && target.appointmentTime ? { appointmentTime: target.appointmentTime, callByPhone: !!target.callByPhone } : { appointmentTime: null };
     const [u] = await tx.update(schema.bookings).set({
-      ...keepTime, overbooked, ...(tb?.isOnline ? { residenceCountry: residence, nationality } : {}), sessionId: tgt.id, visitType: target.visitType, price: targetPrice, rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed ? 1 : 0),
+      ...keepTime, overbooked, ...(tb?.isOnline ? { residenceCountry: residence, nationality } : {}), sessionId: tgt.id, visitType: target.visitType, price: free || target.scheduleChange || resolving ? b.price : targetPrice,
+      // a move forced by a schedule change costs the patient nothing
+      ...(resolving ? { status: "confirmed", confirmedAt: new Date() } : {}),
+      rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed && !free ? 1 : 0),
+      ...(free ? { freeChangeUntil: null } : {}),
       pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null, meetingLink: null, callStatus: "not_called", noShowAt: null,
     }).where(eq(schema.bookings.id, b.id)).returning();
-    await logEvent(tx, b.id, "rescheduled", b.status, b.status, actor.id, { from: b.sessionId, to: tgt.id, reason: target.reason, staffDifference: !actor.isPatient ? diff : undefined });
-    if (diff < 0 && policy.refundDifference && actor.isPatient) {
+    // a paid booking without a place, now moved to a free one: the refund opened for it is no longer needed
+    if (resolving) await tx.update(schema.refunds).set({ status: "rejected" }).where(and(eq(schema.refunds.bookingId, b.id), eq(schema.refunds.status, "requested"), inArray(schema.refunds.reason, ["paid_after_hold_expired_no_seat", "paid_late_same_day_booking"])));
+    await logEvent(tx, b.id, free ? "free_reschedule_after_schedule_change" : "rescheduled", b.status, resolving ? "confirmed" : b.status, actor.id, { from: b.sessionId, to: tgt.id, reason: target.reason, staffDifference: !actor.isPatient ? diff : undefined });
+    if (diff < 0 && policy.refundDifference && actor.isPatient && !free) {
       await tx.insert(schema.refunds).values({ bookingId: b.id, amount: -diff, reason: "reschedule_cheaper_difference" });
     }
     if (!actor.isPatient) await audit(actor.id, started ? "booking.reschedule_past" : "booking.rescheduled", "booking", b.id, { reason: target.reason, from: b.sessionId, to: tgt.id }, tx);
+    if (!actor.isPatient && target.scheduleChange) {
+      const { addNotice, slotOf } = await import("./schedule-changes");
+      await addNotice(tx, b.id, "moved", await slotOf(tx, cur.id), await slotOf(tx, tgt.id));
+    }
     fromDate = cur.date; fromSession = cur.id;
     return { kind: "moved", booking: u };
   });
@@ -521,17 +600,19 @@ export async function cancelByPatient(accountId: string, bookingId: string) {
       return { refund: 0 };
     }
     if (b.status !== "confirmed") fail("invalid_status");
-    fail("contact_clinic_to_cancel", 403); // paid bookings are cancelled by the clinic team, who return the money by hand
-    const clinicClosed = s.status === "cancelled";
-    if (!clinicClosed && s.startsAt.getTime() - policy.cancelCutoffHours * 3600_000 <= Date.now()) fail("cancel_cutoff_passed");
-    const refund = clinicClosed ? b.amountPaid : Math.floor((b.amountPaid * policy.refundPercent) / 100);
-    const to = refund > 0 ? "refund_pending" : "cancelled";
-    await tx.update(schema.bookings).set({ status: to, cancelledBy: "patient", pendingSessionId: null, pendingHoldExpiresAt: null }).where(eq(schema.bookings.id, b.id));
+    // paid bookings are cancelled by the clinic team, who return the money by hand — except after the clinic changed
+    // the period's time: then the patient may cancel with a full refund until the period starts, whatever the cutoffs
+    if (!b.freeChangeUntil || b.freeChangeUntil <= new Date() || s.startsAt <= new Date()) fail("contact_clinic_to_cancel", 403);
+    const t = await refundTotals(tx, b.id);
+    const refund = Math.max(0, b.amountPaid - t.sent - t.open);
+    const to = refund > 0 || t.open > 0 ? "refund_pending" : t.sent > 0 ? "refunded" : "cancelled";
+    await tx.update(schema.bookings).set({ status: to, cancelledBy: "patient", cancelReason: "schedule_changed", freeChangeUntil: null, pendingSessionId: null, pendingHoldExpiresAt: null }).where(eq(schema.bookings.id, b.id));
     if (refund > 0) {
       const [pay] = await tx.select().from(schema.payments).where(and(eq(schema.payments.bookingId, b.id), eq(schema.payments.status, "succeeded"))).orderBy(desc(schema.payments.createdAt)).limit(1);
-      await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: refund, reason: "patient_cancelled_in_time" });
+      await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: refund, reason: "schedule_changed_full_refund" });
+      await tx.insert(schema.staffAlerts).values({ kind: "free_cancel", bookingId: b.id, message: `ألغى المريض حجزه (${b.code}) بعد تغيير موعد الفترة — أرجعوا له ${refund} جنيه كاملة ثم سجّلوا الإرجاع من صفحة الحجز` });
     }
-    await logEvent(tx, b.id, "cancelled", b.status, to, accountId, { refund });
+    await logEvent(tx, b.id, "cancelled_after_schedule_change", b.status, to, accountId, { refund });
     return { refund };
   });
   await notifyBooking(bookingId, "cancelled", { amount: res.refund || undefined });
@@ -540,7 +621,8 @@ export async function cancelByPatient(accountId: string, bookingId: string) {
 }
 
 export type Returned = { amount: number; method: string; reference?: string };
-export async function cancelByStaff(actor: { id: string; perms: Set<string> }, bookingId: string, reason: string, byClinic = false, returned?: Returned) {
+export async function cancelByStaff(actor: { id: string; perms: Set<string> }, bookingId: string, reason: string, byClinic = false, returned?: Returned, opts: { scheduleChange?: boolean } = {}) {
+  if (opts.scheduleChange) byClinic = true; // a schedule change is the clinic's doing: always a full refund
   if (!actor.perms.has("bookings.cancel")) fail("forbidden", 403);
   if (!reason.trim()) fail("reason_required");
   if (returned && !actor.perms.has("payments.record_manual") && !actor.perms.has("payments.refund")) fail("forbidden", 403);
@@ -569,6 +651,10 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
       } else if (room - t.open > 0) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: room - t.open, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}` });
     }
     await logEvent(tx, b.id, byClinic ? "cancelled_by_clinic" : "cancelled_by_staff", b.status, to, actor.id, { reason, returned });
+    if (opts.scheduleChange && b.status === "confirmed") {
+      const { addNotice, slotOf } = await import("./schedule-changes");
+      await addNotice(tx, b.id, "cancelled", await slotOf(tx, b.sessionId), null);
+    }
     await audit(actor.id, "booking.cancelled", "booking", b.id, { reason, byClinic, returned }, tx);
   });
   if (sentAmount > 0) await notifyBooking(bookingId, "refund_sent", { amount: sentAmount });
@@ -697,20 +783,35 @@ export async function noShowCount(tx: Tx | typeof db, patientId: string) {
 }
 
 /**
- * The transfer screenshot arrived inside the hold window (uploaded by the patient, or Yara got it on WhatsApp):
- * the place stays held until Yara confirms or rejects (at most until the period starts).
+ * The receipt arrived inside the receipt window (uploaded by the patient with the transaction reference, or the
+ * booking staff got it on WhatsApp): the booking is "under review" and keeps its place until staff confirm or reject it.
  */
-export async function receiptReceived(actorId: string | null, bookingId: string) {
+export async function receiptReceived(actorId: string | null, bookingId: string, reference?: string) {
   return db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
     if (b.status !== "awaiting_transfer") fail("invalid_status");
+    if (b.receiptAt) return false; // already under review
     if (!b.holdExpiresAt || b.holdExpiresAt <= new Date()) fail("hold_expired");
-    const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
-    if (b.holdExpiresAt! >= s.startsAt) return false; // already frozen
-    await tx.update(schema.bookings).set({ holdExpiresAt: s.startsAt }).where(eq(schema.bookings.id, b.id));
-    await logEvent(tx, b.id, "receipt_received", b.status, b.status, actorId, { heldUntil: s.startsAt.toISOString() });
+    const byPatient = !!actorId && actorId === b.accountId;
+    const ref = reference?.trim() || null;
+    if (byPatient && (!ref || ref.length < 4)) fail("reference_required");
+    await tx.update(schema.bookings).set({ receiptAt: new Date(), transferRef: ref ?? b.transferRef, holdExpiresAt: UNDER_REVIEW }).where(eq(schema.bookings.id, b.id));
+    await logEvent(tx, b.id, "receipt_received", b.status, b.status, actorId, { byPatient, reference: ref });
     return true;
   });
+}
+
+/**
+ * Receipts under review for longer than `reviewAlertMin` minutes of contact hours: shown to the Owner in the dashboard.
+ */
+export async function overdueReviews(now = new Date()) {
+  const tr = await getSetting("transfer");
+  const contact = await getSetting("contact");
+  const rows = await db.select({ id: schema.bookings.id, code: schema.bookings.code, receiptAt: schema.bookings.receiptAt, name: schema.patientProfiles.fullName })
+    .from(schema.bookings).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .where(and(eq(schema.bookings.status, "awaiting_transfer"), sql`${schema.bookings.receiptAt} is not null`));
+  return rows.filter((r) => expiryWithinHours(r.receiptAt!, tr.reviewAlertMin, contact.open, contact.close) <= now)
+    .map((r) => ({ ...r, receiptAt: r.receiptAt!.toISOString() }));
 }
 
 /** Does this patient (same file or same phone) already hold or have a booking on that date? */
@@ -761,7 +862,8 @@ export async function returnDifference(actor: { id: string; perms: Set<string> }
 export async function onlineQuote(sessionId: string, residence: string, nationality: string) {
   return db.transaction(async (tx) => {
     const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
-    if (!s) fail("not_found", 404);
+    // an unknown period (e.g. one shown on a rest day) answers exactly like a full one
+    if (!s || (await closedForRest(tx, s))) return { available: false as const };
     const rules = await getSetting("onlineRules", tx);
     const tier = onlineTier(residence, nationality);
     for (const vt of onlinePlaces(rules, tier, s.startsAt)) {

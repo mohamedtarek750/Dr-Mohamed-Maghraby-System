@@ -12,7 +12,9 @@ export async function joinWaitlist(sessionId: string, emailRaw: string, userId: 
   await rateLimit(`waitlist:${ip}`, 20, 3600);
   const email = emailRaw.trim().toLowerCase();
   const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
-  if (!s || s.status !== "open" || s.startsAt <= new Date()) fail("period_closed");
+  // a period shown on a rest day has no row: accept quietly, exactly as for a full period (nothing will ever open there)
+  if (!s) return;
+  if (s.status !== "open" || s.startsAt <= new Date()) fail("period_closed");
   await db.insert(schema.waitlist).values({ sessionId, email, userId, residenceCountry: who?.residence ?? null, nationality: who?.nationality ?? null })
     .onConflictDoUpdate({ target: [schema.waitlist.sessionId, schema.waitlist.email], set: { notifiedAt: null, residenceCountry: who?.residence ?? null, nationality: who?.nationality ?? null } });
 }

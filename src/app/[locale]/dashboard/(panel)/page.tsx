@@ -4,6 +4,7 @@ import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { overview, attendanceFor } from "@/server/services/admin";
 import { getClinic } from "@/server/services/clinic";
+import { overdueReviews } from "@/server/services/bookings";
 import { addDays, cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
 import { Occ, Section, ActionButton } from "@/components/dash/kit";
 import { resolveAlertAction, setNoShowAction } from "@/app/actions/staff";
@@ -32,6 +33,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const isOwner = ALL_PERMISSIONS.every((p) => v.perms.has(p));
   const occ = v.perms.has("bookings.view_occupancy");
   const yesterday = addDays(cairoDate(), -1);
+  const lateReviews = isOwner ? await overdueReviews() : [];
   const att = !isOwner && v.perms.has("bookings.reschedule") ? await attendanceFor(yesterday) : [];
   const byDay = new Map<string, typeof o.sessions>();
   for (const s of o.sessions) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
@@ -61,6 +63,11 @@ export default async function Overview({ params, searchParams }: { params: Promi
           <Tile href="/dashboard/profit" icon={<TrendingUp size={26} />} title={L(locale, "الأرباح", "Profit")} hint={L(locale, "الإيراد والمصروفات والربح شهريًا", "Monthly revenue, expenses and profit")} />
           <Tile href="/dashboard/followup" icon={<UserRoundSearch size={26} />} title={L(locale, "مرضى لم يعودوا", "Patients to follow up")} hint={L(locale, "جاؤوا مرة واحدة أو غابوا أكثر من 3 شهور", "Came once or away more than 3 months")} />
         </div>
+      )}
+      {lateReviews.length > 0 && (
+        <Link href="/dashboard/transfers" className="flex items-center justify-between rounded-2xl border border-err/30 bg-err-soft p-4 font-semibold text-err">
+          <span>{L(locale, `${lateReviews.length} إيصال تحويل لم يُراجَع منذ أكثر من ${c.transfer.reviewAlertMin} دقيقة من مواعيد التواصل`, `${lateReviews.length} transfer receipt(s) unreviewed for more than ${c.transfer.reviewAlertMin} minutes of contact hours`)}</span><span>←</span>
+        </Link>
       )}
       {isOwner && o.refundsPending > 0 && (
         <Link href="/dashboard/refunds" className="flex items-center justify-between rounded-2xl border border-warn/30 bg-warn-soft p-4 font-semibold text-warn">

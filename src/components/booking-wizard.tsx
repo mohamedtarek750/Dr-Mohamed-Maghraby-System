@@ -17,7 +17,9 @@ export type WizardBranch = {
   id: string; slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; isOnline: boolean;
   prices: { regular: number; urgent: number; urgentOffered: boolean }; daysText: string;
 };
-export type WizardPolicy = { rescheduleCutoffHours: number; maxReschedules: number; cancelCutoffHours: number; refundPercent: number; holdOnlineMin: number; holdTransferMin: number; whatsapp?: string };
+export type WizardPolicy = { rescheduleCutoffHours: number; maxReschedules: number; cancelCutoffHours: number; refundPercent: number; holdOnlineMin: number; holdTransferMin: number; receiptWindowMin?: number; whatsapp?: string };
+/** One label for every day or period a patient cannot book, whatever the reason (fully booked or the clinic is closed). */
+import { UNAVAILABLE, dayLook, periodLook } from "@/lib/availability-look";
 type Period = { id: string; startTime: string; endTime: string; startsAt: string; state: "available" | "urgent_only" | "full" | "closed" };
 type Days = Record<string, { state: "available" | "full" | "none"; periods: Period[] }>;
 type Profile = { id: string; fullName: string; age: number | null; phone: string };
@@ -99,7 +101,12 @@ export function BookingWizard({ branches, policy, initialBranch, again }: { bran
   }, [branchId, onlineBranch, whoReady, residence.country, residence.nationality]);
   const refreshAccount = () => wizardStateAction().then((r) => { if (r.ok) setAccount(r.data as typeof account); });
   useEffect(() => { refreshAccount(); }, []);
-  useEffect(() => { if (branchId && step === "payment" && !methods) paymentOptionsAction(branchId).then((r) => r.ok && setMethods(r.data as Method[])); }, [branchId, step, methods]);
+  // per period: manual transfer is hidden when the period already has its share of transfers waiting
+  const [methodsFor, setMethodsFor] = useState<string | null>(null);
+  useEffect(() => {
+    const key = `${branchId}:${period?.id ?? ""}`;
+    if (branchId && step === "payment" && (!methods || methodsFor !== key)) paymentOptionsAction(branchId, period?.id).then((r) => { if (r.ok) { setMethods(r.data as Method[]); setMethodsFor(key); } });
+  }, [branchId, step, methods, methodsFor, period?.id]);
 
   const idx = STEPS.indexOf(step);
   const go = (s: Step) => { setError(null); setStep(s); window.scrollTo({ top: 0, behavior: "smooth" }); };
@@ -162,14 +169,13 @@ export function BookingWizard({ branches, policy, initialBranch, again }: { bran
               <>
                 <div className="mb-3 flex flex-wrap gap-3 text-xs text-ink-soft">
                   <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-ok-soft ring-1 ring-ok/40" />{L(locale, "متاح", "Available")}</span>
-                  <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-line" />{L(locale, "مكتمل", "Full")}</span>
+                  <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-line" />{L(locale, UNAVAILABLE[0], UNAVAILABLE[1])}</span>
                   <span className="flex items-center gap-1"><span className="h-3 w-3 rounded border border-dashed border-line" />{L(locale, "لا توجد عيادة", "No clinic")}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                   {Object.entries(days).filter(([, d]) => d.state !== "none").map(([d, info]) => {
-                    const full = info.state === "full" || info.periods.every((p) => p.state === "closed" || p.state === "full");
                     // a full day (not yet closed) still opens, to join its waiting list
-                    const waitable = full && info.periods.some((p) => p.state === "full");
+                    const { full, waitable } = dayLook(info);
                     return (
                       <motion.button key={d} type="button" whileTap={{ scale: 0.96 }} disabled={full && !waitable} aria-disabled={full && !waitable}
                         onClick={() => {
@@ -182,12 +188,12 @@ export function BookingWizard({ branches, policy, initialBranch, again }: { bran
                         <span className="block text-xs">{dayLabel(d, locale, { weekday: "long" })}</span>
                         <span className="block text-lg font-bold">{dayLabel(d, locale, { day: "numeric" })}</span>
                         <span className="block text-xs">{dayLabel(d, locale, { month: "short" })}</span>
-                        <span className="sr-only">{full ? L(locale, "مكتمل", "Full") : L(locale, "متاح", "Available")}</span>
+                        <span className="sr-only">{full ? L(locale, UNAVAILABLE[0], UNAVAILABLE[1]) : L(locale, "متاح", "Available")}</span>
                       </motion.button>
                     );
                   })}
                 </div>
-                {Object.values(days).some((d) => d.state === "full") && <p className="mt-3 text-xs text-muted">{L(locale, "اضغط على يوم مكتمل لتنضم لقائمة الانتظار، ونراسلك لو فرغ مكان.", "Tap a full day to join its waiting list; we will email you if a place opens up.")}</p>}
+                {Object.values(days).some((d) => d.state === "full") && <p className="mt-3 text-xs text-muted">{L(locale, "اضغط على يوم غير متاح لتنضم لقائمة الانتظار، ونراسلك لو فرغ مكان.", "Tap an unavailable day to join its waiting list; we will email you if a place opens up.")}</p>}
                 {Object.values(days).every((d) => d.state === "none") && <Alert kind="info">{L(locale, "لا توجد مواعيد متاحة حاليًا لهذا الفرع.", "No periods are open for this clinic right now.")}</Alert>}
               </>
             )}
@@ -199,8 +205,8 @@ export function BookingWizard({ branches, policy, initialBranch, again }: { bran
             {again && <Alert kind="info">{L(locale, "تحجز لشخص آخر في الموعد نفسه. لكل شخص حجز وملف واستمارة خاصة به، ويُدفع كل حجز على حدة.", "You are booking another person into the same time. Each person has their own booking, file and form, and each booking is paid on its own.")}</Alert>}
             <p className="text-ink-soft">{dayLabel(date, locale, { weekday: "long", day: "numeric", month: "long" })}</p>
             {days[date]?.periods.map((p) => {
-              const disabled = p.state === "full" || p.state === "closed";
-              const label = p.state === "available" ? L(locale, "متاح", "Available") : p.state === "urgent_only" ? (branch?.isOnline && date === new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()) ? L(locale, "متاح اليوم كمستعجل فقط", "Available today as urgent only") : L(locale, "الكشف العادي مكتمل — المستعجل متاح", "Regular full — urgent available")) : p.state === "closed" ? L(locale, "الحجز مغلق", "Booking closed") : L(locale, "مكتمل", "Full");
+              const { disabled } = periodLook(p);
+              const label = p.state === "available" ? L(locale, "متاح", "Available") : p.state === "urgent_only" ? (branch?.isOnline && date === new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date()) ? L(locale, "متاح اليوم كمستعجل فقط", "Available today as urgent only") : L(locale, "الكشف العادي مكتمل — المستعجل متاح", "Regular full — urgent available")) : p.state === "closed" ? L(locale, "الحجز مغلق", "Booking closed") : L(locale, UNAVAILABLE[0], UNAVAILABLE[1]);
               return (
                 <button key={p.id} type="button" disabled={disabled}
                   onClick={() => { setPeriod(p); if (p.state === "urgent_only") { setVisitType("urgent"); setFullHint(p); } else { setVisitType("regular"); setFullHint(null); } }}
@@ -291,12 +297,12 @@ export function BookingWizard({ branches, policy, initialBranch, again }: { bran
                   </label>
                 ))}
                 {!methods.some((m) => m.channel === "manual") && (
-                  <p className="rounded-xl bg-paper p-3 text-xs text-muted">{L(locale, "الدفع بتحويل إنستاباي أو فودافون كاش متاح من 12 ظهرًا حتى 12 منتصف الليل فقط. في هذا الوقت ادفع بالبطاقة أو المحفظة ويتأكد حجزك فورًا.", "InstaPay / Vodafone Cash transfers are available from 12 PM to 12 AM only. Right now, pay by card or wallet and your booking is confirmed instantly.")}</p>
+                  <p className="rounded-xl bg-paper p-3 text-xs text-muted">{L(locale, "الدفع بتحويل إنستاباي أو فودافون كاش غير متاح لهذا الحجز الآن (يُتاح من 12 ظهرًا حتى 12 منتصف الليل ما دامت له أماكن في الفترة). ادفع بالبطاقة أو المحفظة ويتأكد حجزك فورًا.", "InstaPay / Vodafone Cash transfer is not available for this booking right now (it is offered from 12 PM to 12 AM while the period has room for it). Pay by card or wallet and your booking is confirmed instantly.")}</p>
                 )}
                 {methods.some((m) => m.key === "instapay" || m.key === "vodafone_cash") && (
                   <label className={cn("card flex cursor-pointer items-center gap-3 p-4", method === "instapay" && "border-crimson ring-2 ring-crimson/20")}>
                     <input type="radio" name="pm" className="h-4 w-4 accent-[#a32035]" checked={method === "instapay"} onChange={() => setMethod("instapay")} />
-                    <span>{L(locale, "تحويل إنستاباي أو فودافون كاش", "InstaPay or Vodafone Cash transfer")}<span className="block text-xs text-muted">{L(locale, `يُحجز مكانك ${policy.holdTransferMin} دقيقة داخل مواعيد التواصل حتى نراجع التحويل.`, `Your place is held for ${policy.holdTransferMin} minutes within contact hours while we check the transfer.`)}</span></span>
+                    <span>{L(locale, "تحويل إنستاباي أو فودافون كاش", "InstaPay or Vodafone Cash transfer")}<span className="block text-xs font-semibold text-warn">{L(locale, `ارفع إيصال التحويل خلال ${policy.receiptWindowMin ?? 20} دقيقة للاحتفاظ بمكانك.`, `Upload your receipt within ${policy.receiptWindowMin ?? 20} minutes to keep your seat.`)}</span></span>
                   </label>
                 )}
                 {branch.isOnline && methods.filter((m) => m.key === "international_transfer").map((m) => (
@@ -576,7 +582,7 @@ function WaitlistBox({ periods, signedIn, who }: { periods: Period[]; signedIn: 
   if (done) return <Alert kind="ok">{L(locale, "تم. سنرسل لك بريدًا فور توفر مكان في هذه الفترة.", "Done. We will email you as soon as a place opens up in this period.")}</Alert>;
   return (
     <div className="card space-y-2 p-4">
-      <p className="font-semibold">{L(locale, "الفترة مكتملة؟ نبلغك لو توفر مكان", "Period full? We will tell you if a place opens up")}</p>
+      <p className="font-semibold">{L(locale, "الفترة غير متاحة؟ نبلغك لو توفر مكان", "Period unavailable? We will tell you if a place opens up")}</p>
       {periods.length > 1 && <select className="input" value={sid} onChange={(e) => setSid(e.target.value)}>{periods.map((p) => <option key={p.id} value={p.id}>{fmtT(p.startTime, locale)} – {fmtT(p.endTime, locale)}</option>)}</select>}
       {!signedIn ? (
         <a className="btn btn-secondary btn-sm" href={`${locale === "en" ? "/en" : ""}/account/login?next=${encodeURIComponent("/book")}`}>{L(locale, "سجّل الدخول لتنضم لقائمة الانتظار", "Sign in to join the waitlist")}</a>

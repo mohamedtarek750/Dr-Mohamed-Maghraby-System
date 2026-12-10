@@ -21,7 +21,7 @@ export async function GET() {
     return rows.map(({ b, s, br, p }) => ({
       id: b.id, code: b.code, status: displayStatus(b, s.startsAt), visitType: b.visitType, price: b.price, amountPaid: b.amountPaid,
       date: s.date, startTime: s.startTime, endTime: s.endTime, branch: { id: br.id, nameAr: br.nameAr, nameEn: br.nameEn }, patient: { id: p.id, name: p.fullName },
-      holdExpiresAt: b.holdExpiresAt,
+      holdExpiresAt: b.status === "awaiting_transfer" && b.receiptAt ? null : b.holdExpiresAt, // under review: no deadline
     }));
   });
 }
@@ -36,7 +36,7 @@ export async function POST(req: Request) {
     }).parse(await req.json());
     // same checks as the website: transfer only while transfers are accepted, and the same per-network limits
     const [s] = await db.select({ branchId: schema.sessions.branchId }).from(schema.sessions).where(eq(schema.sessions.id, d.sessionId));
-    if (!s) fail("not_found", 404);
+    if (!s) fail("period_full", 409); // unknown periods answer exactly like a full one
     const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s!.branchId));
     const methods = await availableMethods({ online: !!br?.isOnline, atCheckout: true });
     if (!methods.some((m) => (d.holdKind === "transfer" ? m.channel === "manual" : m.channel === "gateway"))) fail(d.holdKind === "transfer" ? "transfer_closed_now" : "invalid_method");

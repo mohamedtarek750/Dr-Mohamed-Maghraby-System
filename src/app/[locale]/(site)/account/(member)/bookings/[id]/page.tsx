@@ -15,7 +15,7 @@ import { STATUS } from "@/lib/status";
 import { L, money } from "@/lib/l";
 import { DrawnCheck } from "@/components/motion";
 import { Alert } from "@/components/ui/form";
-import { Countdown, WhatsAppButtons, ReceiptUpload, CancelBooking, PayDifference, PayAgain } from "@/components/account-client";
+import { Countdown, WhatsAppButtons, ReceiptUpload, CancelBooking, PayDifference, PayAgain, FreeChange } from "@/components/account-client";
 
 export default async function BookingPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ new?: string; paid?: string; form?: string }> }) {
   const { locale, id } = await params;
@@ -42,13 +42,14 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
     `السلام عليكم، أرغب في تأكيد حجز بالتحويل.`,
     `رقم الحجز: ${b.code}`, `اسم المريض: ${p.fullName}`, `السن: ${p.age ?? "-"}`, `الفرع: ${br.nameAr}`,
     `اليوم: ${fmtDate(s.date, "ar")}`, `الموعد: ${whenLabel("ar", br, s, b)}`,
-    `نوع الكشف: ${b.visitType === "urgent" ? "كشف مستعجل" : "كشف عادي"}`, `المبلغ: ${b.price - b.amountPaid} جنيه`, `مرفق صورة التحويل.`,
+    `نوع الكشف: ${b.visitType === "urgent" ? "كشف مستعجل" : "كشف عادي"}`, `المبلغ: ${b.price - b.amountPaid} جنيه`,
   ].join("\n");
   const link = b.meetingLink || s.meetingLink;
   const [vf] = await db.select({ status: schema.visitForms.status }).from(schema.visitForms).where(eq(schema.visitForms.bookingId, b.id));
   // another family member into the same clinic period, while it is still open for booking
   const bookAgain = !br.isOnline && s.status === "open" && (b.status === "confirmed" || (b.status === "awaiting_transfer" && holdActive(b)))
     && s.startsAt.getTime() - policy.closeBeforeMin * 60_000 > now.getTime();
+  const freeChange = b.status === "confirmed" && !!b.freeChangeUntil && b.freeChangeUntil > now && s.startsAt > now && b.visitType !== "emergency";
   const formOpen = ["confirmed", "awaiting_transfer", "pending_payment"].includes(b.status) && s.startsAt > now;
 
   return (
@@ -105,19 +106,28 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         </div>
       )}
 
-      {b.status === "awaiting_transfer" && holdActive(b) && (
+      {b.status === "awaiting_transfer" && b.receiptAt && (
+        <div className="card space-y-2 p-5">
+          <h2 className="text-lg font-bold">{L(locale, "وصل إيصالك وهو قيد المراجعة", "Your receipt arrived and is under review")}</h2>
+          <p className="text-sm text-ink-soft">{L(locale, "مكانك محجوز لك حتى يراجع فريق العيادة التحويل ويؤكده. سنرسل لك رسالة عند التأكيد.", "Your place is kept for you until the clinic team checks and confirms the transfer. We will message you when it is confirmed.")}</p>
+          {b.transferRef && <p className="text-sm">{L(locale, "رقم العملية:", "Transaction reference:")} <b dir="ltr">{b.transferRef}</b></p>}
+        </div>
+      )}
+
+      {b.status === "awaiting_transfer" && !b.receiptAt && holdActive(b) && (
         <div className="card space-y-4 p-5">
           <h2 className="text-lg font-bold">{L(locale, "أكمل التحويل لتأكيد الحجز", "Complete the transfer to confirm")}</h2>
+          {b.source === "online" && <Alert kind="warn">{L(locale, `ارفع إيصال التحويل خلال ${c.transfer.receiptWindowMin} دقيقة للاحتفاظ بمكانك.`, `Upload your receipt within ${c.transfer.receiptWindowMin} minutes to keep your seat.`)}</Alert>}
           <Countdown until={b.holdExpiresAt!.toISOString()} />
           <dl className="grid gap-2 text-sm">
             <div className="flex justify-between rounded-lg bg-paper p-3"><dt>{L(locale, "المبلغ", "Amount")}</dt><dd className="font-bold">{money(b.price - b.amountPaid, locale)}</dd></div>
             <div className="flex justify-between rounded-lg bg-paper p-3"><dt>{L(locale, "رقم التحويل (إنستاباي / فودافون كاش)", "Transfer number (InstaPay / Vodafone Cash)")}</dt><dd className="font-bold" dir="ltr">{c.transfer.number}</dd></div>
             <div className="flex justify-between rounded-lg bg-paper p-3"><dt>{L(locale, "اسم الحساب", "Account name")}</dt><dd className="font-bold">{c.transfer.accountName}</dd></div>
           </dl>
-          <p className="text-sm text-ink-soft">{L(locale, "بعد التحويل أرسل صورة التحويل على واتساب لهذا الرقم، أو ارفعها هنا:", "After transferring, send the screenshot on WhatsApp to this number, or upload it here:")}</p>
-          <WhatsAppButtons numbers={[c.transfer.whatsapp]} message={waMsg} />
+          <p className="text-sm text-ink-soft">{L(locale, "بعد التحويل ارفع صورة الإيصال واكتب رقم العملية هنا:", "After transferring, upload the receipt image and type the transaction reference here:")}</p>
           <ReceiptUpload bookingId={b.id} patientId={p.id} uploaded={receipts.length} />
-          {b.holdKind === "transfer" && <p className="text-xs text-muted">{L(locale, `المهلة تُحسب داخل مواعيد مراجعة التحويلات فقط (${c.transfer.windowOpen}–${c.transfer.windowClose}).`, `The hold only counts while transfers are reviewed (${c.transfer.windowOpen}–${c.transfer.windowClose}).`)}</p>}
+          <p className="text-xs text-muted">{L(locale, "لديك سؤال؟ راسلنا على واتساب:", "A question? Message us on WhatsApp:")}</p>
+          <WhatsAppButtons numbers={[c.transfer.whatsapp]} message={waMsg} />
         </div>
       )}
 
@@ -130,6 +140,14 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
       )}
 
       {pendingDiff > 0 && <PayDifference bookingId={b.id} amount={pendingDiff} methods={methods} until={b.pendingHoldExpiresAt!.toISOString()} />}
+
+      {freeChange && (
+        <div className="card space-y-3 border-crimson/30 bg-blush/40 p-5">
+          <h2 className="font-bold">{L(locale, "تغيّر موعد فترتك", "Your period's time changed")}</h2>
+          <p className="text-sm">{L(locale, "غيّرت العيادة موعد هذه الفترة. يمكنك حتى بدء الفترة نقل حجزك مرة واحدة مجانًا، أو إلغاؤه واسترداد المبلغ كاملًا. لا يُحتسب ذلك من مرات التغيير المسموح بها.", "The clinic changed this period's time. Until the period starts you may move your booking once for free, or cancel it with a full refund. This does not count toward your allowed changes.")}</p>
+          <FreeChange bookingId={b.id} branchId={br.id} visitType={b.visitType === "urgent" ? "urgent" : "regular"} who={b.residenceCountry && b.nationality ? { residence: b.residenceCountry, nationality: b.nationality } : undefined} paid={b.amountPaid} />
+        </div>
+      )}
 
       {b.status === "confirmed" && (s.startsAt > now || closedByClinic) && (
         <div className="card space-y-3 p-5">
