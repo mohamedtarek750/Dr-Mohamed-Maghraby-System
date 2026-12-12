@@ -162,8 +162,9 @@ export const scheduleExceptions = pgTable("schedule_exceptions", {
   id: id(),
   branchId: uuid("branch_id").notNull().references(() => branches.id, { onDelete: "cascade" }),
   date: date("date").notNull(),
-  kind: text("kind").notNull(), // closed | extra | capacity | keep
-  /** kind "keep": on this date the weekly period `templateId` is left as it was (start/end/places below) */
+  kind: text("kind").notNull(), // closed | extra | capacity | keep | removed
+  /** kind "keep": on this date the weekly period `templateId` is left as it was (start/end/places below);
+   *  kind "removed": on this date the weekly period `templateId` is not held (it was merged into another period) */
   templateId: uuid("template_id"),
   startTime: text("start_time"),
   endTime: text("end_time"),

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "@/i18n/navigation";
 import { useErr, Alert } from "../ui/form";
 import { useLocale } from "next-intl";
-import { CalendarX, CalendarPlus, Users, Pencil, Trash2, Plus } from "lucide-react";
+import { CalendarX, CalendarPlus, Users, Pencil, Trash2, Plus, Combine } from "lucide-react";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, useSave, useDirty, useToast, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
 import { AffectedList, type AffectedBooking } from "./affected-list";
@@ -214,7 +214,7 @@ function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[
 /* ---------- days different from usual ---------- */
 function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage }: { branchId: string; isOnline: boolean; urgentOffered: boolean; exceptions: Exc[]; canManage: boolean }) {
   const locale = useLocale();
-  const [open, setOpen] = useState<"close" | "extra" | "capacity" | null>(null);
+  const [open, setOpen] = useState<"close" | "extra" | "capacity" | "merge" | null>(null);
   const rm = useSave();
   const Big = ({ icon, title, hint, onClick }: { icon: React.ReactNode; title: string; hint: string; onClick: () => void }) => (
     <button type="button" onClick={onClick} className="flex items-start gap-3 rounded-2xl border border-line bg-white p-4 text-start hover:border-crimson">
@@ -224,6 +224,8 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
   );
   const describe = (e: Exc) => e.kind === "keep" ? L(locale, `فترة ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} تبقى كما كانت (عليها حجوزات وقت تعديل الفترة)`, `Period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} left as it was (it had bookings when the period was edited)`)
     : e.kind === "closed" ? L(locale, `مغلق${e.reason ? ` — ${e.reason}` : ""}`, `Closed${e.reason ? ` — ${e.reason}` : ""}`)
+    : e.kind === "extra" && e.reason === "merged" ? L(locale, `فترة واحدة بعد الدمج ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`, `Joined period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`)
+    : e.kind === "removed" ? L(locale, `فترة ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} لا تُعقد هذا اليوم (دُمجت في فترة واحدة)`, `Period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} not held this day (joined into one period)`)
     : e.kind === "extra" ? L(locale, `فترة إضافية ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`, `Extra period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`)
     : L(locale, `عدد أماكن مختلف لفترة ${fmt12(e.startTime!, locale)}: ${e.capacityRegular} عادي${urgentOffered ? ` + ${e.capacityUrgent} مستعجل` : ""}`, `Different places for ${fmt12(e.startTime!, locale)}: ${e.capacityRegular} regular${urgentOffered ? ` + ${e.capacityUrgent} urgent` : ""}`);
   return (
@@ -232,9 +234,10 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
         <h2 className="text-lg font-bold">{L(locale, "أيام مختلفة عن المعتاد", "Days that differ from usual")}</h2>
         <p className="text-sm text-muted">{L(locale, "لإجازة أو يوم إضافي أو تغيير عدد الأماكن في يوم واحد فقط، بدون تغيير باقي الأسابيع.", "For a day off, an extra day, or different places on one day only.")}</p>
       </div>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Big icon={<CalendarX size={20} />} title={L(locale, "إغلاق يوم (إجازة)", "Close a day (day off)")} hint={L(locale, "لن يستطيع أحد الحجز فيه", "Nobody can book it")} onClick={() => setOpen("close")} />
         {!isOnline && <Big icon={<CalendarPlus size={20} />} title={L(locale, "فترة إضافية ليوم واحد", "Extra period, one day")} hint={L(locale, "مثلًا عيادة يوم الخميس فقط هذا الأسبوع", "e.g. one Thursday only")} onClick={() => setOpen("extra")} />}
+        {!isOnline && <Big icon={<Combine size={20} />} title={L(locale, "دمج فترات يوم واحد", "Join a day's periods")} hint={L(locale, "مثلًا فترتان تصبحان فترة واحدة من ٣ إلى ٦، وينتقل كل المحجوزين إليها", "e.g. two periods become one from 3 to 6, and everyone booked moves to it")} onClick={() => setOpen("merge")} />}
         {canManage && <Big icon={<Users size={20} />} title={L(locale, "تغيير عدد الأماكن ليوم", "Change places for a day")} hint={L(locale, "زيادة أو تقليل العدد في يوم معيّن", "More or fewer on one day")} onClick={() => setOpen("capacity")} />}
       </div>
       {rm.view}
@@ -253,6 +256,7 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
       )}
       {open === "close" && <CloseDaySheet branchId={branchId} onClose={() => setOpen(null)} />}
       {open === "extra" && <ExtraSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
+      {open === "merge" && <MergeSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
       {open === "capacity" && <CapacitySheet branchId={branchId} isOnline={isOnline} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
     </section>
   );
@@ -325,6 +329,74 @@ function CapacitySheet({ branchId, isOnline, urgentOffered, onClose }: { branchI
           {urgentOffered && <Stepper label={L(locale, "مستعجل", "Urgent")} value={vals[s.id]?.u ?? s.capU} onChange={(x) => setVals({ ...vals, [s.id]: { ...vals[s.id], u: x } })} />}
         </div>
       ))}
+      {view}
+    </Sheet>
+  );
+}
+
+/** One date only: two or more periods become one; everybody booked moves to it and is told. */
+function MergeSheet({ branchId, urgentOffered, onClose }: { branchId: string; urgentOffered: boolean; onClose: () => void }) {
+  const locale = useLocale();
+  const today = cairoToday();
+  const [date, setDate] = useState(""); const [list, setList] = useState<Sess[] | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [v, setV] = useState({ startTime: "", endTime: "", r: 0, u: 0 });
+  const { save, pending, view } = useSave();
+  const chosen = (list ?? []).filter((s) => picked.includes(s.id));
+  const sum = (f: (s: Sess) => number) => chosen.reduce((n, s) => n + f(s), 0);
+  const bookedR = sum((s) => s.takenR ?? 0), bookedU = sum((s) => s.takenU ?? 0);
+  const known = chosen.every((s) => s.takenR != null);
+  const fit = (ids: string[], ss: Sess[]) => {
+    const c = ss.filter((s) => ids.includes(s.id));
+    if (!c.length) return;
+    setV({ startTime: c[0].startTime, endTime: c[c.length - 1].endTime, r: c.reduce((n, s) => n + Math.max(s.capR, s.takenR ?? 0), 0), u: c.reduce((n, s) => n + Math.max(s.capU, s.takenU ?? 0), 0) });
+  };
+  const load = async (d: string) => {
+    setDate(d); setList(null); setPicked([]);
+    const r = await S.sessionsForDateAction(branchId, d);
+    if (r.ok) {
+      const ss = [...(r.data as { sessions: Sess[] }).sessions].sort((p, q) => p.startTime.localeCompare(q.startTime));
+      setList(ss);
+      const all = ss.map((s) => s.id); setPicked(all); fit(all, ss);
+    } else setList([]);
+  };
+  const toggle = (id: string) => { const next = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]; setPicked(next); fit(next, list ?? []); };
+  const short = known && (v.r < bookedR || v.u < bookedU);
+  const bad = picked.length < 2 || !v.startTime || v.endTime <= v.startTime || short;
+  return (
+    <Sheet open title={L(locale, "دمج فترات يوم واحد", "Join a day's periods")} onClose={onClose} dirty={!!date}
+      footer={<SaveBar pending={pending} disabled={bad} saveLabel={L(locale, "دمج ونقل المحجوزين", "Join and move bookings")} onCancel={onClose}
+        onSave={() => save(() => S.mergePeriodsAction({ branchId, date, sessionIds: picked, startTime: v.startTime, endTime: v.endTime, capacityRegular: v.r, capacityUrgent: urgentOffered ? v.u : Math.max(v.u, bookedU) }), onClose, L(locale, "تم الدمج ونقل المحجوزين", "Joined and bookings moved"))} />}>
+      <p className="text-sm text-muted">{L(locale, "لهذا اليوم فقط: تختار الفترات والوقت الجديد، فينقل النظام كل المحجوزين إلى الفترة الجديدة ويرسل لكل منهم بريدًا، ويضيفهم إلى قائمة «يجب الإبلاغ» برسالة واتساب جاهزة، ويحق لكل منهم نقل موعده مرة واحدة مجانًا أو إلغاؤه مع استرداد كامل حتى بدء الفترة. باقي الأسابيع لا تتغير.", "This day only: choose the periods and the new time. Everyone booked moves to the new period and gets an e-mail, is put on the “Must inform” list with a ready WhatsApp message, and may move once for free or cancel for a full refund until the period starts. Other weeks do not change.")}</p>
+      <div><span className="label">{L(locale, "اليوم", "Day")}</span><div className="mt-1"><DatePicker value={date || today} min={today} onChange={(d) => load(d)} label={L(locale, "اليوم", "Day")} /></div></div>
+      {date && !list && <p className="text-muted">…</p>}
+      {list && list.length < 2 && <p className="text-muted">{L(locale, "لا توجد في هذا اليوم فترتان قادمتان يمكن دمجهما.", "This day does not have two upcoming periods to join.")}</p>}
+      {list && list.length >= 2 && (
+        <>
+          <div className="space-y-2">
+            <span className="label">{L(locale, "الفترات التي تُدمج", "Periods to join")}</span>
+            {list.map((s) => (
+              <label key={s.id} className={cn("flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3", picked.includes(s.id) ? "border-crimson bg-blush/40" : "border-line")}>
+                <span className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-crimson" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} /><b>{fmt12(s.startTime, locale)} – {fmt12(s.endTime, locale)}</b></span>
+                {s.takenR != null && <span className="text-sm text-muted">{L(locale, `محجوز ${s.takenR}${urgentOffered ? ` + ${s.takenU} مستعجل` : ""}`, `booked ${s.takenR}${urgentOffered ? ` + ${s.takenU} urgent` : ""}`)}</span>}
+              </label>
+            ))}
+          </div>
+          {picked.length >= 2 && (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <TimeSelect label={L(locale, "الفترة الجديدة تبدأ", "New period starts")} value={v.startTime} onChange={(x) => setV({ ...v, startTime: x })} />
+                <TimeSelect label={L(locale, "وتنتهي", "Ends")} value={v.endTime} onChange={(x) => setV({ ...v, endTime: x })} />
+              </div>
+              <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.r} onChange={(x) => setV({ ...v, r: x })} min={0} />
+              {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.u} onChange={(x) => setV({ ...v, u: x })} min={0} />}
+              {known && <p className={cn("rounded-2xl p-3 text-sm", short ? "bg-red-50 text-err" : "bg-paper")}>{short
+                ? L(locale, `الأماكن أقل من المحجوزين (${bookedR} عادي${urgentOffered ? ` + ${bookedU} مستعجل` : ""}). زِد العدد ليتسع للجميع.`, `Fewer places than bookings (${bookedR} regular${urgentOffered ? ` + ${bookedU} urgent` : ""}). Add places so everyone fits.`)
+                : L(locale, `سينتقل ${bookedR + bookedU} محجوز إلى الفترة الجديدة ويصل لكل منهم بريد.`, `${bookedR + bookedU} booking(s) will move to the new period and each gets an e-mail.`)}</p>}
+            </>
+          )}
+        </>
+      )}
       {view}
     </Sheet>
   );

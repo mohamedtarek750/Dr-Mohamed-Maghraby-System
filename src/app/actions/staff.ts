@@ -421,6 +421,13 @@ export async function markInformedAction(noticeId: string) {
 export async function extraPeriodAction(input: { branchId: string; date: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
   return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.addExtraPeriod(a, { ...input, branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), startTime: HHMM.parse(input.startTime), endTime: HHMM.parse(input.endTime) }); });
 }
+export async function mergePeriodsAction(input: { branchId: string; date: string; sessionIds: string[]; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
+  return act(async () => {
+    const a = await staff("schedule.manage_exceptions");
+    const v = z.object({ branchId: uuid, date: DATE, sessionIds: z.array(uuid).min(2).max(10), startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0).max(500), capacityUrgent: z.number().int().min(0).max(500) }).parse(input);
+    return SC.mergePeriods(a, v);
+  });
+}
 export async function capacityOverrideAction(sessionId: string, r: number, u: number) {
   return act(async () => { const a = await staff("schedule.manage"); await A.overrideCapacity(a, uuid.parse(sessionId), { capacityRegular: z.number().int().min(0).parse(r), capacityUrgent: z.number().int().min(0).parse(u) }); });
 }

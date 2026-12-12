@@ -220,6 +220,9 @@ export async function updateTemplate(a: Actor, id: string, input: TemplateInput,
       await tx.update(schema.scheduleTemplates).set({ validTo: addDays(from, -1) }).where(eq(schema.scheduleTemplates.id, id));
       const [n] = await tx.insert(schema.scheduleTemplates).values({ branchId: t!.branchId, weekday: t!.weekday, ...fields, validFrom: from, validTo: t!.validTo }).returning();
       targetId = n.id;
+      // dates from then on that keep or leave out this weekly period follow it to the new row
+      await tx.update(schema.scheduleExceptions).set({ templateId: targetId })
+        .where(and(eq(schema.scheduleExceptions.templateId, id), inArray(schema.scheduleExceptions.kind, ["keep", "removed"]), gte(schema.scheduleExceptions.date, from)));
     } else await tx.update(schema.scheduleTemplates).set(fields).where(eq(schema.scheduleTemplates.id, id));
     const [br] = await tx.select().from(schema.branches).where(eq(schema.branches.id, t!.branchId));
 
@@ -319,4 +322,100 @@ export async function currentTemplates(branchIds?: string[]) {
   const today = cairoDate();
   return db.select().from(schema.scheduleTemplates)
     .where(and(branchIds ? inArray(schema.scheduleTemplates.branchId, branchIds) : undefined, sql`(${schema.scheduleTemplates.validTo} is null or ${schema.scheduleTemplates.validTo} >= ${today})`));
+}
+
+/* ================================================================== */
+/* Merging a day's periods into one                                   */
+/* ================================================================== */
+export type MergeInput = { branchId: string; date: string; sessionIds: string[]; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number };
+
+/**
+ * On one date only, two or more periods become one period (e.g. 15:00–16:30 and 16:30–18:00 become 15:00–18:00).
+ * Everybody booked in them moves to the new period, gets an e-mail, goes on the "Must inform" list and may move once
+ * for free or cancel for a full refund until the period starts. The old periods stay closed on that date only.
+ */
+export async function mergePeriods(a: Actor, input: MergeInput) {
+  need(a, "schedule.manage_exceptions");
+  const ids = [...new Set(input.sessionIds)];
+  if (ids.length < 2) fail("merge_needs_two");
+  if (!isDate(input.date) || input.startTime >= input.endTime) fail("invalid_input");
+  if (input.date < cairoDate()) fail("past_date");
+  const startsAt = cairoToUtc(input.date, input.startTime), endsAt = cairoToUtc(input.date, input.endTime);
+  if (startsAt <= new Date()) fail("past_date");
+
+  const sources = await db.select().from(schema.sessions).where(inArray(schema.sessions.id, ids));
+  if (sources.length !== ids.length || sources.some((s) => s.branchId !== input.branchId || s.date !== input.date)) fail("not_found", 404);
+  if (sources.some((s) => s.status !== "open" || s.startsAt <= new Date())) fail("merge_period_started");
+  sources.sort((p, q) => p.startTime.localeCompare(q.startTime));
+
+  // the new period must not run into another period of that day that is not part of the merge
+  const others = (await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open"))))
+    .filter((s) => !ids.includes(s.id) && s.startTime < input.endTime && input.startTime < s.endTime);
+  if (others.length) fail("period_overlap", 409, { periods: others.map((s) => ({ startTime: s.startTime, endTime: s.endTime })) });
+
+  // enough places for everybody already booked (and anyone holding a place while moving here)
+  let bookedR = 0, bookedU = 0;
+  for (const s of sources) { bookedR += await takenSeats(db, s.id, "regular"); bookedU += await takenSeats(db, s.id, "urgent"); }
+  if (input.capacityRegular < bookedR || input.capacityUrgent < bookedU) fail("merge_capacity_short", 409, { regular: bookedR, urgent: bookedU });
+
+  const booked = await affectedBookings(ids);
+  const [br] = await db.select().from(schema.branches).where(eq(schema.branches.id, input.branchId));
+  const slot = (s: { startTime: string; endTime: string }): NoticeSlot => ({ date: input.date, startTime: s.startTime, endTime: s.endTime, branchAr: br?.nameAr ?? "", branchEn: br?.nameEn ?? "" });
+  const after = slot(input);
+  const label = (list: { startTime: string; endTime: string }[]) => list.map((s) => `${s.startTime}–${s.endTime}`).join(" + ");
+  const moved: { bookingId: string; before: NoticeSlot }[] = [];
+  let targetId = "";
+
+  await db.transaction(async (tx) => {
+    const [ex] = await tx.insert(schema.scheduleExceptions).values({ branchId: input.branchId, date: input.date, kind: "extra", startTime: input.startTime, endTime: input.endTime,
+      capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, reason: "merged" }).returning();
+    const fields = { status: "open", startTime: input.startTime, endTime: input.endTime, startsAt, endsAt, capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent,
+      templateId: null, exceptionId: ex.id, meetingLink: sources.find((s) => s.meetingLink)?.meetingLink ?? null };
+    // a merged period that starts when one of the old ones started takes over that row (one period per start time)
+    const reuse = sources.find((s) => s.startTime === input.startTime);
+    let [target] = reuse ? [reuse] : await tx.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.startTime, input.startTime)));
+    if (target && !reuse && target.status === "emergency") fail("period_overlap", 409);
+    if (target) [target] = await tx.update(schema.sessions).set(fields).where(eq(schema.sessions.id, target.id)).returning();
+    else [target] = await tx.insert(schema.sessions).values({ branchId: input.branchId, date: input.date, ...fields }).returning();
+    targetId = target.id;
+
+    for (const s of sources) {
+      // the old period does not come back on this date: its weekly period is left out, its one-off period is removed
+      if (s.templateId) {
+        await tx.insert(schema.scheduleExceptions).values({ branchId: s.branchId, date: s.date, kind: "removed", templateId: s.templateId, startTime: s.startTime, endTime: s.endTime, reason: "merged" });
+        await tx.delete(schema.scheduleExceptions).where(and(eq(schema.scheduleExceptions.branchId, s.branchId), eq(schema.scheduleExceptions.date, s.date), eq(schema.scheduleExceptions.kind, "keep"), eq(schema.scheduleExceptions.templateId, s.templateId)));
+      }
+      if (s.exceptionId) await tx.delete(schema.scheduleExceptions).where(and(eq(schema.scheduleExceptions.id, s.exceptionId), eq(schema.scheduleExceptions.kind, "extra")));
+      for (const x of booked.filter((x) => x.session.id === s.id)) {
+        await tx.update(schema.bookings).set({ sessionId: target.id, callStatus: "not_called", freeChangeUntil: target.startsAt }).where(eq(schema.bookings.id, x.booking.id));
+        await tx.insert(schema.bookingEvents).values({ bookingId: x.booking.id, type: "moved_by_schedule_change", data: { from: `${s.startTime}-${s.endTime}`, to: `${input.startTime}-${input.endTime}`, date: s.date, merged: true } });
+        await addNotice(tx, x.booking.id, "time_changed", slot(s), after);
+        moved.push({ bookingId: x.booking.id, before: slot(s) });
+      }
+      if (s.id === target.id) continue;
+      await tx.update(schema.bookings).set({ pendingSessionId: target.id }).where(eq(schema.bookings.pendingSessionId, s.id));
+      // whoever waits for a place in an old period now waits for the merged one (once per e-mail)
+      await tx.execute(sql`delete from waitlist w where w.session_id = ${s.id} and exists (select 1 from waitlist w2 where w2.email = w.email and w2.session_id = ${target.id})`);
+      await tx.update(schema.waitlist).set({ sessionId: target.id }).where(eq(schema.waitlist.sessionId, s.id));
+      const [left] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.sessionId, s.id)).limit(1);
+      if (left) await tx.update(schema.sessions).set({ status: "cancelled" }).where(eq(schema.sessions.id, s.id));
+      else await tx.delete(schema.sessions).where(eq(schema.sessions.id, s.id));
+    }
+    if (moved.length) {
+      await tx.insert(schema.staffAlerts).values({
+        kind: "schedule_moved",
+        message: `تم دمج فترات ${br?.nameAr ?? ""} يوم ${fmtDate(input.date, "ar")} (${label(sources)}) في فترة واحدة ${input.startTime}–${input.endTime}، ونُقل ${moved.length} مريض إليها. وصل كل مريض بريد بالموعد الجديد، وهم في قائمة «يجب الإبلاغ» في شاشة مكالمات التأكيد.`,
+      });
+    }
+  });
+  await audit(a.id, "schedule.periods_merged", "branch", input.branchId, { date: input.date, from: sources.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime })), to: { startTime: input.startTime, endTime: input.endTime, capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent }, moved: moved.length });
+  for (const m of moved) {
+    await notifyBooking(m.bookingId, "schedule_changed", {
+      note: `دمجت العيادة فترات يوم ${fmtDate(input.date, "ar")} في فترة واحدة من ${fmtTime12(input.startTime, "ar")} إلى ${fmtTime12(input.endTime, "ar")}، ونُقل حجزك إليها (كان من ${fmtTime12(m.before.startTime, "ar")} إلى ${fmtTime12(m.before.endTime, "ar")}). إن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا أو إلغاؤه واسترداد المبلغ كاملًا من صفحة حجوزاتك، حتى بداية الموعد. / The clinic joined the periods of ${fmtDate(input.date, "en")} into one period from ${fmtTime12(input.startTime, "en")} to ${fmtTime12(input.endTime, "en")} and your booking moved to it (it was ${fmtTime12(m.before.startTime, "en")} – ${fmtTime12(m.before.endTime, "en")}). If the new time does not suit you, you can move it once for free or cancel it for a full refund from your bookings page, until the appointment starts.`,
+    });
+  }
+  if (moved.length) await (await import("./admin")).notifyStaffScheduleMove(moved.map((m) => m.bookingId), label(sources), `${input.startTime}–${input.endTime}`);
+  forgetSessionsMemo(); await ensureSessions(input.date, input.date, [input.branchId]);
+  if (input.capacityRegular > bookedR || input.capacityUrgent > bookedU) await (await import("./waitlist")).notifyWaitlist(targetId);
+  return { sessionId: targetId, moved: moved.length };
 }

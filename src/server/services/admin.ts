@@ -255,6 +255,16 @@ export async function removeException(a: Actor, id: string) {
     await audit(a.id, "schedule.exception_removed", "exception", id, { kind: e!.kind, date: e!.date });
     return;
   }
+  if (e!.kind === "removed") {
+    // a weekly period merged away on this date comes back only if it does not run into a period held that day
+    const clash = (await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, e!.branchId), eq(schema.sessions.date, e!.date), eq(schema.sessions.status, "open"))))
+      .filter((s) => s.startTime < e!.endTime! && e!.startTime! < s.endTime);
+    if (clash.length) fail("period_overlap", 409, { periods: clash.map((s) => ({ startTime: s.startTime, endTime: s.endTime })) });
+    await db.delete(schema.scheduleExceptions).where(eq(schema.scheduleExceptions.id, id));
+    forgetSessionsMemo(); await ensureSessions(e!.date, e!.date, [e!.branchId]);
+    await audit(a.id, "schedule.exception_removed", "exception", id, { kind: e!.kind, date: e!.date });
+    return;
+  }
   if (e!.kind === "extra") {
     const sessions = await db.select().from(schema.sessions).where(eq(schema.sessions.exceptionId, id));
     await guardAffected(sessions.map((s) => s.id));

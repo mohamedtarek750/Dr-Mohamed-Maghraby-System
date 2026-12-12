@@ -77,8 +77,11 @@ export async function ensureSessions(from: string, to: string, branchIds?: strin
     for (const b of branches) {
       const exs = exceptions.filter((e) => e.branchId === b.id && e.date === d);
       if (exs.some((e) => e.kind === "closed")) continue;
-      const kept = exs.filter((e) => e.kind === "keep" && e.startTime && e.endTime);
+      // a weekly period merged into another period on this date only does not come back that day
+      const removed = new Set(exs.filter((e) => e.kind === "removed" && e.templateId).map((e) => e.templateId!));
+      const kept = exs.filter((e) => e.kind === "keep" && e.startTime && e.endTime && !removed.has(e.templateId!));
       for (const t of resting ? [] : templates.filter((t) => t.branchId === b.id && t.weekday === wd && templateOn(t, d))) {
+        if (removed.has(t.id)) continue;
         // a date left as it was when this weekly period was edited: the old period is generated below instead
         if (kept.some((e) => e.templateId === t.id)) continue;
         const ov = exs.find((e) => e.kind === "capacity" && e.startTime === t.startTime);
