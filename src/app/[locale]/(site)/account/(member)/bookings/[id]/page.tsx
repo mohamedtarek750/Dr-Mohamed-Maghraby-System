@@ -144,7 +144,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
       {freeChange && (
         <div className="card space-y-3 border-crimson/30 bg-blush/40 p-5">
           <h2 className="font-bold">{L(locale, "تغيّر موعد فترتك", "Your period's time changed")}</h2>
-          <p className="text-sm">{L(locale, "غيّرت العيادة موعد هذه الفترة. يمكنك حتى بدء الفترة نقل حجزك مرة واحدة مجانًا، أو إلغاؤه واسترداد المبلغ كاملًا. لا يُحتسب ذلك من مرات التغيير المسموح بها.", "The clinic changed this period's time. Until the period starts you may move your booking once for free, or cancel it with a full refund. This does not count toward your allowed changes.")}</p>
+          <p className="text-sm">{L(locale, "غيّرت العيادة موعد هذه الفترة. يمكنك حتى بدء الفترة نقل حجزك مرة واحدة مجانًا، ولا يُحتسب ذلك من مرات التغيير المسموح بها. وإن أردت الإلغاء واسترداد المبلغ كاملًا فتواصل معنا على واتساب من الزر بالأسفل.", "The clinic changed this period's time. Until the period starts you may move your booking once for free; this does not count toward your allowed changes. To cancel it for a full refund, contact us on WhatsApp with the button below.")}</p>
           <FreeChange bookingId={b.id} branchId={br.id} visitType={b.visitType === "urgent" ? "urgent" : "regular"} who={b.residenceCountry && b.nationality ? { residence: b.residenceCountry, nationality: b.nationality } : undefined} paid={b.amountPaid} />
         </div>
       )}

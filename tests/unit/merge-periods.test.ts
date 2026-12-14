@@ -83,13 +83,12 @@ describe("joining a day's periods into one", () => {
     // the following Saturday is untouched
     expect((await sessionsOn(br.id, addDays(date, 7))).map((s) => s.startTime)).toEqual(["13:00", "18:00"]);
 
-    // a patient may move once for free (outside the usual limits) or cancel with a full refund
+    // a patient may move once for free (outside the usual limits); a full-refund cancel goes through WhatsApp
     const next = (await sessionsOn(br.id, addDays(date, 7)))[0];
     const moved = await rescheduleBooking({ id: a.user.id, isPatient: true, perms: new Set() }, a.booking.id, { sessionId: next.id, visitType: "regular" });
     expect(moved.kind).toBe("moved");
     expect((await booking(a.booking.id)).rescheduleCount).toBe(0);
-    const out = await cancelByPatient(b.user.id, b.booking.id);
-    expect(out.refund).toBe(b.booking.price);
+    await expect(cancelByPatient(b.user.id, b.booking.id)).rejects.toThrow("contact_clinic_to_cancel");
   });
 
   it("a merged period that starts with the first one keeps that row, and the weekly schedule edited later does not bring the old period back", async () => {

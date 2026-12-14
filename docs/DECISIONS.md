@@ -45,6 +45,13 @@ Choices made during the build where the specification left room, or where a libr
 - **Joining a day's periods into one** (`mergePeriods`, `schedule.manage_exceptions`): on one date, two or more upcoming periods become one one-off period (exception kind `extra`, reason `merged`). Its places must cover everyone booked (`merge_capacity_short`) and it may not run into another period that day (`period_overlap`). Every confirmed booking and active hold moves to it with the same rights as a time change (free move or full-refund cancel until it starts, «يجب الإبلاغ», e-mail, staff alert); people waiting for a place follow it. Weekly periods merged away are left out on that date only by exception kind `removed` (with `template_id`), which follows the template when an edit splits it; a one-off source period loses its exception. When the new period starts at the same time as one of the old ones, that row is reused (one period per start time).
 - **Online days:** Sunday and Tuesday 20:30–22:30 (one-time step `migration_online_days_v5` in the seed). Booked upcoming online periods on other days keep their bookings and take no new ones.
 
+## Simpler dashboard for the clinic manager (December 2026)
+
+- **No refund requests.** Refunds are agreed with the patient on WhatsApp. Patients cannot cancel a paid booking on the site (`contact_clinic_to_cancel`), including after a schedule change (the free move stays on the site). Staff cancel and record the amount returned in one step; money still owed after a cancel without an amount (e.g. a schedule-change cancel) shows on the booking with a «money_to_return» staff alert and is recorded there. The refunds page, its nav item, the Owner's banner and the approve/reject actions are gone; the refunds table stays as the record of money returned.
+- **No full bookings list.** A period's patients open from Home or the Calendar (`/dashboard/period/[id]`); a patient's bookings from Patients, whose search also takes a booking code. The old `/dashboard/bookings` address redirects. The bookings download and the full backup moved to the Patients page.
+- **Calendar shows every branch together**, each card naming its branch.
+- **Home:** no attendance list (no-show is marked on the booking page when needed).
+
 ## Assumptions to confirm with the owner (also in the README)
 
 | Item | Default used |

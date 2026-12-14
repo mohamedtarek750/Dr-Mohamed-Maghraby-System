@@ -238,16 +238,6 @@ export async function returnDifferenceAction(bookingId: string, input: { amount:
   });
 }
 
-/* ---------- refunds ---------- */
-export async function approveRefundAction(refundId: string, amount?: number) {
-  return act(async () => { const a = await staff("payments.refund"); await B.approveRefund(a, uuid.parse(refundId), amount == null ? undefined : z.number().int().min(0).parse(amount)); });
-}
-export async function refundSentAction(refundId: string, method: string, reference?: string) {
-  return act(async () => { const a = await staff("payments.refund"); await B.markRefundSent(a, uuid.parse(refundId), { method, reference }); });
-}
-export async function rejectRefundAction(refundId: string) {
-  return act(async () => { const a = await staff("payments.refund"); await B.rejectRefund(a, uuid.parse(refundId)); });
-}
 export async function resolveAlertAction(id: string) {
   return act(async () => { await staff("bookings.view"); await db.update(schema.staffAlerts).set({ resolvedAt: new Date() }).where(eq(schema.staffAlerts.id, uuid.parse(id))); });
 }

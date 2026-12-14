@@ -532,6 +532,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     await logEvent(tx, b.id, free ? "free_reschedule_after_schedule_change" : "rescheduled", b.status, resolving ? "confirmed" : b.status, actor.id, { from: b.sessionId, to: tgt.id, reason: target.reason, staffDifference: !actor.isPatient ? diff : undefined });
     if (diff < 0 && policy.refundDifference && actor.isPatient && !free) {
       await tx.insert(schema.refunds).values({ bookingId: b.id, amount: -diff, reason: "reschedule_cheaper_difference" });
+      await tx.insert(schema.staffAlerts).values({ kind: "money_to_return", bookingId: b.id, message: `نقل المريض حجزه ${b.code} إلى موعد أرخص: يجب رد ${-diff} جنيه له. اتفقوا معه على واتساب ثم سجّلوا المبلغ من صفحة الحجز.` });
     }
     if (!actor.isPatient) await audit(actor.id, started ? "booking.reschedule_past" : "booking.rescheduled", "booking", b.id, { reason: target.reason, from: b.sessionId, to: tgt.id }, tx);
     if (!actor.isPatient && target.scheduleChange) {
@@ -589,31 +590,18 @@ export async function cancelPendingReschedule(accountId: string, bookingId: stri
 /* Cancellation & refunds                                             */
 /* ------------------------------------------------------------------ */
 export async function cancelByPatient(accountId: string, bookingId: string) {
-  const policy = await getSetting("policy");
   const res = await db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
     if (b.accountId !== accountId) fail("not_found", 404);
-    const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
     if (b.status === "pending_payment" || b.status === "awaiting_transfer") {
       await tx.update(schema.bookings).set({ status: "cancelled", holdExpiresAt: null, cancelledBy: "patient" }).where(eq(schema.bookings.id, b.id));
       await logEvent(tx, b.id, "cancelled", b.status, "cancelled", accountId);
       return { refund: 0 };
     }
     if (b.status !== "confirmed") fail("invalid_status");
-    // paid bookings are cancelled by the clinic team, who return the money by hand — except after the clinic changed
-    // the period's time: then the patient may cancel with a full refund until the period starts, whatever the cutoffs
-    if (!b.freeChangeUntil || b.freeChangeUntil <= new Date() || s.startsAt <= new Date()) fail("contact_clinic_to_cancel", 403);
-    const t = await refundTotals(tx, b.id);
-    const refund = Math.max(0, b.amountPaid - t.sent - t.open);
-    const to = refund > 0 || t.open > 0 ? "refund_pending" : t.sent > 0 ? "refunded" : "cancelled";
-    await tx.update(schema.bookings).set({ status: to, cancelledBy: "patient", cancelReason: "schedule_changed", freeChangeUntil: null, pendingSessionId: null, pendingHoldExpiresAt: null }).where(eq(schema.bookings.id, b.id));
-    if (refund > 0) {
-      const [pay] = await tx.select().from(schema.payments).where(and(eq(schema.payments.bookingId, b.id), eq(schema.payments.status, "succeeded"))).orderBy(desc(schema.payments.createdAt)).limit(1);
-      await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: refund, reason: "schedule_changed_full_refund" });
-      await tx.insert(schema.staffAlerts).values({ kind: "free_cancel", bookingId: b.id, message: `ألغى المريض حجزه (${b.code}) بعد تغيير موعد الفترة — أرجعوا له ${refund} جنيه كاملة ثم سجّلوا الإرجاع من صفحة الحجز` });
-    }
-    await logEvent(tx, b.id, "cancelled_after_schedule_change", b.status, to, accountId, { refund });
-    return { refund };
+    // a paid booking is cancelled by the clinic team after agreeing the refund with the patient on WhatsApp
+    // (also after a schedule change: the free move stays on the site, the full-refund cancel goes through WhatsApp)
+    return fail("contact_clinic_to_cancel", 403);
   });
   await notifyBooking(bookingId, "cancelled", { amount: res.refund || undefined });
   await freed(bookingId);
@@ -648,7 +636,10 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
         if (returned.amount > 0) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: returned.amount, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}`,
           status: "sent", method: returned.method, reference: returned.reference, approvedBy: actor.id, approvedAt: new Date(), sentAt: new Date() });
         sentAmount = returned.amount;
-      } else if (room - t.open > 0) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: room - t.open, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}` });
+      } else if (room - t.open > 0) {
+        await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: pay?.id ?? null, amount: room - t.open, reason: byClinic ? "clinic_cancelled" : `staff: ${reason}` });
+        await tx.insert(schema.staffAlerts).values({ kind: "money_to_return", bookingId: b.id, message: `أُلغي الحجز ${b.code} ويجب رد ${room - t.open} جنيه للمريض: اتفقوا معه على واتساب، ثم سجّلوا المبلغ المردود من صفحة الحجز.` });
+      }
     }
     await logEvent(tx, b.id, byClinic ? "cancelled_by_clinic" : "cancelled_by_staff", b.status, to, actor.id, { reason, returned });
     if (opts.scheduleChange && b.status === "confirmed") {

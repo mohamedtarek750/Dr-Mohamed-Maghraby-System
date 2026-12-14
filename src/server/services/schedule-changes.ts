@@ -40,7 +40,7 @@ export function informMessage(n: { kind: string; name: string; before: NoticeSlo
   const when = (x: NoticeSlot) => `${fmtDate(x.date, "ar")} من ${fmtTime12(x.startTime, "ar")} إلى ${fmtTime12(x.endTime, "ar")} — ${x.branchAr}`;
   const hello = `مرحبًا ${n.name}، معك فريق عيادات د. محمد مغربي بخصوص حجزك رقم ${n.code}.`;
   if (n.kind === "cancelled" || !n.after) return `${hello}\nنعتذر، تم إلغاء موعدك (${when(n.before)}) بسبب تغيير في مواعيد العيادة، وسيُرد إليك المبلغ المدفوع كاملًا. يسعدنا حجز موعد آخر لك في أي وقت.`;
-  const free = n.kind === "time_changed" ? "\nإن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا أو إلغاؤه واسترداد المبلغ كاملًا من صفحة حجوزاتك على الموقع، حتى بداية الموعد." : "";
+  const free = n.kind === "time_changed" ? "\nإن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا من صفحة حجوزاتك على الموقع، أو إلغاؤه واسترداد المبلغ كاملًا بالتواصل معنا على واتساب، حتى بداية الموعد." : "";
   return `${hello}\nتم تغيير موعدك:\nالموعد السابق: ${when(n.before)}\nالموعد الجديد: ${when(n.after)}${free}`;
 }
 
@@ -263,7 +263,7 @@ export async function updateTemplate(a: Actor, id: string, input: TemplateInput,
   await audit(a.id, moved.length ? "schedule.template_moved_with_bookings" : "schedule.template_updated", "template", id, { before: t, after: input, effectiveFrom: from, bookedDates: choice, moved: moved.length, kept, warnings: warnings.length });
   for (const m of moved) {
     await notifyBooking(m.bookingId, "schedule_changed", {
-      note: `غيّرت العيادة موعد الفترة من ${fmtTime12(m.before.startTime, "ar")} إلى ${fmtTime12(m.after.startTime, "ar")} في نفس اليوم، ونُقل حجزك معها. إن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا أو إلغاؤه واسترداد المبلغ كاملًا من صفحة حجوزاتك، حتى بداية الموعد. / The clinic changed this period from ${fmtTime12(m.before.startTime, "en")} to ${fmtTime12(m.after.startTime, "en")} on the same day and your booking moved with it. If the new time does not suit you, you can move it once for free or cancel it for a full refund from your bookings page, until the appointment starts.`,
+      note: `غيّرت العيادة موعد الفترة من ${fmtTime12(m.before.startTime, "ar")} إلى ${fmtTime12(m.after.startTime, "ar")} في نفس اليوم، ونُقل حجزك معها. إن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا من صفحة حجوزاتك، أو إلغاؤه واسترداد المبلغ كاملًا بالتواصل معنا على واتساب، حتى بداية الموعد. / The clinic changed this period from ${fmtTime12(m.before.startTime, "en")} to ${fmtTime12(m.after.startTime, "en")} on the same day and your booking moved with it. If the new time does not suit you, you can move it once for free from your bookings page, or contact us on WhatsApp to cancel it for a full refund, until the appointment starts.`,
     });
   }
   if (moved.length) await (await import("./admin")).notifyStaffScheduleMove(moved.map((m) => m.bookingId), `${t!.startTime}–${t!.endTime}`, `${input.startTime}–${input.endTime}`);
@@ -411,7 +411,7 @@ export async function mergePeriods(a: Actor, input: MergeInput) {
   await audit(a.id, "schedule.periods_merged", "branch", input.branchId, { date: input.date, from: sources.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime })), to: { startTime: input.startTime, endTime: input.endTime, capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent }, moved: moved.length });
   for (const m of moved) {
     await notifyBooking(m.bookingId, "schedule_changed", {
-      note: `دمجت العيادة فترات يوم ${fmtDate(input.date, "ar")} في فترة واحدة من ${fmtTime12(input.startTime, "ar")} إلى ${fmtTime12(input.endTime, "ar")}، ونُقل حجزك إليها (كان من ${fmtTime12(m.before.startTime, "ar")} إلى ${fmtTime12(m.before.endTime, "ar")}). إن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا أو إلغاؤه واسترداد المبلغ كاملًا من صفحة حجوزاتك، حتى بداية الموعد. / The clinic joined the periods of ${fmtDate(input.date, "en")} into one period from ${fmtTime12(input.startTime, "en")} to ${fmtTime12(input.endTime, "en")} and your booking moved to it (it was ${fmtTime12(m.before.startTime, "en")} – ${fmtTime12(m.before.endTime, "en")}). If the new time does not suit you, you can move it once for free or cancel it for a full refund from your bookings page, until the appointment starts.`,
+      note: `دمجت العيادة فترات يوم ${fmtDate(input.date, "ar")} في فترة واحدة من ${fmtTime12(input.startTime, "ar")} إلى ${fmtTime12(input.endTime, "ar")}، ونُقل حجزك إليها (كان من ${fmtTime12(m.before.startTime, "ar")} إلى ${fmtTime12(m.before.endTime, "ar")}). إن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا من صفحة حجوزاتك، أو إلغاؤه واسترداد المبلغ كاملًا بالتواصل معنا على واتساب، حتى بداية الموعد. / The clinic joined the periods of ${fmtDate(input.date, "en")} into one period from ${fmtTime12(input.startTime, "en")} to ${fmtTime12(input.endTime, "en")} and your booking moved to it (it was ${fmtTime12(m.before.startTime, "en")} – ${fmtTime12(m.before.endTime, "en")}). If the new time does not suit you, you can move it once for free from your bookings page, or contact us on WhatsApp to cancel it for a full refund, until the appointment starts.`,
     });
   }
   if (moved.length) await (await import("./admin")).notifyStaffScheduleMove(moved.map((m) => m.bookingId), label(sources), `${input.startTime}–${input.endTime}`);

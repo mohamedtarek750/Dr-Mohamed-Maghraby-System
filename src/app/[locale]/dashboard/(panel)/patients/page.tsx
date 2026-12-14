@@ -16,8 +16,14 @@ export default async function Patients({ params, searchParams }: { params: Promi
   const contact = v.perms.has("patients.view_contact");
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">{L(locale, "المرضى", "Patients")}</h1>
-      <form className="flex gap-2"><input name="q" defaultValue={q} className="input" placeholder={L(locale, "الاسم أو رقم الموبايل أو رقم الملف", "Name, mobile or file no.")} /><button className="btn btn-primary">{L(locale, "بحث", "Search")}</button></form>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">{L(locale, "المرضى", "Patients")}</h1>
+        <span className="flex flex-wrap gap-2">
+          {v.perms.has("bookings.export") && <a href="/api/export/bookings" className="btn btn-secondary btn-sm">{L(locale, "تنزيل كل الحجوزات", "Download all bookings")}</a>}
+          {v.perms.has("reports.profit") && contact && <a href="/api/export/backup" className="btn btn-secondary btn-sm">{L(locale, "نسخة احتياطية كاملة", "Full backup")}</a>}
+        </span>
+      </div>
+      <form className="flex gap-2"><input name="q" defaultValue={q} className="input" placeholder={L(locale, "الاسم أو رقم الموبايل أو رقم الملف أو رقم الحجز", "Name, mobile, file no. or booking code")} /><button className="btn btn-primary">{L(locale, "بحث", "Search")}</button></form>
       {matches.length > 0 && (
         <Section title={L(locale, "تطابق محتمل (نفس رقم الهاتف)", "Possible matches (same phone number)")}>
           <p className="mb-2 text-xs text-muted">{L(locale, "الرقم غير مُتحقق منه، لذلك لا يتم الربط تلقائيًا أبدًا. افتحي الملفين وتأكدي أنهما نفس الشخص (الاسم والسن والحجوزات) قبل الدمج.", "Phone numbers are unverified, so records are never linked automatically. Check before confirming.")}</p>

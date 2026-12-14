@@ -8,7 +8,7 @@ import { Phone, MessageCircle, FileText, X } from "lucide-react";
 import { useRun, ActionButton, Occ } from "./kit";
 import {
   confirmTransferAction, rejectTransferAction, receiptReceivedAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
-  staffCancelAction, staffRescheduleAction, markInformedAction, returnDifferenceAction, refundReturnedAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction, approveRefundAction, refundSentAction, rejectRefundAction,
+  staffCancelAction, staffRescheduleAction, markInformedAction, returnDifferenceAction, refundReturnedAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction,
 } from "@/app/actions/staff";
 import { CALL_STATUS } from "@/lib/status";
 import { L, cn } from "@/lib/l";
@@ -339,26 +339,3 @@ export function RecordPayment({ bookingId, due, canOverride }: { bookingId: stri
   );
 }
 
-export function RefundControls({ id, status, amount, gateway }: { id: string; status: string; amount: number; gateway: boolean }) {
-  const locale = useLocale(); const [amt, setAmt] = useState(amount); const [m, setM] = useState("instapay"); const [ref, setRef] = useState("");
-  const { run, pending, view } = useRun();
-  if (status === "requested") return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <input type="number" min={0} className="input w-32" value={amt} onChange={(e) => setAmt(Number(e.target.value))} aria-label={L(locale, "المبلغ", "Amount")} />
-        <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(() => approveRefundAction(id, amt))}>{void gateway}{L(locale, "موافقة", "Approve")}</button>
-        <button className="btn btn-ghost btn-sm" disabled={pending} onClick={() => confirm(L(locale, "رفض الاسترداد؟", "Reject refund?")) && run(() => rejectRefundAction(id))}>{L(locale, "رفض", "Reject")}</button>
-      </div>{view}
-    </div>
-  );
-  if (status === "approved") return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-2">
-        <select className="input w-40" value={m} onChange={(e) => setM(e.target.value)}>{["instapay", "vodafone_cash", "cash", "bank_transfer", "other"].map((k) => <option key={k}>{k}</option>)}</select>
-        <input className="input w-40" placeholder={L(locale, "المرجع", "Reference")} value={ref} onChange={(e) => setRef(e.target.value)} />
-        <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => run(() => refundSentAction(id, m, ref || undefined))}>{L(locale, "تم إرسال المبلغ", "Mark as sent")}</button>
-      </div>{view}
-    </div>
-  );
-  return null;
-}

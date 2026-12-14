@@ -91,7 +91,9 @@ export async function searchPatients(q: string, limit = 30) {
   const fileMatch = term.match(/^p-?0*(\d+)$/i);
   if (fileMatch) return base.where(and(eq(schema.patientProfiles.anonymized, false), eq(schema.patientProfiles.fileNo, Number(fileMatch[1])))).limit(limit);
   const phone = term.replace(/\s/g, "");
-  return base.where(and(eq(schema.patientProfiles.anonymized, false), or(ilike(schema.patientProfiles.fullName, `%${term}%`), ilike(schema.patientProfiles.phone, `%${phone}%`)))).limit(limit);
+  // a booking code finds the patient it belongs to (the full bookings list is gone: bookings are reached from here)
+  const code = sql`exists (select 1 from bookings b where b.patient_id = ${schema.patientProfiles.id} and b.code = ${term.toUpperCase()})`;
+  return base.where(and(eq(schema.patientProfiles.anonymized, false), or(ilike(schema.patientProfiles.fullName, `%${term}%`), ilike(schema.patientProfiles.phone, `%${phone}%`), code))).limit(limit);
 }
 
 /** Patient-requested deletion: delete personal and medical data, keep anonymised financial records. */

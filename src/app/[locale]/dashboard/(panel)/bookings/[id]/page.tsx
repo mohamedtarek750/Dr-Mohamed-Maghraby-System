@@ -10,7 +10,7 @@ import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
 import { Section, ActionButton } from "@/components/dash/kit";
 import { setNoShowAction } from "@/app/actions/staff";
-import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, RefundReturned, StaffReschedule, RecordPayment, ReturnDifference, TransferActions, CallRow, DocViewerButton, RefundControls } from "@/components/dash/booking-actions";
+import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, RefundReturned, StaffReschedule, RecordPayment, ReturnDifference, TransferActions, CallRow, DocViewerButton } from "@/components/dash/booking-actions";
 import { L, money, fileNo } from "@/lib/l";
 import { countryName } from "@/lib/countries";
 import { audit } from "@/server/lib/audit";
@@ -126,9 +126,9 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
             </ul>
             {d.refunds.length > 0 && <div className="mt-3 space-y-2">{d.refunds.map((r) => (
               <div key={r.id} className="rounded-lg border border-line p-2 text-sm">
-                <p>{L(locale, "استرداد", "Refund")}: <b>{money(r.amount, locale)}</b> · {r.status} {r.reason && `· ${r.reason}`}</p>
-                {!has("payments.refund") && has("payments.record_manual") && ["requested", "approved"].includes(r.status) && <RefundReturned refundId={r.id} amount={r.amount} />}
-                {has("payments.refund") && <RefundControls id={r.id} status={r.status} amount={r.amount} gateway={!!d.payments.find((x) => x.p.id === r.paymentId && x.p.channel === "gateway")} />}
+                <p>{["requested", "approved"].includes(r.status) ? L(locale, "مبلغ يُرد للمريض", "To return to the patient") : r.status === "sent" ? L(locale, "رُدّ للمريض", "Returned to the patient") : L(locale, "لم يعد مطلوبًا", "No longer needed")}: <b>{money(r.amount, locale)}</b></p>
+                {["requested", "approved"].includes(r.status) && <p className="text-xs text-muted">{L(locale, "اتفقي مع المريض على واتساب، حوّلي له المبلغ، ثم سجّليه هنا.", "Agree with the patient on WhatsApp, send the money, then record it here.")}</p>}
+                {(has("payments.refund") || has("payments.record_manual")) && ["requested", "approved"].includes(r.status) && <RefundReturned refundId={r.id} amount={r.amount} />}
               </div>
             ))}</div>}
           </Section>

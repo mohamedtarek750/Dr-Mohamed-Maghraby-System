@@ -222,7 +222,7 @@ describe("changing a period that has bookings", () => {
     return { owner, br, tpl, sess, people };
   }
 
-  it("B1: a time change moves bookings with the period; each patient may move once for free or cancel with a full refund", async () => {
+  it("B1: a time change moves bookings with the period; each patient may move once for free, and cancelling for a full refund goes through WhatsApp", async () => {
     const { owner, br, tpl, sess, people } = await bookedTemplate(2);
     // the normal rules would refuse both: cutoffs far away and the change limit already used up
     await setSetting("policy", { ...DEFAULTS.policy, rescheduleCutoffHours: 10_000, cancelCutoffHours: 10_000, maxReschedules: 1 });
@@ -245,12 +245,13 @@ describe("changing a period that has bookings", () => {
     expect(moved.price).toBe(ab.price);
     // only once
     await expect(rescheduleBooking({ id: a.user.id, isPatient: true, perms: new Set() }, a.booking.id, { sessionId: sess[1].id, visitType: "regular" })).rejects.toThrow("contact_clinic_to_reschedule");
-    // the other patient cancels with a full refund
-    const out = await cancelByPatient(c.user.id, c.booking.id);
-    expect(out.refund).toBe(c.booking.price);
-    expect((await booking(c.booking.id)).status).toBe("refund_pending");
+    // cancelling for a full refund goes through WhatsApp: the patient cannot do it on the site; staff record the money returned
+    await expect(cancelByPatient(c.user.id, c.booking.id)).rejects.toThrow("contact_clinic_to_cancel");
+    const { cancelByStaff } = await import("@/server/services/bookings");
+    await cancelByStaff(owner, c.booking.id, "schedule_change", true, { amount: c.booking.price, method: "instapay" }, { scheduleChange: true });
+    expect((await booking(c.booking.id)).status).toBe("refunded");
     const [ref] = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, c.booking.id));
-    expect(ref.amount).toBe(c.booking.price);
+    expect([ref.amount, ref.status]).toEqual([c.booking.price, "sent"]);
     void br;
   });
 

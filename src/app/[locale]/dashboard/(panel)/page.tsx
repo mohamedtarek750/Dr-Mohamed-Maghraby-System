@@ -2,15 +2,15 @@ import { whenLabel } from "@/lib/when";
 import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
-import { overview, attendanceFor } from "@/server/services/admin";
+import { overview } from "@/server/services/admin";
 import { getClinic } from "@/server/services/clinic";
 import { overdueReviews } from "@/server/services/bookings";
 import { addDays, cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
 import { Occ, Section, ActionButton } from "@/components/dash/kit";
-import { resolveAlertAction, setNoShowAction } from "@/app/actions/staff";
+import { resolveAlertAction } from "@/app/actions/staff";
 import { L } from "@/lib/l";
 import { ALL_PERMISSIONS } from "@/server/lib/permissions";
-import { Plus, Wallet, Phone, CalendarDays, ListChecks, TrendingUp, UserRoundSearch, Stethoscope } from "lucide-react";
+import { Plus, Wallet, Phone, CalendarDays, CalendarRange, TrendingUp, UserRoundSearch, Stethoscope } from "lucide-react";
 
 function Tile({ href, icon, title, hint, count }: { href: string; icon: React.ReactNode; title: string; hint: string; count?: number }) {
   return (
@@ -32,9 +32,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const o = await overview(cairoDate());
   const isOwner = ALL_PERMISSIONS.every((p) => v.perms.has(p));
   const occ = v.perms.has("bookings.view_occupancy");
-  const yesterday = addDays(cairoDate(), -1);
   const lateReviews = isOwner ? await overdueReviews() : [];
-  const att = !isOwner && v.perms.has("bookings.reschedule") ? await attendanceFor(yesterday) : [];
   const byDay = new Map<string, typeof o.sessions>();
   for (const s of o.sessions) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
   // attach each emergency to the period it falls in (or the branch's first period that day)
@@ -58,7 +56,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
       {isOwner && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Tile href="/dashboard/clinic-day" icon={<Stethoscope size={26} />} title={L(locale, "عيادة اليوم", "Clinic today")} hint={L(locale, "مرضى الفترة: علّم على كل مريض بعد الكشف", "This period's patients: tap each one when seen")} />
-          <Tile href="/dashboard/bookings" icon={<ListChecks size={26} />} title={L(locale, "الحجوزات", "Bookings")} hint={L(locale, "كل الحجوزات والمرضى في كل فترة", "All bookings and patients per period")} />
+          <Tile href="/dashboard/calendar" icon={<CalendarRange size={26} />} title={L(locale, "التقويم", "Calendar")} hint={L(locale, "فترات الأسبوع في كل الفروع ومرضى كل فترة", "The week's periods in every branch and each period's patients")} />
           <Tile href="/dashboard/schedule" icon={<CalendarDays size={26} />} title={L(locale, "المواعيد", "Schedule")} hint={L(locale, "أيام وساعات العمل والإجازات", "Working days, hours and days off")} />
           <Tile href="/dashboard/profit" icon={<TrendingUp size={26} />} title={L(locale, "الأرباح", "Profit")} hint={L(locale, "الإيراد والمصروفات والربح شهريًا", "Monthly revenue, expenses and profit")} />
           <Tile href="/dashboard/followup" icon={<UserRoundSearch size={26} />} title={L(locale, "مرضى لم يعودوا", "Patients to follow up")} hint={L(locale, "جاؤوا مرة واحدة أو غابوا أكثر من 3 شهور", "Came once or away more than 3 months")} />
@@ -69,31 +67,11 @@ export default async function Overview({ params, searchParams }: { params: Promi
           <span>{L(locale, `${lateReviews.length} إيصال تحويل لم يُراجَع منذ أكثر من ${c.transfer.reviewAlertMin} دقيقة من مواعيد التواصل`, `${lateReviews.length} transfer receipt(s) unreviewed for more than ${c.transfer.reviewAlertMin} minutes of contact hours`)}</span><span>←</span>
         </Link>
       )}
-      {isOwner && o.refundsPending > 0 && (
-        <Link href="/dashboard/refunds" className="flex items-center justify-between rounded-2xl border border-warn/30 bg-warn-soft p-4 font-semibold text-warn">
-          <span>{L(locale, `يوجد ${o.refundsPending} طلب استرداد ينتظر موافقتك`, `${o.refundsPending} refund request(s) waiting for your approval`)}</span><span>←</span>
-        </Link>
-      )}
       {!isOwner && v.perms.has("bookings.set_meeting_link") && o.onlineToSchedule.length > 0 && (
         <Section title={L(locale, `استشارات أونلاين تنتظر التأكيد وتحديد الموعد (${o.onlineToSchedule.length})`, `Online consultations to check and schedule (${o.onlineToSchedule.length})`)}>
           <ul className="space-y-1 text-sm">
             {o.onlineToSchedule.map((x) => (
               <li key={x.id}><Link href={`/dashboard/bookings/${x.id}`} className="flex justify-between gap-2 rounded-lg bg-warn-soft p-2 text-warn hover:underline"><span>{x.name} · <span dir="ltr">{x.code}</span></span><span>{fmtShortDate(x.date, locale)}</span></Link></li>
-            ))}
-          </ul>
-        </Section>
-      )}
-      {att.length > 0 && (
-        <Section title={L(locale, `حضور أمس — ${fmtShortDate(yesterday, locale)}`, `Yesterday's attendance — ${fmtShortDate(yesterday, locale)}`)}>
-          <p className="mb-2 text-xs text-muted">{L(locale, "من علّم عليه الدكتور «تم الكشف» حضر. اضغطي «لم يحضر» فقط أمام من غاب.", "Patients the doctor marked as seen came. Tap “did not come” only for those who missed.")}</p>
-          <ul className="divide-y divide-line">
-            {att.map((x) => (
-              <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <Link href={`/dashboard/bookings/${x.id}`} className="hover:underline">{x.name} <span className="text-muted">· {locale === "en" ? x.branchEn : x.branchAr}</span></Link>
-                {x.seenAt ? <span className="chip bg-ok-soft text-ok">{L(locale, "تم الكشف", "Seen")}</span> : x.noShowAt
-                  ? <span className="flex items-center gap-2"><span className="chip bg-warn-soft text-warn">{L(locale, "لم يحضر", "Did not come")}</span><ActionButton variant="ghost" action={setNoShowAction.bind(null, x.id, false)}>{L(locale, "تراجع", "Undo")}</ActionButton></span>
-                  : <ActionButton action={setNoShowAction.bind(null, x.id, true)}>{L(locale, "لم يحضر", "Did not come")}</ActionButton>}
-              </li>
             ))}
           </ul>
         </Section>
@@ -121,7 +99,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
                   <span className="flex gap-2">
                     <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "عادي", "Regular")} />
                     {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "مستعجل", "Urgent")} />}
-                    {v.perms.has("bookings.view") && <Link className="btn btn-secondary btn-sm border-crimson text-crimson" href={`/dashboard/bookings?session=${s.id}`}>{L(locale, "عرض المرضى", "View patients")}</Link>}
+                    {v.perms.has("bookings.view") && <Link className="btn btn-secondary btn-sm border-crimson text-crimson" href={`/dashboard/period/${s.id}`}>{L(locale, "عرض المرضى", "View patients")}</Link>}
                   </span>
                   {(emBy.get(s.id) ?? []).length > 0 && (
                     <span className="w-full rounded-lg bg-err-soft p-2 text-err">

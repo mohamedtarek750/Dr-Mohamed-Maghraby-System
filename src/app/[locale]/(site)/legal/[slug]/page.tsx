@@ -40,8 +40,8 @@ async function bookingPolicyText(locale: string) {
 - إذا كان الموعد الجديد أعلى سعرًا تدفع الفرق، وإذا كان أقل سعرًا يتفق معك الفريق على الباقي.
 
 ## الإلغاء والاسترداد
-- لإلغاء حجز مدفوع تواصل مع فريق العيادة. عند الموافقة يحوّل لك الفريق المبلغ المستحق ثم يلغي الحجز.
-- إذا ألغت العيادة الموعد يمكنك النقل مجانًا أو استرداد المبلغ كاملًا.`;
+- لإلغاء حجز مدفوع تواصل مع فريق العيادة على واتساب. يتفق معك الفريق على المبلغ المستحق ويحوّله لك، ثم يلغي الحجز.
+- إذا ألغت العيادة الموعد أو غيّرت وقت فترتك يمكنك النقل مجانًا، أو التواصل معنا على واتساب لإلغائه واسترداد المبلغ كاملًا.`;
   const en = `## Booking
 - You can book up to ${p.bookingWindowDays} days ahead. Online booking closes ${p.closeBeforeMin} minutes before the period starts.
 - With card or wallet payment the place is booked only once the payment succeeds; if the period fills up before your payment completes, the clinic team contacts you to return the full amount. The payment link is valid for ${p.holdOnlineMin} minutes.
@@ -56,8 +56,8 @@ async function bookingPolicyText(locale: string) {
 - If the new time costs more you pay the difference; if it costs less the team arranges the remainder with you.
 
 ## Cancellation and refunds
-- To cancel a paid booking, contact the clinic team. Once agreed, the team sends you the amount due and then cancels the booking.
-- If the clinic cancels, you can move for free or get a full refund.`;
+- To cancel a paid booking, contact the clinic team on WhatsApp. The team agrees the amount due with you, sends it, and then cancels the booking.
+- If the clinic cancels or changes your period's time, you can move for free, or contact us on WhatsApp to cancel it for a full refund.`;
   void money;
   return locale === "en" ? en : ar;
 }

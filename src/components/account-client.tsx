@@ -67,11 +67,11 @@ export function ReceiptUpload({ bookingId, patientId, uploaded }: { bookingId: s
 
 /**
  * The clinic changed this period's time: the patient may move once for free (same clinic, same visit type)
- * or cancel with a full refund, until the appointment starts.
+ * until the appointment starts (a full-refund cancel goes through WhatsApp).
  */
 export function FreeChange({ bookingId, branchId, visitType, who, paid }: { bookingId: string; branchId: string; visitType: "regular" | "urgent"; who?: { residence: string; nationality: string }; paid: number }) {
   const locale = useLocale(); const err = useErr(); const router = useRouter();
-  const [mode, setMode] = useState<"move" | "cancel" | null>(null);
+  const [mode, setMode] = useState<"move" | null>(null);
   const [days, setDays] = useState<Record<string, Day> | null>(null); const [date, setDate] = useState<string | null>(null);
   const [period, setPeriod] = useState<string | null>(null);
   const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
@@ -82,10 +82,7 @@ export function FreeChange({ bookingId, branchId, visitType, who, paid }: { book
     <div className="space-y-3">
       {e && <Alert>{err(e)}</Alert>}
       {!mode && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <button type="button" className="btn btn-primary" onClick={() => setMode("move")}>{L(locale, "نقل الموعد مجانًا", "Move it for free")}</button>
-          <button type="button" className="btn btn-secondary" onClick={() => setMode("cancel")}>{L(locale, "إلغاء واسترداد المبلغ كاملًا", "Cancel with a full refund")}</button>
-        </div>
+        <button type="button" className="btn btn-primary w-full" onClick={() => setMode("move")}>{L(locale, "نقل الموعد مجانًا", "Move it for free")}</button>
       )}
       {mode === "move" && (
         <div className="space-y-3 rounded-xl border border-line p-4">
@@ -109,15 +106,6 @@ export function FreeChange({ bookingId, branchId, visitType, who, paid }: { book
           <div className="flex gap-2">
             <button className="btn btn-primary flex-1" disabled={!period || pending} onClick={() => start(async () => { const r = await rescheduleAction(bookingId, period!, visitType); if (r.ok) { setMode(null); router.refresh(); } else setE(r.error); })}>{L(locale, "تأكيد النقل", "Confirm move")}</button>
             <button className="btn btn-secondary" onClick={() => setMode(null)}>{L(locale, "رجوع", "Back")}</button>
-          </div>
-        </div>
-      )}
-      {mode === "cancel" && (
-        <div className="space-y-3 rounded-xl border border-line p-4">
-          <p className="text-sm">{L(locale, `سيُلغى الحجز ويُرد إليك المبلغ المدفوع كاملًا (${money(paid, locale)}).`, `The booking will be cancelled and everything you paid (${money(paid, locale)}) returned.`)}</p>
-          <div className="flex gap-2">
-            <button className="btn btn-primary flex-1" disabled={pending} onClick={() => start(async () => { const r = await cancelBookingAction(bookingId); if (r.ok) router.refresh(); else setE(r.error); })}>{L(locale, "تأكيد الإلغاء", "Confirm cancellation")}</button>
-            <button className="btn btn-secondary" onClick={() => setMode(null)}>{L(locale, "تراجع", "Keep it")}</button>
           </div>
         </div>
       )}
