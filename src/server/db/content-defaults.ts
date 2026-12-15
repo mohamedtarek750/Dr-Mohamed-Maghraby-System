@@ -160,12 +160,16 @@ We may update these terms from time to time; the version published on the site a
   },
   "legal.disclaimer": {
     ar: `## إخلاء المسؤولية الطبية
-هذا الموقع للحجز فقط ولا يقدم أي نصيحة أو تشخيص طبي، ولا يغني عن الكشف.
+المحتوى المنشور في هذا الموقع، ومنه صفحات «أسئلة وإجابات» وفيديوهات الدكتور، محتوى توعوي عام. لا يُعد تشخيصًا ولا خطة علاج لحالتك، ولا يغني عن الكشف الطبي.
+
+راجع الطبيب في كل ما يخص حالتك، ولا تعتمد على ما تقرؤه أو تشاهده هنا في أي قرار علاجي.
 
 ## في حالات الطوارئ
 في حالة الطوارئ توجّه فورًا إلى أقرب مستشفى أو اتصل بالإسعاف على 123.`,
     en: `## Medical disclaimer
-This site is for booking only. It gives no medical advice or diagnosis and does not replace a consultation.
+The content on this site, including the "Questions & answers" pages and the doctor's videos, is general awareness content. It is not a diagnosis or a treatment plan for your condition and does not replace a medical consultation.
+
+See a doctor about anything that concerns your own condition, and do not base any treatment decision on what you read or watch here.
 
 ## In an emergency
 In an emergency, go to the nearest hospital immediately or call the ambulance on 123.`,

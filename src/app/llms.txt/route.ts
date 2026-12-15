@@ -1,6 +1,7 @@
 import { env } from "@/server/lib/env";
 import { loadClinic } from "@/server/services/clinic";
 import { WEEKDAYS } from "@/server/services/clinic";
+import { listQuestions } from "@/lib/questions";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const base = env.appUrl();
   const c = await loadClinic();
+  const questions = listQuestions(false); // published only
   const lines = [
     `# ${c.identity.nameEn}`,
     "",
@@ -29,7 +31,13 @@ export async function GET() {
     `- [Contact](${base}/en/contact)`,
     `- Arabic version: ${base}/`,
     "",
-    "The site is for booking only and gives no medical advice. In an emergency, go to the nearest hospital or call the ambulance on 123.",
+    ...(questions.length ? [
+      "## Questions answered by the doctor",
+      "Each page has a short written answer, the fuller text of what the doctor said, and a link to his video (in Arabic) on his official YouTube channel.",
+      ...questions.map((q) => `- [${q.en.question}](${base}/en/questions/${q.slug}) (Arabic: ${base}/questions/${q.slug}): ${q.en.shortAnswer}`),
+      "",
+    ] : []),
+    "The content is for awareness only and does not replace a medical consultation. In an emergency, go to the nearest hospital or call the ambulance on 123.",
   ];
   return new Response(lines.join("\n"), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
 }

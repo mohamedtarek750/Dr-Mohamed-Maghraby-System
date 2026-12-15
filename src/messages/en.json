@@ -6,6 +6,7 @@
     "online": "Online consultation",
     "prices": "Prices",
     "faq": "FAQ",
+    "questions": "Q&A",
     "contact": "Contact",
     "book": "Book now",
     "signIn": "Sign in",
@@ -41,7 +42,7 @@
     "address": "Address"
   },
   "footer": {
-    "emergency": "This site is for booking only and gives no medical advice. In an emergency go to the nearest hospital or call the ambulance on 123.",
+    "emergency": "The content is for awareness only and does not replace a medical consultation. In an emergency go to the nearest hospital or call the ambulance on 123.",
     "legal": "Legal",
     "rights": "All rights reserved"
   },
