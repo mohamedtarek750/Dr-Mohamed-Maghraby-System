@@ -4,7 +4,7 @@ import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
 import { addDays, cairoDate, cairoToUtc, fmtDate, fmtTime12 } from "../lib/time";
 import { isDate, isRestDay, isRestWeek, isSaturday, nextRestWeeks, weekStart, withNewCycle, type CycleSpec, type RestCycle } from "../lib/rest-cycle";
-import { affectedBookings, ensureSessions, forgetSessionsMemo, takenSeats } from "./schedule";
+import { affectedBookings, ensureSessions, forgetSessionsMemo, hasNewBookings, lockSessions, restOpeners, takenSeats } from "./schedule";
 import { getSetting, setSetting } from "./settings";
 import { notifyBooking } from "./notify";
 import type { NoticeSlot } from "../db/schema";
@@ -67,18 +67,34 @@ export async function markInformed(a: Actor, noticeId: string) {
 /* ================================================================== */
 /* A. Rest-week cycle                                                 */
 /* ================================================================== */
-/** Bookings that a new cycle would leave inside a rest day (one-off periods added for that day are fine). */
-async function bookingsOnRestDays(next: RestCycle) {
+/**
+ * Bookings that a new cycle would leave inside a rest day. One-off periods added for that day are fine; a merge or a
+ * one-day time change of the usual periods is not (it closes with the usual periods).
+ */
+async function bookingsOnRestDays(next: RestCycle, tx: DbOrTx = db) {
+  const ids = await periodsOnRestDays(next, tx, true);
+  return affectedBookings(ids, tx);
+}
+
+/** Upcoming open periods that would fall inside a rest day of this cycle (only those with a booking, if asked). */
+async function periodsOnRestDays(next: RestCycle, tx: DbOrTx, bookedOnly: boolean) {
   const today = cairoDate();
-  const booked = await db.select({ id: schema.sessions.id, date: schema.sessions.date }).from(schema.sessions)
-    .where(and(gte(schema.sessions.date, today), eq(schema.sessions.status, "open"), isNull(schema.sessions.exceptionId), gte(schema.sessions.startsAt, new Date()),
-      sql`exists (select 1 from bookings b where b.session_id = ${schema.sessions.id})`));
-  return affectedBookings(booked.filter((s) => isRestDay(next, s.date)).map((s) => s.id));
+  const rows = await tx.select({ id: schema.sessions.id, date: schema.sessions.date, exceptionId: schema.sessions.exceptionId }).from(schema.sessions)
+    .where(and(gte(schema.sessions.date, today), eq(schema.sessions.status, "open"), gte(schema.sessions.startsAt, new Date()),
+      bookedOnly ? sql`exists (select 1 from bookings b where b.session_id = ${schema.sessions.id})` : undefined));
+  const openers = await restOpeners(tx, rows.map((s) => s.exceptionId));
+  return rows.filter((s) => isRestDay(next, s.date) && !(s.exceptionId && openers.has(s.exceptionId))).map((s) => s.id);
 }
 
 async function applyCycle(a: Actor, before: RestCycle, next: RestCycle, action: string, data: Record<string, unknown>) {
   blockAffected(await bookingsOnRestDays(next));
-  await setSetting("restCycle", next);
+  await db.transaction(async (tx) => {
+    // lock every period the new rest days close and look again: a booking taken in one of them while this was being
+    // checked is caught here (and any booking after the save reads the new rest days)
+    await lockSessions(tx, await periodsOnRestDays(next, tx, false));
+    blockAffected(await bookingsOnRestDays(next, tx));
+    await setSetting("restCycle", next, tx);
+  });
   await audit(a.id, `schedule.${action}`, "settings", "restCycle", { ...data, before: { ...before, past: undefined }, after: { ...next, past: undefined } });
   const p = await getSetting("policy"); const today = cairoDate();
   // the new rest days lose their (unbooked) periods now; days that are no longer rest get theirs back
@@ -190,7 +206,7 @@ export async function updateTemplate(a: Actor, id: string, input: TemplateInput,
 
   const future = (await db.select().from(schema.sessions).where(and(eq(schema.sessions.templateId, id), gte(schema.sessions.startsAt, new Date()), eq(schema.sessions.status, "open"))))
     .filter((s) => s.date >= from);
-  const booked = await affectedBookings(future.map((s) => s.id));
+  let booked = await affectedBookings(future.map((s) => s.id));
   const bookedIn = (sid: string) => booked.filter((x) => x.session.id === sid);
   const lowered = (s: typeof future[number]) => {
     const here = bookedIn(s.id);
@@ -212,6 +228,12 @@ export async function updateTemplate(a: Actor, id: string, input: TemplateInput,
   const moved: { bookingId: string; before: NoticeSlot; after: NoticeSlot }[] = [];
   let kept = 0;
   await db.transaction(async (tx) => {
+    // lock the upcoming periods of this weekly period and look at their bookings again: one taken, moved or cancelled
+    // while this was being checked would otherwise be missed by the choice above (staff simply save again)
+    await lockSessions(tx, future.map((s) => s.id));
+    const fresh = await affectedBookings(future.map((s) => s.id), tx);
+    if (hasNewBookings(booked, fresh)) fail("bookings_changed", 409);
+    booked = fresh; // a hold that ran out meanwhile is simply left out
     // effective from a later date: the old row ends the day before, a new row carries the change from that date
     let targetId = id;
     // only the editable fields (callers may pass a whole row)
@@ -370,7 +392,12 @@ export async function mergePeriods(a: Actor, input: MergeInput, opts: { single?:
   for (const s of sources) { bookedR += await takenSeats(db, s.id, "regular"); bookedU += await takenSeats(db, s.id, "urgent"); }
   if (input.capacityRegular < bookedR || input.capacityUrgent < bookedU) fail("merge_capacity_short", 409, { regular: bookedR, urgent: bookedU });
 
-  const booked = await affectedBookings(ids);
+  let booked = await affectedBookings(ids);
+  // a merge (or one-day time change) of one-off periods only keeps opening the day as they did; one of the usual
+  // periods only rearranges them and closes with them if the date is or becomes a rest day
+  const openers = await restOpeners(db, sources.map((s) => s.exceptionId));
+  const fromOneOffs = sources.every((s) => !s.templateId && !!s.exceptionId && openers.has(s.exceptionId));
+  const reason = fromOneOffs ? `${why}_extra` : why;
   const [br] = await db.select().from(schema.branches).where(eq(schema.branches.id, input.branchId));
   const slot = (s: { startTime: string; endTime: string }): NoticeSlot => ({ date: input.date, startTime: s.startTime, endTime: s.endTime, branchAr: br?.nameAr ?? "", branchEn: br?.nameEn ?? "" });
   const after = slot(input);
@@ -379,8 +406,19 @@ export async function mergePeriods(a: Actor, input: MergeInput, opts: { single?:
   let targetId = "";
 
   await db.transaction(async (tx) => {
+    // lock the periods being joined and look at their bookings again: a booking, move or cancel that landed while this
+    // was being checked must not be left behind in a period that is closing (staff simply save again)
+    await lockSessions(tx, ids);
+    const still = await tx.select({ id: schema.sessions.id, status: schema.sessions.status }).from(schema.sessions).where(inArray(schema.sessions.id, ids));
+    if (still.length !== ids.length || still.some((s) => s.status !== "open")) fail("bookings_changed", 409);
+    const fresh = await affectedBookings(ids, tx);
+    if (hasNewBookings(booked, fresh)) fail("bookings_changed", 409);
+    booked = fresh; // a hold that ran out meanwhile is simply left out
+    let r = 0, u = 0;
+    for (const s of sources) { r += await takenSeats(tx as never, s.id, "regular"); u += await takenSeats(tx as never, s.id, "urgent"); }
+    if (input.capacityRegular < r || input.capacityUrgent < u) fail("merge_capacity_short", 409, { regular: r, urgent: u });
     const [ex] = await tx.insert(schema.scheduleExceptions).values({ branchId: input.branchId, date: input.date, kind: "extra", startTime: input.startTime, endTime: input.endTime,
-      capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, reason: why }).returning();
+      capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, reason }).returning();
     const fields = { status: "open", startTime: input.startTime, endTime: input.endTime, startsAt, endsAt, capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent,
       templateId: null, exceptionId: ex.id, meetingLink: sources.find((s) => s.meetingLink)?.meetingLink ?? null };
     // a merged period that starts when one of the old ones started takes over that row (one period per start time)

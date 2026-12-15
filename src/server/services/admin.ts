@@ -7,7 +7,7 @@ import { normalizeEmail, permissionsOf, rolePermissions } from "../auth/core";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { ALL_PERMISSIONS, FOLLOWS, type Permission } from "../lib/permissions";
-import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, takenSeats } from "./schedule";
+import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, lockSessions, takenSeats } from "./schedule";
 import { cairoDate, cairoToUtc, addDays } from "../lib/time";
 import { getSetting, setSetting, type SettingKey, DEFAULTS } from "./settings";
 import { notifyBooking } from "./notify";
@@ -93,6 +93,12 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
   const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff"), isNull(schema.users.removedAt)));
   if (!u) fail("not_found", 404);
   await guardTargetUser(a, userId);
+  // changing someone's email or switching them on or off decides who can sign in to that account: never for someone
+  // who holds more than the actor (a new email plus "forgot password" would hand over their account)
+  const emailChanges = input.email != null && normalizeEmail(input.email) !== u!.email;
+  if (userId !== a.id && (emailChanges || (input.active != null && input.active !== u!.active))) await guardNotAbove(a, userId);
+  // nobody switches their own account off (it would lock them out with no one able to notice)
+  if (userId === a.id && input.active === false && !(await isOwner(a.id))) fail("cannot_deactivate_self", 403);
   if (input.roleId != null && input.roleId !== u!.roleId) {
     if (userId === a.id && !(await isOwner(a.id))) fail("cannot_change_own_permissions", 403);
     await guardRoleAssign(a, input.roleId);
@@ -286,10 +292,18 @@ export async function deleteTemplate(a: Actor, id: string) {
  */
 export async function closeDate(a: Actor, input: { branchId: string; date: string; reason?: string }) {
   need(a, "schedule.manage_exceptions");
-  const sessions = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
+  let sessions = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
   const affected = await affectedBookings(sessions.map((s) => s.id));
   if (affected.length) fail("affected_bookings", 409, { count: affected.length, bookings: affected.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, phone: x.patient.phone, date: x.session.date, startTime: x.session.startTime, endTime: x.session.endTime, branchId: x.session.branchId, status: x.booking.status })) });
   await db.transaction(async (tx) => {
+    // lock the day's periods and look again: a booking or hold taken while this was being checked stops the close
+    // (every booking locks its period first, and after this commits a new one finds the day closed)
+    await lockSessions(tx, sessions.map((s) => s.id));
+    const now = await tx.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
+    await lockSessions(tx, now.map((s) => s.id)); // a period added to that day meanwhile is locked and closed too
+    sessions = now;
+    const late = await affectedBookings(sessions.map((s) => s.id), tx);
+    if (late.length) fail("affected_bookings", 409, { count: late.length, bookings: late.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, phone: x.patient.phone, date: x.session.date, startTime: x.session.startTime, endTime: x.session.endTime, branchId: x.session.branchId, status: x.booking.status })) });
     await tx.insert(schema.scheduleExceptions).values({ branchId: input.branchId, date: input.date, kind: "closed", reason: input.reason });
     for (const s of sessions) {
       const [has] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(sql`${schema.bookings.sessionId} = ${s.id} or ${schema.bookings.pendingSessionId} = ${s.id}`).limit(1);
@@ -415,8 +429,12 @@ export async function savePrice(a: Actor, branchId: string, visitType: string, p
 }
 export async function saveMethod(a: Actor, key: string, input: { enabled: boolean; instructionsAr?: string | null; instructionsEn?: string | null }) {
   need(a, "payment_methods.manage");
-  await db.update(schema.paymentMethods).set(input).where(eq(schema.paymentMethods.key, key));
-  await audit(a.id, "payment_method.changed", "payment_method", key, input);
+  // only these three fields: a method's kind, key and gateway setup are never changed from the dashboard
+  const text = (x: unknown) => (x == null ? null : String(x).slice(0, 2000));
+  const patch = { enabled: input.enabled === true, instructionsAr: text(input.instructionsAr), instructionsEn: text(input.instructionsEn) };
+  const [m] = await db.update(schema.paymentMethods).set(patch).where(eq(schema.paymentMethods.key, key)).returning({ key: schema.paymentMethods.key });
+  if (!m) fail("not_found", 404);
+  await audit(a.id, "payment_method.changed", "payment_method", key, patch);
 }
 const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage" };
 /** Settings only the Owner (the doctor) may change, whatever permissions others were given. */

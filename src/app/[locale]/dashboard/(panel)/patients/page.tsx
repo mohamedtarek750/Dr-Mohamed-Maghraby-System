@@ -33,10 +33,10 @@ export default async function Patients({ params, searchParams }: { params: Promi
                 <span className="space-x-1 rtl:space-x-reverse">
                   <Link href={`/dashboard/patients/${m.profile_id}`} className="text-crimson underline">{m.full_name}</Link>
                   <span>↔</span>
-                  {m.account_profile_id ? <Link href={`/dashboard/patients/${m.account_profile_id}`} className="text-crimson underline">{m.account_name || m.email}</Link> : <span>{m.account_name || m.email}</span>}
+                  {m.account_profile_id ? <Link href={`/dashboard/patients/${m.account_profile_id}`} className="text-crimson underline">{m.account_profile_name || m.account_name || m.email}</Link> : <span>{m.account_name || m.email}</span>}
                   {contact && <span dir="ltr">({m.phone})</span>}
                 </span>
-                <ActionButton action={mergeIntoAccountAction.bind(null, m.profile_id, m.user_id)} confirmText={m.account_profile_id ? L(locale, "دمج الملفين في ملف واحد ونقل كل الحجوزات والمستندات إلى حساب المريض؟", "Merge both records into one and move all bookings and documents to the patient's account?") : L(locale, "ربط ملف المريض بهذا الحساب؟", "Link this record to that account?")}>{m.account_profile_id ? L(locale, "دمج في ملف واحد", "Merge into one") : L(locale, "ربط بالحساب", "Link to account")}</ActionButton>
+                <ActionButton action={mergeIntoAccountAction.bind(null, m.profile_id, m.user_id)} confirmText={m.account_profile_id ? L(locale, `دمج ملف «${m.full_name}» في ملف «${m.account_profile_name ?? ""}» ونقل كل الحجوزات والمستندات إلى حساب المريض؟ تأكد أنهما نفس الشخص.`, `Merge “${m.full_name}” into “${m.account_profile_name ?? ""}” and move all bookings and documents to the patient's account? Make sure they are the same person.`) : L(locale, `ربط ملف «${m.full_name}» بحساب ${m.account_name || m.email}؟`, `Link “${m.full_name}” to ${m.account_name || m.email}'s account?`)}>{m.account_profile_id ? L(locale, "دمج في ملف واحد", "Merge into one") : L(locale, "ربط بالحساب", "Link to account")}</ActionButton>
               </li>
             ))}
           </ul>

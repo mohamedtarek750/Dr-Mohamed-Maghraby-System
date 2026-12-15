@@ -43,7 +43,7 @@ export function FixEmail({ profileId, email }: { profileId: string; email: strin
   if (!open) return <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{L(locale, "تصحيح البريد", "Fix email")}</button>;
   return (
     <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); run(() => fixPatientEmailAction(profileId, v)); }}>
-      <p className="text-sm text-muted">{L(locale, "استخدمها فقط إذا كتب المريض بريده خطأ، بعد التأكد منه بالهاتف. يُسجَّل التغيير في سجل العمليات.", "Use only if the patient mistyped their email, after confirming it by phone. The change is logged.")}</p>
+      <p className="text-sm text-muted">{L(locale, "استخدمها فقط إذا كتب المريض بريده خطأ، بعد التأكد منه بالهاتف. يصل المريض رمز تأكيد على البريد الجديد، ويصل البريد القديم إشعار بالتغيير، ويُسجَّل التغيير في سجل العمليات.", "Use only if the patient mistyped their email, after confirming it by phone. The patient gets a confirmation code at the new address, the old address is told about the change, and the change is logged.")}</p>
       <input className="input" dir="ltr" type="email" value={v} onChange={(e) => setV(e.target.value)} />
       {view}{ok && <p className="text-sm text-ok">✓</p>}
       <div className="flex gap-2"><button className="btn btn-primary btn-sm" disabled={pending || !v.includes("@")}>{L(locale, "حفظ البريد", "Save email")}</button>

@@ -7,7 +7,7 @@ import { completeRescheduleAfterPayment, confirmPaidBooking, holdActive, logEven
 import { takenSeats } from "./schedule";
 import { getSetting } from "./settings";
 import { notifyBooking, notifyStaff } from "./notify";
-import { audit } from "../lib/audit";
+import { audit, rateLimit } from "../lib/audit";
 
 export type Method = typeof schema.paymentMethods.$inferSelect;
 
@@ -35,6 +35,7 @@ export async function availableMethods(opts: { online: boolean; atCheckout?: boo
 /** Start a gateway payment for a booking hold, a reschedule difference, or the rest of a confirmed booking's price
  *  (e.g. after the team moved it to a dearer period). Amount always computed on the server. */
 export async function startGatewayPayment(accountId: string, bookingId: string, methodKey: string) {
+  await rateLimit(`pay:${accountId}`, 15, 600); // each try creates an order at the gateway
   const [row] = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles, u: schema.users })
     .from(schema.bookings)
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
@@ -91,7 +92,13 @@ export async function processGatewayResult(r: GatewayResult, from?: "mock" | "pa
   const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.id, r.paymentId)).catch(() => []);
   if (!pay) return "rejected_unknown";
   if (from && pay.provider !== from) return "rejected_unknown"; // a callback can only settle a payment started with that gateway
-  // Paymob signs its own order number, not our reference: the callback must be for the order made for this payment
+  // Paymob signs its own order number, not our reference: the callback must be for the order made for this payment.
+  // A Paymob payment with no order number on record cannot be matched, so its callback is refused (the check with
+  // Paymob itself, on the return page and in the daily job, still settles it).
+  if (from === "paymob" && !pay.providerRef?.startsWith("order:")) {
+    await audit(null, "payment.order_unknown", "payment", pay.id, { got: r.orderId ?? null });
+    return "rejected_unknown";
+  }
   if (pay.providerRef?.startsWith("order:") && (r.orderId || from === "paymob") && pay.providerRef !== `order:${r.orderId ?? ""}`) {
     await audit(null, "payment.order_mismatch", "payment", pay.id, { got: r.orderId ?? null });
     return "rejected_unknown";
@@ -204,6 +211,23 @@ export async function reconcileGatewayPayments() {
   }
   if (unknown) await db.insert(schema.staffAlerts).values({ kind: "payment_unverified", bookingId: null, message: `${unknown} online payment(s) have no result from the gateway yet — check them in the Paymob dashboard` });
   return { checked: rows.length, fixed, unknown };
+}
+
+/**
+ * The patient is back from the payment page and the gateway's callback has not arrived yet: ask Paymob directly for
+ * this one payment (at most every 30 seconds) and apply the real result, so a paid booking is confirmed in minutes,
+ * not at the next morning's check. Nothing is changed while the payment is still open at Paymob.
+ */
+export async function reconcileOnePayment(paymentId: string) {
+  const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.id, paymentId));
+  if (!pay || pay.status !== "pending" || pay.channel !== "gateway" || pay.provider !== "paymob") return null;
+  const provider = paymentProvider();
+  if (!provider.inquire || !process.env.PAYMOB_API_KEY) return null;
+  try { await rateLimit(`inquire:${paymentId}`, 1, 30); } catch { return null; }
+  let res: GatewayResult | null;
+  try { res = await provider.inquire(paymentId); } catch { return null; }
+  if (!res || res.pending) return null;
+  return processGatewayResult(res);
 }
 
 /** Two people paid for the last place at the same moment: the later one is refunded in full automatically,

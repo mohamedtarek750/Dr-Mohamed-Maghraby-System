@@ -25,6 +25,9 @@ export type Transfer = {
   receiptWindowMin: number;
   /** a receipt still not reviewed after this many minutes of contact hours is flagged to the Owner */
   reviewAlertMin: number;
+  /** a receipt still under review after this many hours releases its place (the Owner is told; staff can still
+   *  confirm the money later, then the booking takes a free place or the team moves it). 0 = never */
+  reviewReleaseHours: number;
   /** at most this many places per period may wait for a transfer or be under review at once */
   maxPendingPerPeriod: number;
   /** after this many missed receipt windows, manual transfer is switched off for the account (0 = never) */
@@ -108,7 +111,7 @@ export const DEFAULTS = {
     youtube: "https://www.youtube.com/@dr.mohamedmaghraby",
     tiktok: "https://www.tiktok.com/@mohamed.maghrabyy",
   } as Identity,
-  transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59", receiptWindowMin: 20, reviewAlertMin: 120, maxPendingPerPeriod: 3, strikeLimit: 2 } as Transfer,
+  transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59", receiptWindowMin: 20, reviewAlertMin: 120, reviewReleaseHours: 24, maxPendingPerPeriod: 3, strikeLimit: 2 } as Transfer,
   restCycle: REST_CYCLE_DEFAULT as RestCycle,
   onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } as OnlinePricing,
   clinicRules: { markAttendance: true, visitForms: true } as ClinicRules,

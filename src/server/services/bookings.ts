@@ -118,15 +118,25 @@ export async function pendingTransfers(tx: Tx | typeof db, sessionId: string) {
  */
 export async function transferStrikes(tx: Tx | typeof db, accountId: string) {
   const [r] = (await tx.execute(sql`select count(*)::int as n from bookings b join users u on u.id = b.account_id
-    where b.account_id = ${accountId} and b.source = 'online' and b.hold_kind = 'transfer' and b.receipt_due_at is not null
-      and b.receipt_due_at <= now() and (b.receipt_at is null or b.receipt_at > b.receipt_due_at)
-      and b.status <> 'cancelled' and (u.transfer_reset_at is null or b.created_at > u.transfer_reset_at)`)) as unknown as { n: number }[];
+    where b.account_id = ${accountId} and b.source = 'online' and b.hold_kind = 'transfer' and (u.transfer_reset_at is null or b.created_at > u.transfer_reset_at)
+      and (
+        (b.receipt_due_at is not null and b.receipt_due_at <= now() and (b.receipt_at is null or b.receipt_at > b.receipt_due_at) and b.status <> 'cancelled')
+        -- a transfer the team rejected (no money arrived for the receipt sent) counts too
+        or exists (select 1 from booking_events e where e.booking_id = b.id and e.type = 'transfer_rejected')
+      )`)) as unknown as { n: number }[];
   return Number(r?.n ?? 0);
 }
 
 /** Why manual transfer is not offered to this patient for this period (null = it is offered). Online payment is unaffected. */
-export async function transferBlock(tx: Tx | typeof db, opts: { accountId?: string | null; sessionId?: string | null }): Promise<"transfer_period_cap" | "transfer_strikes" | null> {
+export async function transferBlock(tx: Tx | typeof db, opts: { accountId?: string | null; sessionId?: string | null }): Promise<"transfer_period_cap" | "transfer_strikes" | "transfer_too_late" | null> {
   const tr = await getSetting("transfer", tx);
+  if (opts.sessionId) {
+    // booking closes before the full receipt window would end: the window would be cut short (and a patient who
+    // needs the usual time would be counted as missing it), so only online payment is offered for this period
+    const [s] = await tx.select({ startsAt: schema.sessions.startsAt }).from(schema.sessions).where(eq(schema.sessions.id, opts.sessionId));
+    const policy = await getSetting("policy", tx);
+    if (s && s.startsAt.getTime() - policy.closeBeforeMin * 60_000 - Date.now() < tr.receiptWindowMin * 60_000) return "transfer_too_late";
+  }
   if (opts.sessionId && tr.maxPendingPerPeriod >= 0 && (await pendingTransfers(tx, opts.sessionId)) >= tr.maxPendingPerPeriod) return "transfer_period_cap";
   if (opts.accountId && tr.strikeLimit > 0 && (await transferStrikes(tx, opts.accountId)) >= tr.strikeLimit) return "transfer_strikes";
   return null;
@@ -377,7 +387,9 @@ export async function setComplimentary(actor: { id: string; perms: Set<string> }
 /* ------------------------------------------------------------------ */
 /* Manual transfer queue (staff)                                      */
 /* ------------------------------------------------------------------ */
-export async function confirmTransfer(actorId: string, bookingId: string, input: { method: string; reference?: string; receiptFileId?: string | null; amount?: number }) {
+export async function confirmTransfer(actorId: string, bookingId: string,
+  input: { method: string; reference?: string; receiptFileId?: string | null; amount?: number; acceptDifferent?: boolean },
+  opts: { mayOverride?: boolean } = {}) {
   if (!["instapay", "vodafone_cash", "international_transfer"].includes(input.method)) fail("invalid_method");
   const res = await db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
@@ -388,16 +400,33 @@ export async function confirmTransfer(actorId: string, bookingId: string, input:
       if (!input.reference?.trim() || input.reference.trim().length < 4) fail("reference_required");
       if (input.amount == null) fail("amount_required");
     }
-    const amount = input.amount ?? b.price - b.amountPaid;
+    const due = b.price - b.amountPaid;
+    const amount = input.amount ?? due;
+    // a different amount than what is owed: only with the "change amount" permission (checked here, against the locked
+    // booking), and only once the staff member has seen the difference and confirmed it
+    if (amount !== due) {
+      if (!opts.mayOverride) fail("forbidden_override_amount", 403);
+      if (!input.acceptDifferent) fail("transfer_amount_differs", 409, { expected: due, received: amount });
+    }
     const [p] = await tx.insert(schema.payments).values({
       bookingId: b.id, provider: "manual", channel: "manual", method: input.method, amount, currency: b.currency, status: "succeeded",
       reference: input.reference, receiptFileId: input.receiptFileId ?? null, recordedBy: actorId, processedAt: new Date(),
     }).returning();
+    // staff confirmed the money before the receipt window ended: the patient met it (never a missed window)
+    if (!b.receiptAt && b.receiptDueAt && b.receiptDueAt > new Date()) await tx.update(schema.bookings).set({ receiptAt: new Date() }).where(eq(schema.bookings.id, b.id));
     const r = await confirmPaidBooking(tx, b.id, amount, actorId, p.id);
+    const detail = { method: input.method, amount, expected: due, ...(amount !== due ? { difference: amount - due } : {}) };
+    if (amount !== due && r !== "needs_resolution") {
+      // the booking is confirmed either way; the difference is flagged for the team (and more than owed is to be returned)
+      if (amount > due) await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId: p.id, amount: amount - due, reason: "transfer_more_than_price" });
+      await tx.insert(schema.staffAlerts).values({ kind: "transfer_amount_differs", bookingId: b.id, message: amount > due
+        ? `تأكد تحويل (${b.code}) بمبلغ ${amount} جنيه والمطلوب ${due} — أرجع ${amount - due} جنيه للمريض ثم سجّلها من صفحة الحجز`
+        : `تأكد تحويل (${b.code}) بمبلغ ${amount} جنيه والمطلوب ${due} — باقي ${due - amount} جنيه على المريض` });
+    }
     // the hold had ended and the period is full: the money is recorded, a full refund is requested, and staff move the
     // booking to another period at no charge (the refund request is then dropped) or send the refund
-    if (r === "needs_resolution") { await audit(actorId, "booking.transfer_confirmed_no_seat", "booking", b.id, { method: input.method }, tx); return r; }
-    await audit(actorId, "booking.transfer_confirmed", "booking", b.id, { method: input.method }, tx);
+    if (r === "needs_resolution") { await audit(actorId, "booking.transfer_confirmed_no_seat", "booking", b.id, detail, tx); return r; }
+    await audit(actorId, "booking.transfer_confirmed", "booking", b.id, detail, tx);
     return r;
   });
   if (res !== "needs_resolution") await notifyBooking(bookingId, "confirmed");
@@ -617,7 +646,9 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     return { kind: "moved", booking: u };
   });
   if (result.kind === "moved") await notifyBooking(bookingId, "rescheduled", { note: `الموعد السابق كان يوم ${fromDate} وتم نقله للموعد الموضح أعلاه. / Your previous appointment was on ${fromDate}; it has been moved to the time above.` });
-  if (result.kind === "moved" && fromSession) await freed(bookingId, fromSession);
+  // a booking moved by staff to clear a period for a schedule change (closing a day, removing a period) frees no place
+  // anyone can take: the period is about to close, so nobody waiting for it is told a place opened
+  if (result.kind === "moved" && fromSession && !(target.scheduleChange && !actor.isPatient)) await freed(bookingId, fromSession);
   return result;
 }
 
@@ -723,7 +754,8 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
   });
   if (sentAmount > 0) await notifyBooking(bookingId, "refund_sent", { amount: sentAmount });
   await notifyBooking(bookingId, "cancelled", { note: byClinic ? "يمكنك نقل موعدك مجانًا أو استرداد المبلغ كاملًا — تواصل مع العيادة. / You can move your appointment for free or get a full refund — contact the clinic." : undefined });
-  await freed(bookingId);
+  // cancelled to clear a period for a schedule change: the period is about to close, so nobody waiting is told a place opened
+  if (!opts.scheduleChange) await freed(bookingId);
 }
 
 export async function approveRefund(actor: { id: string; perms: Set<string> }, refundId: string, amount?: number) {
@@ -772,6 +804,20 @@ export async function rejectRefund(actor: { id: string; perms: Set<string> }, re
 
 /** Marks expired holds (cosmetic: seat counting already ignores them). Sends expiry emails once. */
 export async function sweepExpiredHolds() {
+  // a receipt under review keeps its place only for a limited time: a fake receipt cannot hold a place forever.
+  // The place is released with the other ended holds below, and the Owner is told (the money can still be confirmed)
+  const tr = await getSetting("transfer");
+  if (tr.reviewReleaseHours > 0) {
+    const stale = await db.update(schema.bookings).set({ holdExpiresAt: new Date() })
+      .where(and(eq(schema.bookings.status, "awaiting_transfer"), sql`${schema.bookings.receiptAt} is not null`, eq(schema.bookings.holdExpiresAt, UNDER_REVIEW),
+        sql`${schema.bookings.receiptAt} <= now() - make_interval(hours => ${tr.reviewReleaseHours})`))
+      .returning({ id: schema.bookings.id, code: schema.bookings.code });
+    for (const r of stale) {
+      await db.insert(schema.staffAlerts).values({ kind: "review_released", bookingId: r.id,
+        message: `إيصال تحويل بقي قيد المراجعة أكثر من ${tr.reviewReleaseHours} ساعة دون تأكيد أو رفض (${r.code}) — تحرر المكان. إن وصل المال فأكّده من صفحة الحجز، وإلا فارفضه.` });
+      await db.insert(schema.bookingEvents).values({ bookingId: r.id, type: "review_released", fromStatus: "awaiting_transfer", toStatus: "awaiting_transfer", data: { hours: tr.reviewReleaseHours } });
+    }
+  }
   const rows = await db.update(schema.bookings).set({ status: "expired" })
     .where(and(inArray(schema.bookings.status, ["pending_payment", "awaiting_transfer"]), sql`${schema.bookings.holdExpiresAt} <= now()`))
     .returning({ id: schema.bookings.id, status: schema.bookings.status });

@@ -1,7 +1,7 @@
 import { and, eq, gt, isNull, lt, ne, inArray, sql } from "drizzle-orm";
 import { generateSecret, generateURI, verify as totpVerify } from "otplib";
 import { db, schema } from "../db";
-import { hashPassword, randomToken, sha256, sixDigit, verifyPassword } from "../lib/crypto";
+import { hashPassword, openTotpSecret, randomToken, sha256, sealTotpSecret, sixDigit, verifyPassword } from "../lib/crypto";
 import { audit, rateLimit } from "../lib/audit";
 import { fail } from "../lib/errors";
 import { env } from "../lib/env";
@@ -237,7 +237,9 @@ export async function completeTwoFactor(sessionToken: string, code: string, user
   let ok = false;
   const clean = code.replace(/\s/g, "");
   if (u.totpEnabled && u.totpSecret && /^\d{6}$/.test(clean)) {
-    ok = (await totpVerify({ secret: u.totpSecret, token: clean, epochTolerance: 30 })).valid;
+    ok = (await totpVerify({ secret: openTotpSecret(u.totpSecret), token: clean, epochTolerance: 30 })).valid;
+    // a code works once: the same code seen again within its time window (e.g. read over a shoulder) is refused
+    if (ok) { try { await rateLimit(`totp-used:${u.id}:${clean}`, 1, 120); } catch { ok = false; } }
   }
   if (!ok && u.emailOtp2fa && /^\d{6}$/.test(clean)) {
     try { await consumeCode(u.id, "login_2fa", clean); ok = true; } catch { ok = false; }
@@ -259,14 +261,14 @@ export async function completeTwoFactor(sessionToken: string, code: string, user
 /* ------------ two-factor setup ------------ */
 export async function startTotpSetup(userId: string, email: string) {
   const secret = generateSecret();
-  await db.update(schema.users).set({ totpSecret: secret, totpEnabled: false }).where(eq(schema.users.id, userId));
+  await db.update(schema.users).set({ totpSecret: sealTotpSecret(secret), totpEnabled: false }).where(eq(schema.users.id, userId));
   const uri = generateURI({ issuer: "Dr. Mohamed Maghraby", label: email, secret });
   return { secret, uri };
 }
 export async function confirmTotpSetup(userId: string, code: string) {
   const [u] = await db.select().from(schema.users).where(eq(schema.users.id, userId));
   if (!u?.totpSecret) fail("code_invalid");
-  const ok = (await totpVerify({ secret: u.totpSecret!, token: code.replace(/\s/g, ""), epochTolerance: 30 })).valid;
+  const ok = (await totpVerify({ secret: openTotpSecret(u.totpSecret!), token: code.replace(/\s/g, ""), epochTolerance: 30 })).valid;
   if (!ok) fail("code_invalid");
   const codes = Array.from({ length: 8 }, () => randomToken(6).replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase().padEnd(8, "X"));
   await db.update(schema.users).set({ totpEnabled: true, emailOtp2fa: false, twoFactorPrompted: true, backupCodes: codes.map(sha256) }).where(eq(schema.users.id, userId));
@@ -286,6 +288,7 @@ export async function disableTwoFactor(userId: string, actorId: string) {
 
 /* ------------ passwords ------------ */
 export async function changePassword(user: User, current: string, next: string, keepSid: string | null) {
+  await rateLimit(`pw:${user.id}`, 10, 900);
   if (!(await verifyPassword(current, user.passwordHash))) fail("bad_current_password");
   await setNewPassword(user, next, keepSid);
 }

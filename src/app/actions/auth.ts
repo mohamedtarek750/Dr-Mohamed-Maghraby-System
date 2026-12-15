@@ -7,7 +7,7 @@ import { fail } from "@/server/lib/errors";
 import { env } from "@/server/lib/env";
 import { db, schema } from "@/server/db";
 import { eq } from "drizzle-orm";
-import { audit } from "@/server/lib/audit";
+import { audit, rateLimit } from "@/server/lib/audit";
 
 const Email = z.string().trim().email().max(200);
 
@@ -124,6 +124,7 @@ export async function disable2faAction(input: { password: string }) {
     if (!v) fail("session_expired", 401);
     if (v!.user.kind === "staff" && env.staff2fa()) fail("forbidden", 403);
     const { verifyPassword } = await import("@/server/lib/crypto");
+    await rateLimit(`pw:${v!.user.id}`, 10, 900); // guessing the password here is limited like signing in
     if (!(await verifyPassword(input.password, v!.user.passwordHash))) fail("bad_current_password");
     await auth.disableTwoFactor(v!.user.id, v!.user.id);
   });

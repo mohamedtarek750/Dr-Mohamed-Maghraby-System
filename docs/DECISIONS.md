@@ -206,3 +206,53 @@ the link to the account goes. Refused for the only person left and while a booki
 - **Test payments only in test mode.** `mockCheckoutOutcome` and `/api/webhooks/mock` refuse unless
   `PAYMENT_PROVIDER=mock` (and, on the live site, `ALLOW_MOCK_PAYMENTS=true`), so a test payment left from the trial can
   never be completed after the switch to Paymob.
+
+### Six edge cases in the booking logic (December 2026)
+
+- **Only a one-off period opens a rest day.** A one-day time change or a merge of the usual periods is stored as an
+  `extra` exception (`day_change`, `merged`) but no longer opens a rest day (`opensRestDay`, `restOpeners`): it closes
+  with the usual periods, is left out of the patient and staff lists, and its bookings are listed when a rest cycle
+  would cover its date. A time change or merge made from one-off periods keeps opening the day (`day_change_extra`,
+  `merged_extra`). Rows already saved as `merged`/`day_change` count as made from usual periods.
+- **No "a place opened" email while staff clear a period.** A move or cancel made for a schedule change
+  (`scheduleChange`, the "Move"/"Cancel, full refund" list shown when a change is refused) does not tell the waitlist,
+  and the waitlist is never told about a period on a rest day. If staff clear a day and then do not close it, the
+  waitlist is not told for those places.
+- **Confirming a transfer before the receipt deadline is not a missed window.** Staff confirming the money while the
+  window is still open records the receipt time, so the transfer is never counted as a strike.
+- **Manual transfer is offered only when the whole receipt window fits** before booking closes
+  (`transfer_too_late`); card and wallet stay available. A window is therefore never cut short.
+- **Schedule changes lock the periods they touch.** Closing a day, joining periods, changing a period for one day,
+  editing a weekly period and saving the rest cycle lock those periods and read their bookings again in the same
+  transaction. A booking that lands meanwhile stops the change (`affected_bookings`, or `bookings_changed`: staff
+  save again) instead of being left in a closed period.
+- **A transfer amount that differs from what is owed is flagged.** The "change amount" permission is checked on the
+  locked booking, the staff member sees the difference and confirms it once more (`transfer_amount_differs`), the
+  team gets an alert, and money above the price opens a refund request (`transfer_more_than_price`). Less than owed
+  confirms the booking with the rest still owed (payable online).
+### Remaining pre-launch fixes (December 2026)
+
+- **Paymob callbacks need an order number on record.** A Paymob payment saved without Paymob's order number cannot be
+  matched to a signed callback, so its callback is refused (`payment.order_unknown`); asking Paymob directly still
+  settles it. When the patient comes back from the payment page and the callback has not arrived, the return page asks
+  Paymob for that one payment (at most every 30 seconds) instead of waiting for the morning check.
+- **Staff edits.** Changing a staff member's email or switching them on/off follows "never someone above you"
+  (`guardNotAbove`); nobody but the Owner switches their own account off; the fields are validated.
+- **A patient's email fixed by the team is not confirmed by the team's word.** The new address gets a confirmation code
+  (booking and uploads wait until it is confirmed) and the old address is always told.
+- **Merging records.** A record from another account is never merged (`merge_different_accounts`). "Possible matches"
+  offers a merge only when the account has exactly one person with that phone (family accounts often share one), and
+  the confirmation names both records.
+- **Payment method edits** change only on/off and the instructions.
+- **A receipt under review holds its place for `transfer.reviewReleaseHours` (24, 0 = never).** Then the place is
+  released and the Owner is alerted (`review_released`); the money can still be confirmed later. A transfer the team
+  rejected counts as a missed window for the account.
+- **The database is woken before the daily job** (and the connection waits up to 30 seconds), so the first step no
+  longer times out at 5 AM.
+- **Contact hours may run past midnight** (e.g. 13:00 to 01:00) in every hold and review timer.
+- **Small security items.** The authenticator secret is stored encrypted with a key derived from `AUTH_SECRET`
+  (changing that secret means setting the app up again); each authenticator code works once; checks of the current
+  password, new payment requests and the public availability pages are rate-limited; meeting, map and social links
+  accept web addresses only; the waiting list needs a confirmed email.
+- The urgent check at payment time is covered by the hold added for card and wallet payments: a paid hold keeps its
+  place, so a later change of the urgent rule no longer sends it to "needs resolution".

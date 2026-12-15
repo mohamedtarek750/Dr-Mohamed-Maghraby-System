@@ -42,19 +42,27 @@ export function weekdayOf(dateStr: string): number {
 /**
  * Hold expiry that only counts minutes inside the daily contact hours (Cairo time),
  * capped by `cap` (the moment online booking closes for the period).
+ * Contact hours may run past midnight (e.g. 13:00 to 01:00): each day's window then ends on the next day.
  */
 export function expiryWithinHours(start: Date, minutes: number, open: string, close: string, cap?: Date): Date {
+  const overnight = close <= open;
   let remaining = minutes;
   let cursor = new Date(start);
-  for (let guard = 0; guard < 400 && remaining > 0; guard++) {
+  for (let guard = 0; guard < 800 && remaining > 0; guard++) {
     const day = cairoDate(cursor);
-    const o = cairoToUtc(day, open);
-    const c = cairoToUtc(day, close);
-    if (cursor < o) cursor = o;
-    if (cursor >= c) { cursor = cairoToUtc(addDays(day, 1), open); continue; }
-    const avail = (c.getTime() - cursor.getTime()) / 60000;
+    // the windows that can hold this moment: today's, and (past midnight) yesterday's that ends this morning
+    const wins = (overnight ? [addDays(day, -1), day] : [day])
+      .map((d) => ({ o: cairoToUtc(d, open), c: cairoToUtc(overnight ? addDays(d, 1) : d, close) }));
+    const w = wins.find((x) => cursor >= x.o && cursor < x.c);
+    if (!w) {
+      // outside contact hours: move to the next opening
+      const next = wins.map((x) => x.o).filter((o) => o > cursor).sort((p, q) => p.getTime() - q.getTime())[0];
+      cursor = next ?? cairoToUtc(addDays(day, 1), open);
+      continue;
+    }
+    const avail = (w.c.getTime() - cursor.getTime()) / 60000;
     if (avail >= remaining) { cursor = new Date(cursor.getTime() + remaining * 60000); remaining = 0; }
-    else { remaining -= avail; cursor = cairoToUtc(addDays(day, 1), open); }
+    else { remaining -= avail; cursor = w.c; }
   }
   if (cap && cursor > cap) return cap;
   return cursor;
