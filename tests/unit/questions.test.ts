@@ -36,6 +36,18 @@ describe("questions section", () => {
     }
   });
 
+  it("a written answer has both languages, and its direct answer is 40 to 60 words", () => {
+    for (const q of QUESTIONS) {
+      if (q.needsTranscript) continue;
+      for (const t of [q.ar, q.en]) expect(t.shortAnswer.trim() && t.body.trim(), q.slug).toBeTruthy();
+      const words = q.ar.shortAnswer.trim().split(/\s+/).length;
+      expect(words, q.slug).toBeGreaterThanOrEqual(40);
+      expect(words, q.slug).toBeLessThanOrEqual(60);
+      expect(q.ar.body, q.slug).toContain("## ");
+      expect(q.en.body.split("## ").length, q.slug).toBe(q.ar.body.split("## ").length);
+    }
+  });
+
   it("a draft never shows on the live site, written or not", () => {
     const all = [make("live"), make("written-draft", { status: "draft" }), make("empty-draft", { status: "draft", needsTranscript: true, ar: { question: "س؟", shortAnswer: "", body: "" } })];
     expect(listQuestions(false, all).map((q) => q.slug)).toEqual(["live"]);

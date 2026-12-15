@@ -39,6 +39,11 @@ export default async function QuestionPage({ params }: P) {
         <Link href="/questions" className="hover:text-crimson">{L(locale, "أسئلة وإجابات", "Questions & answers")}</Link>
       </nav>
       {!isLive(q) && <p className="chip mt-3 bg-warn-soft text-warn">{L(locale, "مسودة للمراجعة: لا تظهر في الموقع الحي", "Draft for review: not shown on the live site")}</p>}
+      {!isLive(q) && q.reviewNote && (
+        <p lang="ar" dir="rtl" className="mt-3 rounded-xl border border-dashed border-line p-3 text-sm text-muted">
+          <b>ملاحظة للمراجعة:</b> {q.reviewNote}
+        </p>
+      )}
       <h1 className="mt-3 text-3xl font-bold leading-snug">{t.question}</h1>
       <p className="mt-5 text-lg leading-loose text-ink">{t.shortAnswer}</p>
 

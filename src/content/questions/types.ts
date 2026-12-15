@@ -29,6 +29,8 @@ export type Question = {
   sensitive?: boolean;
   /** date the doctor reviewed the text, YYYY-MM-DD */
   reviewedAt: string | null;
+  /** a note for the doctor's review (Arabic); shown on the draft page only, never on a live page */
+  reviewNote?: string;
   /** the video on the doctor's official YouTube channel; one video serves one question only */
   video: { id: string; title: string; publishedAt: string | null; durationSec: number | null };
   ar: QuestionText;
