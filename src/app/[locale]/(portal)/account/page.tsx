@@ -1,5 +1,5 @@
 import { setRequestLocale } from "next-intl/server";
-import { CalendarPlus, ClipboardList, Pill } from "lucide-react";
+import { CalendarPlus, ClipboardList } from "lucide-react";
 import { whenLabel } from "@/lib/when";
 import { Link } from "@/i18n/navigation";
 import { requirePatient } from "@/server/web/current";
@@ -33,7 +33,6 @@ export default async function AccountHome({ params }: { params: Promise<{ locale
   const stat = (label: string, value: string) => (
     <div className="card p-4"><p className="text-xs text-muted">{label}</p><p className="mt-1 text-lg font-bold">{value}</p></div>
   );
-  const meds = d.profiles.filter((p) => p.medications);
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">{L(locale, "مرحبًا، ", "Hello, ")}{v.user.name || v.user.email}</h1>
@@ -56,14 +55,14 @@ export default async function AccountHome({ params }: { params: Promise<{ locale
       <section aria-labelledby="next">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 id="next" className="text-lg font-bold">{L(locale, "موعدك القادم", "Your next visit")}</h2>
-          {d.next && <Link href="/book" className="btn btn-secondary btn-sm">{L(locale, "حجز جديد", "New booking")}</Link>}
+          {d.next && <Link href="/account/book" className="btn btn-secondary btn-sm">{L(locale, "حجز جديد", "New booking")}</Link>}
         </div>
         {d.next ? (
           <div className="space-y-2">{d.upcoming.map((r) => <Booking key={r.b.id} r={r} />)}</div>
         ) : (
           <div className="card flex flex-col items-center gap-3 p-6 text-center">
             <p className="text-ink-soft">{L(locale, "لا يوجد لديك موعد قادم.", "You have no upcoming visit.")}</p>
-            <Link href="/book" className="btn btn-primary"><CalendarPlus size={18} aria-hidden />{L(locale, "احجز موعدك القادم", "Book your next visit")}</Link>
+            <Link href="/account/book" className="btn btn-primary"><CalendarPlus size={18} aria-hidden />{L(locale, "احجز موعدك القادم", "Book your next visit")}</Link>
           </div>
         )}
       </section>
@@ -78,15 +77,6 @@ export default async function AccountHome({ params }: { params: Promise<{ locale
         {d.visits.length > 0 && <Link href="/account/visits" className="mt-2 inline-block text-sm font-semibold text-crimson">{L(locale, "كل الزيارات ←", "All visits →")}</Link>}
       </section>
 
-      <section className="card space-y-2 p-5" aria-labelledby="meds">
-        <div className="flex items-center justify-between gap-2">
-          <h2 id="meds" className="flex items-center gap-2 font-bold"><Pill size={18} className="text-crimson" aria-hidden />{L(locale, "أدويتك الحالية", "Your current medicines")}</h2>
-          <Link href="/account/settings#patients" className="btn btn-secondary btn-sm">{meds.length ? L(locale, "تعديل", "Edit") : L(locale, "إضافة", "Add")}</Link>
-        </div>
-        {meds.length ? meds.map((p) => (
-          <div key={p.id} className="text-sm">{many && <p className="font-semibold">{p.fullName}</p>}<p className="whitespace-pre-wrap text-ink-soft">{p.medications}</p></div>
-        )) : <p className="text-sm text-muted">{L(locale, "اكتب الأدوية التي تتناولها الآن ليطّلع عليها الطبيب.", "List the medicines you take now so the doctor can see them.")}</p>}
-      </section>
     </div>
   );
 }

@@ -92,6 +92,23 @@ export async function seed() {
     }
   }
 
+  // jobs v10 (one time): the booking role is called "the manager"; a name the clinic already changed is kept
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_roles_v10"));
+    if (!mark) {
+      await db.update(schema.roles).set({ nameAr: "المديرة" }).where(and(eq(schema.roles.key, "booking_staff"), eq(schema.roles.nameAr, "موظفة الحجز")));
+      await db.update(schema.roles).set({ nameEn: "Manager" }).where(and(eq(schema.roles.key, "booking_staff"), eq(schema.roles.nameEn, "Booking staff")));
+      // the manager can do what the confirmation job does; without it she could not add a confirmation staff member
+      const [manager] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
+      // and she may record a courtesy visit (no charge); each one is listed for the doctor with her name
+      // and she sees the activity log, where every change carries the name and e-mail of who made it
+      for (const permission of ["bookings.set_call_status", "bookings.complimentary", "audit.view"]) {
+        if (manager) await db.insert(schema.rolePermissions).values({ roleId: manager.id, permission }).onConflictDoNothing();
+      }
+      await db.insert(schema.settings).values({ key: "migration_roles_v10", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
+
   await db.insert(schema.visitTypes).values([
     { key: "regular", nameAr: "كشف عادي", nameEn: "Regular visit", sort: 1 },
     { key: "urgent", nameAr: "كشف مستعجل", nameEn: "Urgent visit", sort: 2 },
@@ -352,7 +369,7 @@ export async function seed() {
   for (const [email, roleKey, name] of staff) {
     if (!email) continue;
     const e = email.trim().toLowerCase();
-    const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, e));
+    const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, e), eq(schema.users.kind, "staff")));
     if (exists) continue;
     const [role] = await db.select().from(schema.roles).where(eq(schema.roles.key, roleKey));
     const hash = pw ? await hashPassword(pw) : null;

@@ -20,6 +20,7 @@ export default async function Schedule({ params, searchParams }: { params: Promi
   const templates = await currentTemplates([branch.id]);
   const rest = await restCycleView();
   const exceptions = await db.select().from(schema.scheduleExceptions).where(and(eq(schema.scheduleExceptions.branchId, branch.id), gte(schema.scheduleExceptions.date, cairoDate()))).orderBy(asc(schema.scheduleExceptions.date));
+  const places = await (await import("@/server/services/admin")).placesOfBranch(branch.id);
   const [urgent] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branch.id), eq(schema.branchPrices.visitType, "urgent")));
   return (
     <div className="space-y-4">
@@ -48,7 +49,7 @@ export default async function Schedule({ params, searchParams }: { params: Promi
             <div className="mt-4"><RestCyclePanel cycle={rest.cycle} upcoming={rest.upcoming} today={rest.today} canManage={v.perms.has("schedule.manage")} canExceptions={v.perms.has("schedule.manage_exceptions")} /></div>
           </details>
         )}
-        <ScheduleManager key={`f-${branch.id}`} part="fixed" branchId={branch.id} isOnline={branch.isOnline} urgentOffered={!!urgent?.offered}
+        <ScheduleManager key={`f-${branch.id}`} part="fixed" branchId={branch.id} isOnline={branch.isOnline} urgentOffered={!!urgent?.offered} places={places}
           templates={templates.map((t) => ({ id: t.id, weekday: t.weekday, startTime: t.startTime, endTime: t.endTime, capacityRegular: t.capacityRegular, capacityUrgent: t.capacityUrgent, active: t.active, validFrom: t.validFrom, validTo: t.validTo }))}
           exceptions={exceptions.map((e) => ({ id: e.id, date: e.date, kind: e.kind, startTime: e.startTime, endTime: e.endTime, capacityRegular: e.capacityRegular, capacityUrgent: e.capacityUrgent, reason: e.reason }))}
           canManage={v.perms.has("schedule.manage")} canExceptions={v.perms.has("schedule.manage_exceptions")} />
@@ -58,7 +59,7 @@ export default async function Schedule({ params, searchParams }: { params: Promi
           <h2 className="text-xl font-bold">{L(locale, "استثناءات", "Exceptions")}</h2>
           <p className="text-sm text-muted">{L(locale, "يوم واحد أو فترة واحدة فقط، ثم يعود النظام الثابت كما هو.", "One day or one period only; then the fixed schedule carries on as before.")}</p>
         </div>
-        <ScheduleManager key={`e-${branch.id}`} part="exceptions" branchId={branch.id} isOnline={branch.isOnline} urgentOffered={!!urgent?.offered}
+        <ScheduleManager key={`e-${branch.id}`} part="exceptions" branchId={branch.id} isOnline={branch.isOnline} urgentOffered={!!urgent?.offered} places={places}
           templates={templates.map((t) => ({ id: t.id, weekday: t.weekday, startTime: t.startTime, endTime: t.endTime, capacityRegular: t.capacityRegular, capacityUrgent: t.capacityUrgent, active: t.active, validFrom: t.validFrom, validTo: t.validTo }))}
           exceptions={exceptions.map((e) => ({ id: e.id, date: e.date, kind: e.kind, startTime: e.startTime, endTime: e.endTime, capacityRegular: e.capacityRegular, capacityUrgent: e.capacityUrgent, reason: e.reason }))}
           canManage={v.perms.has("schedule.manage")} canExceptions={v.perms.has("schedule.manage_exceptions")} />

@@ -6,7 +6,7 @@ import { audit, rateLimit } from "../lib/audit";
 import { fail } from "../lib/errors";
 import { env } from "../lib/env";
 import { sendEmail } from "../providers/email";
-import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
+import { ALL_PERMISSIONS, FOLLOWS, type Permission } from "../lib/permissions";
 
 export type User = typeof schema.users.$inferSelect;
 export const PATIENT_SESSION_DAYS = 30;
@@ -49,11 +49,19 @@ export async function destroyOtherSessions(userId: string, keepSid: string | nul
 }
 
 /* ------------ permissions ------------ */
-/** Staff who get operational alert emails: never owner accounts (the doctor gets only the morning summary). */
-export async function alertPermissions(user: Pick<User, "id" | "kind" | "roleId">): Promise<Set<Permission>> {
-  if (user.kind !== "staff" || !user.roleId) return new Set();
-  const [role] = await db.select({ isOwner: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, user.roleId));
-  return role?.isOwner ? new Set() : permissionsOf(user);
+/** Active staff who receive one kind of automatic e-mail: allowed by their permissions and not switched off by them. */
+export async function staffRecipients(kind: import("../lib/staff-emails").StaffEmailKind): Promise<string[]> {
+  const { wantsEmail } = await import("../lib/staff-emails");
+  const { and, isNull } = await import("drizzle-orm");
+  const staff = await db.select({ u: schema.users, isOwner: schema.roles.isOwner, roleKey: schema.roles.key }).from(schema.users)
+    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
+    .where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true), isNull(schema.users.removedAt)));
+  const to: string[] = [];
+  for (const { u, isOwner, roleKey } of staff) {
+    const perms = await permissionsOf(u);
+    if (wantsEmail(kind, u.emailPrefs, isOwner, (p) => perms.has(p as Permission), !!FOLLOWS[roleKey])) to.push(u.email);
+  }
+  return to;
 }
 
 /** Short per-server cache of a staff member's permissions (saves 3 queries on every page). */
@@ -67,18 +75,27 @@ export async function permissionsOf(user: Pick<User, "id" | "kind" | "roleId">):
   permMemo.set(mk, { at: Date.now() + 30_000, perms });
   return new Set(perms);
 }
+/** What a role allows. A role that follows another (the developer follows the manager) has exactly that role's permissions. */
+export async function rolePermissions(role: { id: string; key: string; isOwner: boolean }): Promise<string[]> {
+  if (role.isOwner) return [...ALL_PERMISSIONS];
+  let roleId = role.id;
+  if (FOLLOWS[role.key]) {
+    const [lead] = await db.select({ id: schema.roles.id }).from(schema.roles).where(eq(schema.roles.key, FOLLOWS[role.key]));
+    if (!lead) return [];
+    roleId = lead.id;
+  }
+  const rp = await db.select().from(schema.rolePermissions).where(eq(schema.rolePermissions.roleId, roleId));
+  return rp.map((r) => r.permission);
+}
 async function loadPermissions(user: Pick<User, "id" | "kind" | "roleId">): Promise<Set<Permission>> {
   if (!user.roleId) return new Set();
   const [role] = await db.select().from(schema.roles).where(eq(schema.roles.id, user.roleId));
-  let perms: Set<string>;
-  if (role?.isOwner) perms = new Set(ALL_PERMISSIONS);
-  else {
-    const rp = await db.select().from(schema.rolePermissions).where(eq(schema.rolePermissions.roleId, user.roleId));
-    perms = new Set(rp.map((r) => r.permission));
-  }
-  if (!role?.isOwner) {
+  if (!role) return new Set();
+  const perms = new Set<string>(await rolePermissions(role));
+  if (!role.isOwner) {
     const ov = await db.select().from(schema.userPermissionOverrides).where(eq(schema.userPermissionOverrides.userId, user.id));
-    for (const o of ov) o.granted ? perms.add(o.permission) : perms.delete(o.permission);
+    // someone in a role that follows another is never given more than that role: only removals count
+    for (const o of ov) o.granted ? (FOLLOWS[role.key] ? null : perms.add(o.permission)) : perms.delete(o.permission);
   }
   return perms as Set<Permission>;
 }
@@ -132,7 +149,8 @@ export async function signUp(input: { email: string; password: string; phone: st
   if (!phone) fail("phone_invalid");
   if (!patientPasswordRule(input.password)) fail("password_weak");
   if (!input.consent) fail("consent_required");
-  const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, email));
+  // a staff member may also be a patient: only another patient account on the address stands in the way
+  const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, "patient")));
   if (exists) fail("email_taken");
   const [user] = await db.insert(schema.users).values({
     kind: "patient", email, phone, name: (await import("../services/patients")).cleanName(input.name), locale: input.locale, passwordHash: await hashPassword(input.password),
@@ -179,8 +197,9 @@ export async function signIn(input: { email: string; password: string; ip: strin
   // only a wrong one is refused as "too many attempts"
   const acctBusy = (await recentCount(acctKey, 900)) >= 30;
   const failed = async () => { await rateLimit(failKey, 1_000, 900).catch(() => {}); await rateLimit(acctKey, 1_000, 900).catch(() => {}); };
-  const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email));
-  if (!user || !user.active || (input.staff ? user.kind !== "staff" : user.kind !== "patient")) {
+  // one address may hold a patient account and a staff account: each sign-in page opens only its own
+  const [user] = await db.select().from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, input.staff ? "staff" : "patient")));
+  if (!user || !user.active) {
     await verifyPassword(input.password, "scrypt$AAAA$AAAA"); // equalise timing
     await failed();
     fail(acctBusy ? "too_many_attempts" : "bad_credentials", acctBusy ? 429 : 400);
@@ -280,10 +299,10 @@ export async function setNewPassword(user: User, next: string, keepSid: string |
   await audit(user.id, "auth.password_changed", "user", user.id);
 }
 
-export async function requestPasswordReset(emailRaw: string, ip: string) {
+export async function requestPasswordReset(emailRaw: string, ip: string, staff = false) {
   await rateLimit(`reset:${ip}`, 10, 3600);
   const email = normalizeEmail(emailRaw);
-  const [u] = await db.select().from(schema.users).where(eq(schema.users.email, email));
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, staff ? "staff" : "patient")));
   if (!u || !u.active) return { code: null };
   await rateLimit(`code:${u.id}`, 8, 3600);
   const code = await issueCode(u.id, "reset_password");
@@ -292,8 +311,8 @@ export async function requestPasswordReset(emailRaw: string, ip: string) {
   void code;
   return { code: null };
 }
-export async function resetPassword(emailRaw: string, code: string, next: string) {
-  const [u] = await db.select().from(schema.users).where(eq(schema.users.email, normalizeEmail(emailRaw)));
+export async function resetPassword(emailRaw: string, code: string, next: string, staff = false) {
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.email, normalizeEmail(emailRaw)), eq(schema.users.kind, staff ? "staff" : "patient")));
   if (!u) fail("code_invalid");
   await consumeCode(u!.id, "reset_password", code);
   const rule = u!.kind === "staff" ? passwordRule : patientPasswordRule;

@@ -66,7 +66,7 @@ const ManualInput = z.object({
   visitType: z.enum(["regular", "urgent", "emergency"]), isFollowUp: z.boolean().optional(), allowSameDay: z.boolean().optional(),
   patient: z.union([z.object({ id: uuid }), z.object({ fullName: z.string().trim().min(3).max(150), age: z.coerce.number().int().min(0).max(120).nullable(), phone: z.string().max(30) })]),
   payment: z.object({ method: z.enum(["instapay", "vodafone_cash", "cash", "bank_transfer", "other"]), amount: z.coerce.number().int().min(0).optional(), reference: z.string().max(120).optional(), receiptFileId: uuid.nullable().optional() }).nullable(),
-  saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(),
+  saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(), complimentary: z.boolean().optional(),
   residenceCountry: z.string().regex(/^[A-Z]{2}$/).optional(), nationality: z.string().regex(/^[A-Z]{2}$/).optional(),
 });
 export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
@@ -83,9 +83,13 @@ export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
     if (d.visitType === "emergency" && !em) fail("invalid_input");
     if (d.visitType !== "emergency" && !d.sessionId) fail("invalid_input");
     const sessionId = em ? await B.emergencySession(em.branchId, em.date) : d.sessionId!;
-    const b = await B.createManualBooking(a, { sessionId, emergencyTime: em?.time, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay, residenceCountry: d.residenceCountry, nationality: d.nationality });
+    const b = await B.createManualBooking(a, { sessionId, emergencyTime: em?.time, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.complimentary ? null : d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay, residenceCountry: d.residenceCountry, nationality: d.nationality, complimentary: d.complimentary });
     return { id: b.id, code: b.code };
   });
+}
+/** A booking nobody paid for becomes a courtesy visit (no charge, never counted as income), or goes back to its listed price. */
+export async function setComplimentaryAction(bookingId: string, on: boolean) {
+  return act(async () => { const a = await staff("bookings.complimentary"); await B.setComplimentary(a, uuid.parse(bookingId), z.boolean().parse(on)); });
 }
 export async function findPatientsAction(q: string) {
   return act(async () => {
@@ -121,10 +125,10 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
         needsResidence = !!brow?.isOnline && !bk.residenceCountry; // a clinic patient moving online: ask where they live
         if (brow?.isOnline) {
           // online: the place and price follow the patient's group, period by period
-          const { onlineOffer, ownCategories } = await import("@/server/services/online-seats");
+          const { onlineOffer, patientGroup, urgentPrice } = await import("@/server/services/online-seats");
           const cfg = await getSetting("onlineSeats");
-          const own = ownCategories(res, nat);
-          prices.regular = cfg.prices[own[0]]; prices.urgent = Math.max(cfg.prices.urgent, ...own.map((c) => cfg.prices[c]));
+          const group = patientGroup(res, nat);
+          prices.regular = cfg.prices[group]; prices.urgent = urgentPrice(cfg, group);
           offers = new Map();
           for (const x of list) offers.set(x.id, (await onlineOffer(db, x, res, nat, bk.id))?.visitType ?? null);
         }
@@ -167,6 +171,7 @@ export async function setCallStatusAction(bookingId: string, status: string, not
     const st = z.enum(["not_called", "confirmed", "no_answer", "reschedule", "wont_come"]).parse(status);
     await db.update(schema.bookings).set({ callStatus: st, callNote: note?.slice(0, 500) ?? null }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
     await db.insert(schema.bookingEvents).values({ bookingId, type: "call_status", data: { status: st, note }, actorId: a.id });
+    await audit(a.id, "booking.call_status", "booking", bookingId, { status: st });
   });
 }
 export async function receiptReceivedAction(bookingId: string, reference?: string) {
@@ -312,7 +317,7 @@ export async function fixPatientEmailAction(profileId: string, email: string) {
     if (!p?.accountId) fail("not_found", 404);
     const [u] = await db.select().from(schema.users).where(eq(schema.users.id, p!.accountId!));
     if (!u || u.kind !== "patient") fail("not_found", 404);
-    const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, e));
+    const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, e), eq(schema.users.kind, "patient")));
     if (taken && taken.id !== u!.id) fail("email_taken");
     // an email the patient already confirmed is a working address, not a typo: only a manager may replace it
     if (u!.emailVerifiedAt && !a.perms.has("users.manage")) fail("forbidden", 403);
@@ -362,8 +367,9 @@ export async function mergePatientsAction(keepId: string, dropId: string) {
 /* ---------- schedule ---------- */
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-export async function addTemplateAction(input: { branchId: string; weekday: number; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
-  return act(async () => { const a = await staff("schedule.manage"); await A.addTemplate(a, z.object({ branchId: uuid, weekday: z.number().int().min(0).max(6), startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0).max(500), capacityUrgent: z.number().int().min(0).max(500) }).parse(input)); });
+/** A new weekly period: its day and times only (the number of places comes from the clinic settings). */
+export async function addTemplateAction(input: { branchId: string; weekday: number; startTime: string; endTime: string }) {
+  return act(async () => { const a = await staff("schedule.manage"); await A.addTemplate(a, z.object({ branchId: uuid, weekday: z.number().int().min(0).max(6), startTime: HHMM, endTime: HHMM }).parse(input)); });
 }
 export async function updateTemplateAction(id: string, input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean }, opts: { effectiveFrom?: string; bookedDates?: "apply" | "keep" } = {}) {
   return act(async () => { const a = await staff("schedule.manage"); return A.updateTemplate(a, uuid.parse(id), z.object({ startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0), capacityUrgent: z.number().int().min(0), defaultMeetingLink: z.string().url().nullable().optional().or(z.literal("").transform(() => null)), active: z.boolean() }).parse(input), { effectiveFrom: opts.effectiveFrom ? DATE.parse(opts.effectiveFrom) : undefined, bookedDates: opts.bookedDates ? z.enum(["apply", "keep"]).parse(opts.bookedDates) : undefined }); });
@@ -410,7 +416,7 @@ export async function markInformedAction(noticeId: string) {
   return act(async () => { const a = await staff("bookings.set_call_status"); await SC.markInformed(a, uuid.parse(noticeId)); });
 }
 export async function extraPeriodAction(input: { branchId: string; date: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
-  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.addExtraPeriod(a, { ...input, branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), startTime: HHMM.parse(input.startTime), endTime: HHMM.parse(input.endTime) }); });
+  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.addExtraPeriod(a, { ...input, capacityRegular: z.number().int().min(0).max(500).parse(input.capacityRegular), capacityUrgent: z.number().int().min(0).max(500).parse(input.capacityUrgent), branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), startTime: HHMM.parse(input.startTime), endTime: HHMM.parse(input.endTime) }); });
 }
 export async function mergePeriodsAction(input: { branchId: string; date: string; sessionIds: string[]; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
   return act(async () => {
@@ -471,17 +477,37 @@ export async function saveClinicRulesAction(v: typeof DEFAULTS.clinicRules) {
 export async function saveMonthlyReportAction(v: typeof DEFAULTS.monthlyReport) {
   return act(async () => { const a = await staff(); await A.saveSetting(a, "monthlyReport", z.object({ enabled: z.boolean() }).parse(v)); });
 }
-export async function saveOnlineSeatsAction(v: typeof DEFAULTS.onlineSeats) {
+/**
+ * Online places: how many, who may take each one, when an empty one opens to others, and the price of each group.
+ * Unless `force`, nothing is saved while upcoming days hold more bookings than the new places take: the days come back.
+ */
+export async function saveOnlineSeatsAction(v: typeof DEFAULTS.onlineSeats, force = false) {
   return act(async () => {
     const a = await staff("prices.manage");
-    const n = z.number().int().min(0).max(100), money = z.number().int().min(0).max(1_000_000);
-    const cats = (t: z.ZodTypeAny) => z.object({ egyptian: t, resident: t, abroad: t, foreign: t, urgent: t });
-    const d = z.object({ seats: cats(n), prices: cats(money), releaseHours: z.number().int().min(0).max(24 * 30),
-      releaseTo: z.object({ urgent: z.boolean(), abroad: z.boolean(), foreign: z.boolean() }) }).parse(v) as typeof DEFAULTS.onlineSeats;
-    if (Object.values(d.seats).reduce((x, y) => x + y, 0) < 1) fail("invalid_input");
+    const money = z.number().int().min(0).max(1_000_000), kind = z.enum(["egypt", "egyptianAbroad", "foreignAbroad", "urgent"]);
+    const d = z.object({
+      places: z.array(z.object({ accepts: z.array(kind).min(1).max(4), releaseHours: z.number().int().min(0).max(24 * 30), releaseTo: z.array(kind).max(4) })).min(1).max(50),
+      prices: z.object({ egypt: money, egyptianAbroad: money, foreignAbroad: money, urgent: money }),
+    }).parse(v);
+    // tidy: no doubles, nothing opened to a kind the place already takes, no hours without anybody to open to
+    const cfg = { prices: d.prices, places: d.places.map((p) => {
+      const accepts = [...new Set(p.accepts)], releaseTo = [...new Set(p.releaseTo)].filter((k) => !accepts.includes(k));
+      return { accepts, releaseTo: p.releaseHours ? releaseTo : [], releaseHours: releaseTo.length ? p.releaseHours : 0 };
+    }) };
+    const seats = await import("@/server/services/online-seats");
+    if (!force) { const conflicts = await seats.seatConflicts(cfg); if (conflicts.length) return { conflicts }; }
     const before = await getSetting("onlineSeats");
-    await (await import("@/server/services/online-seats")).saveOnlineSeats(d);
-    await audit(a.id, "settings.onlineSeats_changed", "settings", "onlineSeats", { before, after: d });
+    await seats.saveOnlineSeats(cfg);
+    await audit(a.id, "settings.onlineSeats_changed", "settings", "onlineSeats", { before, after: cfg });
+    return { conflicts: [] };
+  });
+}
+/** Places in every period of a clinic branch (set beside its prices, never in the schedule). */
+export async function saveBranchPlacesAction(branchId: string, regular: number, urgent: number) {
+  return act(async () => {
+    const a = await staff("prices.manage");
+    const n = z.number().int().min(0).max(500);
+    return A.saveBranchPlaces(a, uuid.parse(branchId), { regular: n.parse(regular), urgent: n.parse(urgent) });
   });
 }
 export async function saveOnlinePricingAction(v: typeof DEFAULTS.onlinePricing) {
@@ -518,8 +544,36 @@ export async function saveContentAction(key: string, ar: string, en: string) {
 }
 
 /* ---------- users & roles ---------- */
-export async function inviteStaffAction(input: { email: string; name: string; roleId: string }) {
-  return act(async () => { const a = await staff("users.manage"); const r = await A.inviteStaff(a, { email: z.string().email().parse(input.email), name: z.string().min(1).max(100).parse(input.name), roleId: uuid.parse(input.roleId) }); return { link: r.link }; });
+/** The owner takes a deactivated staff member off the list; their past actions stay in the log under their name. */
+export async function removeStaffAction(userId: string) {
+  return act(async () => { const a = await staff("users.manage"); await A.removeStaff(a, uuid.parse(userId)); });
+}
+/** Each staff member switches their own automatic e-mails on or off (only the kinds their permissions cover). */
+export async function setEmailPrefAction(kind: string, on: boolean) {
+  return act(async () => {
+    const a = await staff();
+    const { emailChoices } = await import("@/server/lib/staff-emails");
+    const [role] = a.user.roleId ? await db.select({ isOwner: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, a.user.roleId)) : [];
+    const k = z.string().max(40).parse(kind);
+    if (!emailChoices(a.user.emailPrefs, !!role?.isOwner, (p) => a.perms.has(p)).some((c) => c.key === k)) fail("forbidden", 403);
+    await db.update(schema.users).set({ emailPrefs: { ...a.user.emailPrefs, [k]: z.boolean().parse(on) } }).where(eq(schema.users.id, a.id));
+    await audit(a.id, "account.email_choice", "user", a.id, { kind: k, on });
+  });
+}
+export async function inviteStaffAction(input: { email: string; name: string; roleId: string; salary?: number | null }) {
+  return act(async () => {
+    const a = await staff("users.manage");
+    const name = z.string().min(1).max(100).parse(input.name);
+    const salary = z.number().int().min(0).max(10_000_000).nullish().parse(input.salary) ?? 0;
+    if (salary > 0 && !a.perms.has("expenses.manage")) fail("forbidden", 403);
+    const r = await A.inviteStaff(a, { email: z.string().email().parse(input.email), name, roleId: uuid.parse(input.roleId) });
+    // a salary typed while adding the person goes straight to the salaries list, from this month
+    if (salary > 0) {
+      const [role] = await db.select({ nameAr: schema.roles.nameAr }).from(schema.roles).where(eq(schema.roles.id, r.user.roleId!));
+      await B2.saveEmployee(a, null, { name, title: role?.nameAr ?? "", monthlySalary: salary, startMonth: cairoDate().slice(0, 7), endMonth: null });
+    }
+    return { link: r.link };
+  });
 }
 export async function updateStaffAction(userId: string, input: { name?: string; email?: string; roleId?: string; active?: boolean }) {
   return act(async () => { const a = await staff("users.manage"); return A.updateStaff(a, uuid.parse(userId), input); });

@@ -95,3 +95,95 @@ Paymob's HMAC covers `order.id` but not `merchant_order_id` (our payment id). At
 `order.id` differs is rejected (`payment.order_mismatch` in the audit log). Older payments without an `order:` reference
 are unaffected. The reconcile job asks Paymob only about Paymob payments, so leftover test-mode payments are not sent to it.
 The clinic settings Payment tab shows a readiness box (mode, which keys are set, the two callback addresses to paste).
+
+### Online places listed one by one; price per group (December 2026)
+
+`onlineSeats` is now `{ places: [{ accepts, releaseHours, releaseTo }], prices }` (`src/lib/online-places.ts`).
+The number of online places per day is the length of the list, so it is written once and the groups can never add up
+to more. Kinds: `egypt` (lives in Egypt, any nationality), `egyptianAbroad`, `foreignAbroad`, `urgent`. The price belongs
+to the patient's group, never to the place; an urgent booking costs `max(urgent, own group)`.
+A booking stores only its kind (`seat_category`). A new booking is accepted when every booking of the period plus the
+new one can each be given a place of their own (bipartite matching), so the order of the places does not matter and a
+released place is used only while it is really free. Each place has its own opening rule.
+Settings saved in the earlier shape (a count per group) are read as the same places (`normalizeSeats`); bookings with the
+earlier category names map to the new kinds. Saving lists upcoming days whose bookings no longer fit and asks before saving.
+
+### Places are set beside prices, not in the schedule (December 2026)
+
+Clinic settings → Prices and places holds the online places and, for each clinic branch, the regular and urgent places
+of every period (`branchPlaces`). Saving updates the weekly periods and every upcoming period, except a day whose size
+was set for that day only (a `capacity`/`keep` exception or an added/merged period). New weekly periods take the
+branch's numbers. The schedule page shows days and times only; one-day changes stay under Exceptions.
+
+### One address for the site; staff address (December 2026)
+
+In production, a page opened on any address other than `APP_URL`'s host moves there with its path (old `*.vercel.app`
+links in e-mails already sent keep working). `STAFF_HOST` is the staff address: its front page opens the dashboard and
+dashboard links opened elsewhere move to it. API routes and static files answer on every address (payment callbacks).
+The "Created by Clinivly" credit shows only on the public pages' footer, not in booking, patient or staff areas.
+
+### Revenue chart removed (December 2026)
+
+A revenue-over-time chart was built and removed at the owner's request: one rest week a month makes the line misleading.
+
+### Manager job title; who may hand out which job (December 2026)
+
+The booking role is shown as "Manager" (المديرة); its key stays `booking_staff`. It gained "record the result of the
+confirmation call" so a manager can add a confirmation staff member, because nobody may hand out a job holding a
+permission they lack. The staff screen lists only the jobs the signed-in person may hand out (the server refused the
+rest already), a new member has no job preselected, and giving the owner job asks once more.
+
+### Mail from the clinic domain (December 2026)
+
+With `EMAIL_PROVIDER=resend` messages leave from `EMAIL_FROM` on the clinic domain, show `EMAIL_FROM_NAME`, and replies
+go to the clinic mailbox (`EMAIL_REPLY_TO`, else `GMAIL_USER`). If Resend refuses a message or cannot be reached, the
+same message leaves from the clinic mailbox and the outbox keeps the reason, so no patient message is lost in the switch.
+
+### Courtesy visits (December 2026)
+
+A visit the doctor gives at no charge is a confirmed booking with `complimentary = true`, price 0 and no payment row.
+Income is the sum of payments, so a courtesy visit never appears in it; it still takes its place in the period and
+counts as a visit. It is chosen in the payment step of a staff booking (permission `bookings.complimentary`: owner and
+manager), or made from an unpaid booking on its page; it can go back to the listed price. A booking with money on it
+must have the money returned first. The doctor's morning summary lists yesterday's courtesy visits with who recorded
+them, and the revenue page lists the period's courtesy visits under the totals.
+
+### One activity log that names who did what (December 2026)
+
+`audit()` already recorded prices, periods, exceptions, settings, staff and money actions with the actor. The log page
+now shows each entry in plain words with the actor's name, e-mail and job, and what changed (from → to), with filters by
+person, kind of action and date. Page views and sign-ins are recorded too and shown on request. Added entries for
+finishing a visit, the confirmation call result and deleting a weekly period. The manager role sees the log.
+Rows are never edited or deleted, and no screen offers to.
+
+### Deleting staff; a doctor who is not the owner (December 2026)
+
+The owner can take a deactivated staff member off the list. The row is kept (`users.removed_at`) with sign-in wiped,
+because the activity log, payments and bookings point at it; inviting the same address again brings the same record
+back. A second doctor gets the `doctor` role: patients, medical files and finishing visits, with no money, settings or
+staff powers; "owner" stays the one role with everything. A salary typed while adding a staff member becomes a row in
+the salaries list. Sessions and pay per doctor are left for when a second doctor actually joins.
+
+### Each person chooses their automatic e-mails (December 2026)
+
+`src/server/lib/staff-emails.ts` lists the seven automatic e-mails and who may receive each. Reports (morning summary,
+monthly report, weekly backup) are for owners and on by default; day-to-day alerts go to staff whose permissions cover
+the work and are on by default, and an owner may switch them on for themselves. Choices are per person
+(`users.email_prefs`), set on "My account". Sign-in codes and security notices are not optional.
+
+### One address, two accounts; the developer role (December 2026)
+
+An e-mail address is unique per kind of account (`users_email_kind_uq`), so the same person can hold a patient account
+and a staff account. They are separate rows with separate passwords; each sign-in page (and each password reset) opens
+only its own kind. The `developer` role is for whoever maintains the system: it stores no permissions and always
+resolves to the manager's current list (`FOLLOWS` in `permissions.ts`), its list is not editable, and a grant to
+someone holding it is refused and ignored. Day-to-day alerts start switched off for it.
+
+### The patient's account stands apart from the public site (December 2026)
+
+Booking (`/account/book`) and the payment pages live inside the patient layout; `/book` sends a signed-in patient
+there, and sign-out lands on the sign-in page. The patient no longer types current medicines (the field stays in the
+database and in the staff views for what was already entered). A prescription is uploaded on the visit it belongs to,
+and one uploaded on its own can be filed under a visit of the same person. A patient can take a person off their
+account: with no bookings the record is deleted; with bookings the clinic keeps the file (`left_account_at`) and only
+the link to the account goes. Refused for the only person left and while a booking is in progress.

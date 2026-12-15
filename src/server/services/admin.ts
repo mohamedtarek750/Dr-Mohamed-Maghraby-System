@@ -3,10 +3,10 @@ import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
 import { hashPassword, randomToken, sha256 } from "../lib/crypto";
-import { normalizeEmail, permissionsOf } from "../auth/core";
+import { normalizeEmail, permissionsOf, rolePermissions } from "../auth/core";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
-import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
+import { ALL_PERMISSIONS, FOLLOWS, type Permission } from "../lib/permissions";
 import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, takenSeats } from "./schedule";
 import { cairoDate, cairoToUtc, addDays } from "../lib/time";
 import { getSetting, setSetting, type SettingKey, DEFAULTS } from "./settings";
@@ -38,8 +38,7 @@ async function guardRoleAssign(a: Actor, roleId: string) {
   if (await isOwner(a.id)) return;
   const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, roleId));
   if (!r || r.isOwner) fail("forbidden", 403);
-  const perms = await db.select({ p: schema.rolePermissions.permission }).from(schema.rolePermissions).where(eq(schema.rolePermissions.roleId, roleId));
-  if (perms.some((x) => !a.perms.has(x.p))) fail("role_above_yours", 403);
+  if ((await rolePermissions(r!)).some((p) => !a.perms.has(p))) fail("role_above_yours", 403);
 }
 async function guardPermission(a: Actor, permission: string) {
   if (await isOwner(a.id)) return;
@@ -51,10 +50,16 @@ export async function inviteStaff(a: Actor, input: { email: string; name: string
   need(a, "users.manage");
   await guardRoleAssign(a, input.roleId);
   const email = normalizeEmail(input.email);
-  const [exists] = await db.select().from(schema.users).where(eq(schema.users.email, email));
-  if (exists) fail("email_taken");
+  // a patient account on the same address is a separate account and does not stand in the way
+  const [exists] = await db.select().from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, "staff")));
+  if (exists && !exists.removedAt) fail("email_taken");
   const token = randomToken();
-  const [u] = await db.insert(schema.users).values({ kind: "staff", email, name: input.name, roleId: input.roleId, inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) }).returning();
+  const invite = { name: input.name, roleId: input.roleId, inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) };
+  // someone removed earlier comes back as a new invitation on the same record, so their old actions stay under their name
+  const [u] = exists
+    ? await db.update(schema.users).set({ ...invite, active: true, removedAt: null, passwordHash: null, mustChangePassword: false, emailPrefs: {} }).where(eq(schema.users.id, exists.id)).returning()
+    : await db.insert(schema.users).values({ kind: "staff", email, ...invite }).returning();
+  if (exists) await db.delete(schema.userPermissionOverrides).where(eq(schema.userPermissionOverrides.userId, exists.id));
   const link = await sendInvite(email, token);
   await audit(a.id, "user.invited", "user", u.id, { email, roleId: input.roleId });
   return { user: u, link: env.showCodesOnScreen() ? link : null };
@@ -65,9 +70,27 @@ async function sendInvite(email: string, token: string) {
   return link;
 }
 
+/**
+ * Takes a deactivated staff member off the staff list (owner only). Their sign-in is wiped and the record is kept,
+ * hidden, so the activity log and the money records keep showing who did what.
+ */
+export async function removeStaff(a: Actor, userId: string) {
+  need(a, "users.manage");
+  if (!(await isOwner(a.id))) fail("forbidden", 403);
+  if (userId === a.id) fail("invalid_input");
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff"), isNull(schema.users.removedAt)));
+  if (!u) fail("not_found", 404);
+  if (u!.active) fail("deactivate_first", 409);
+  await db.update(schema.users).set({ removedAt: new Date(), passwordHash: null, initialPasswordHash: null, inviteTokenHash: null, inviteExpiresAt: null, totpSecret: null, totpEnabled: false, emailOtp2fa: false, backupCodes: [] })
+    .where(eq(schema.users.id, userId));
+  await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
+  await db.delete(schema.userPermissionOverrides).where(eq(schema.userPermissionOverrides.userId, userId));
+  await audit(a.id, "user.removed", "user", userId, { email: u!.email, name: u!.name });
+}
+
 export async function updateStaff(a: Actor, userId: string, input: { name?: string; email?: string; roleId?: string; active?: boolean }) {
   need(a, "users.manage");
-  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff")));
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff"), isNull(schema.users.removedAt)));
   if (!u) fail("not_found", 404);
   await guardTargetUser(a, userId);
   if (input.roleId != null && input.roleId !== u!.roleId) {
@@ -79,7 +102,7 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
   if (input.name != null) patch.name = input.name;
   if (input.email != null) {
     const e = normalizeEmail(input.email);
-    const [t] = await db.select().from(schema.users).where(and(eq(schema.users.email, e), ne(schema.users.id, userId)));
+    const [t] = await db.select().from(schema.users).where(and(eq(schema.users.email, e), eq(schema.users.kind, "staff"), ne(schema.users.id, userId)));
     if (t) fail("email_taken");
     patch.email = e;
     // an invitation not yet accepted: the old link (sent to the wrong address) stops working and a new one goes to the new address
@@ -129,6 +152,10 @@ export async function setUserOverride(a: Actor, userId: string, permission: Perm
   need(a, "roles.manage");
   await guardTargetUser(a, userId, { notSelf: true });
   await guardPermission(a, permission);
+  if (mode === "grant") {
+    const [t] = await db.select({ key: schema.roles.key }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(eq(schema.users.id, userId));
+    if (t && FOLLOWS[t.key]) fail("role_follows_another", 409);
+  }
   await db.delete(schema.userPermissionOverrides).where(and(eq(schema.userPermissionOverrides.userId, userId), eq(schema.userPermissionOverrides.permission, permission)));
   if (mode !== "inherit") await db.insert(schema.userPermissionOverrides).values({ userId, permission, granted: mode === "grant" });
   { const { forgetPermissions } = await import("../auth/core"); forgetPermissions(); } // after the change, so no old copy is cached again
@@ -148,6 +175,7 @@ export async function setRolePermission(a: Actor, roleId: string, permission: Pe
   const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, roleId));
   if (!r) fail("not_found", 404);
   if (r!.isOwner) fail("forbidden", 403); // Owner always has everything
+  if (FOLLOWS[r!.key]) fail("role_follows_another", 409); // it has what the role it follows has, nothing of its own
   await guardPermission(a, permission);
   const { forgetPermissions } = await import("../auth/core"); forgetPermissions();
   if (on) await db.insert(schema.rolePermissions).values({ roleId, permission }).onConflictDoNothing();
@@ -171,14 +199,60 @@ async function guardAffected(sessionIds: string[]) {
   if (list.length) fail("affected_bookings", 409, { bookings: list.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, date: x.session.date, startTime: x.session.startTime })) });
 }
 
-export async function addTemplate(a: Actor, input: { branchId: string; weekday: number; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null }) {
+export async function addTemplate(a: Actor, given: { branchId: string; weekday: number; startTime: string; endTime: string; defaultMeetingLink?: string | null }) {
   need(a, "schedule.manage");
-  if (input.startTime >= input.endTime) fail("invalid_input");
+  if (given.startTime >= given.endTime) fail("invalid_input");
+  // the number of places is not part of the schedule: it comes from the clinic settings (beside the prices)
+  const places = await placesOfBranch(given.branchId);
+  const input = { ...given, capacityRegular: places.regular, capacityUrgent: places.urgent };
   const [t] = await db.insert(schema.scheduleTemplates).values(input).returning();
   await audit(a.id, "schedule.template_added", "template", t.id, input);
   const p = await getSetting("policy"); const today = cairoDate();
   forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [input.branchId]);
   return t;
+}
+
+/** Places in each period of a branch: online from its list of places; a clinic from its setting (else its periods as they are). */
+export async function placesOfBranch(branchId: string): Promise<{ regular: number; urgent: number }> {
+  const [b] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
+  if (b?.isOnline) return (await import("./online-seats")).seatCounts(await getSetting("onlineSeats"));
+  const saved = (await getSetting("branchPlaces"))[branchId];
+  if (saved) return saved;
+  const [t] = await db.select().from(schema.scheduleTemplates).where(and(eq(schema.scheduleTemplates.branchId, branchId), eq(schema.scheduleTemplates.active, true))).orderBy(asc(schema.scheduleTemplates.weekday), asc(schema.scheduleTemplates.startTime)).limit(1);
+  return t ? { regular: t.capacityRegular, urgent: t.capacityUrgent } : { regular: 13, urgent: 2 };
+}
+/**
+ * Set the places of every period of a clinic branch: its weekly periods and every upcoming period follow, except a day
+ * whose places were changed for that day only. Nobody booked loses a place; days now over the number are returned.
+ */
+export async function saveBranchPlaces(a: Actor, branchId: string, v: { regular: number; urgent: number }) {
+  need(a, "prices.manage");
+  const [b] = await db.select().from(schema.branches).where(eq(schema.branches.id, branchId));
+  if (!b) fail("not_found", 404);
+  if (b!.isOnline) fail("invalid_input"); // online places are a list of their own
+  if (v.regular + v.urgent < 1) fail("invalid_input");
+  const before = await placesOfBranch(branchId);
+  const { SIZE_SET_FOR_DAY } = await import("./online-seats");
+  const cap = { capacityRegular: v.regular, capacityUrgent: v.urgent };
+  const changed = await db.transaction(async (tx) => {
+    const cur = await getSetting("branchPlaces", tx);
+    await setSetting("branchPlaces", { ...cur, [branchId]: v }, tx);
+    await tx.update(schema.scheduleTemplates).set(cap).where(eq(schema.scheduleTemplates.branchId, branchId));
+    return tx.update(schema.sessions).set(cap).where(and(eq(schema.sessions.branchId, branchId), eq(schema.sessions.status, "open"), gte(schema.sessions.startsAt, new Date()), sql`not ${sql.raw(SIZE_SET_FOR_DAY)}`))
+      .returning({ id: schema.sessions.id, date: schema.sessions.date, startTime: schema.sessions.startTime });
+  });
+  forgetSessionsMemo();
+  await audit(a.id, "settings.branchPlaces_changed", "branch", branchId, { before, after: v });
+  const warnings: { date: string; startTime: string; booked: number; capacity: number }[] = [];
+  for (const s of changed) {
+    const r = await takenSeats(db, s.id, "regular"), u = await takenSeats(db, s.id, "urgent");
+    if (r > v.regular || u > v.urgent) warnings.push({ date: s.date, startTime: s.startTime, booked: r + u, capacity: v.regular + v.urgent });
+  }
+  if (v.regular > before.regular || v.urgent > before.urgent) {
+    const { notifyWaitlist } = await import("./waitlist");
+    for (const s of changed) await notifyWaitlist(s.id); // more places: tell whoever is waiting
+  }
+  return { warnings: warnings.sort((x, y) => (x.date + x.startTime).localeCompare(y.date + y.startTime)) };
 }
 
 /* Editing a weekly period (times, places, "effective from", booked dates kept or changed): see schedule-changes.ts */
@@ -188,17 +262,12 @@ import { updateTemplate } from "./schedule-changes";
 /** Email to booking & confirmation staff listing the patients whose time changed. */
 export async function notifyStaffScheduleMove(bookingIds: string[], from: string, to: string) {
   if (!bookingIds.length) return;
-  const { permissionsOf } = await import("../auth/core");
   const rows = await db.select({ code: schema.bookings.code, name: schema.patientProfiles.fullName, phone: schema.patientProfiles.phone, date: schema.sessions.date })
     .from(schema.bookings).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId)).where(inArray(schema.bookings.id, bookingIds));
-  const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
   const lines = [`تم تغيير موعد فترة من ${from} إلى ${to}، ونُقل ${rows.length} مريض تلقائيًا:`, "", ...rows.map((r) => `- ${r.date} · ${r.name} · ${r.phone} · ${r.code}`), "", "وصل لكل مريض بريد بالموعد الجديد. يُفضّل التواصل معهم على واتساب للتأكيد.", `${env.appUrl()}/dashboard/calls`];
-  const { alertPermissions } = await import("../auth/core");
-  for (const u of staff) {
-    const p = await alertPermissions(u);
-    if (p.has("bookings.confirm_transfer") || p.has("bookings.set_call_status")) await sendEmail({ to: u.email, subject: `تنبيه: تغيير موعد ${rows.length} مريض`, text: lines.join("\n") });
-  }
+  const { staffRecipients } = await import("../auth/core");
+  for (const email of await staffRecipients("schedule_move")) await sendEmail({ to: email, subject: `تنبيه: تغيير موعد ${rows.length} مريض`, text: lines.join("\n") });
 }
 
 export async function deleteTemplate(a: Actor, id: string) {
@@ -208,6 +277,7 @@ export async function deleteTemplate(a: Actor, id: string) {
   await updateTemplate(a, id, { ...t!, active: false }, { bookedDates: "apply" }); // refused with the list while bookings remain
   const [any] = await db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.templateId, id)).limit(1);
   if (!any) await db.delete(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
+  await audit(a.id, "schedule.template_deleted", "branch", t!.branchId, { weekday: t!.weekday, startTime: t!.startTime, endTime: t!.endTime });
 }
 
 /**
@@ -348,7 +418,7 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   await db.update(schema.paymentMethods).set(input).where(eq(schema.paymentMethods.key, key));
   await audit(a.id, "payment_method.changed", "payment_method", key, input);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", monthlyReport: "roles.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage" };
 /** Settings only the Owner (the doctor) may change, whatever permissions others were given. */
 const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport"];
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {
@@ -376,6 +446,15 @@ export async function financeReport(from: string, to: string) {
     .where(and(eq(schema.payments.status, "succeeded"), gte(schema.payments.processedAt, start), lte(schema.payments.processedAt, end)))
     .orderBy(asc(schema.payments.processedAt));
   const refunds = await db.select().from(schema.refunds).where(and(eq(schema.refunds.status, "sent"), gte(schema.refunds.sentAt, start), lte(schema.refunds.sentAt, end)));
+  // courtesy visits in the period (by the day of the visit): no money, shown beside the income so the numbers explain themselves
+  const courtesy = await db.select({ id: schema.bookings.id, code: schema.bookings.code, date: schema.sessions.date, patient: schema.patientProfiles.fullName, br: schema.branches.nameAr, brEn: schema.branches.nameEn, by: schema.users.name, note: schema.bookings.internalNotes })
+    .from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .leftJoin(schema.users, eq(schema.users.id, schema.bookings.createdBy))
+    .where(and(eq(schema.bookings.complimentary, true), eq(schema.bookings.status, "confirmed"), gte(schema.sessions.date, from), lte(schema.sessions.date, to)))
+    .orderBy(asc(schema.sessions.date));
   const sum = (arr: number[]) => arr.reduce((x, y) => x + y, 0);
   const by = <K extends string>(f: (r: (typeof rows)[number]) => K) => {
     const m = new Map<K, number>(); for (const r of rows) m.set(f(r), (m.get(f(r)) ?? 0) + r.p.amount); return [...m.entries()].sort((a, b) => b[1] - a[1]);
@@ -386,7 +465,7 @@ export async function financeReport(from: string, to: string) {
   return {
     total: sum(rows.map((r) => r.p.amount)), refunds: sum(refunds.map((r) => r.amount)), count: rows.length,
     byMethod: by((r) => r.p.method), byChannel: by((r) => r.p.channel), byBranch: by((r) => `${r.br}|${r.brEn}`), byVisitType: by((r) => r.vt),
-    byStaff: by((r) => (r.p.channel === "manual" ? r.by || "—" : "gateway")), daily: [...daily.entries()], rows, refundRows: refunds,
+    byStaff: by((r) => (r.p.channel === "manual" ? r.by || "—" : "gateway")), daily: [...daily.entries()], rows, refundRows: refunds, courtesy,
   };
 }
 

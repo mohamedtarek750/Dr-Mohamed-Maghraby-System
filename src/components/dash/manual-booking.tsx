@@ -13,7 +13,7 @@ import { Field, Alert } from "../ui/form";
 import { L, cn, fileNo } from "@/lib/l";
 
 /** Designed to take under a minute on a phone: slot → type → patient by phone → payment → save. */
-export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean }) {
+export function ManualBooking({ branches, canOverride, canRecord, canCreatePatient, canCourtesy = false }: { branches: { id: string; name: string }[]; canOverride: boolean; canRecord: boolean; canCreatePatient: boolean; canCourtesy?: boolean }) {
   const locale = useLocale(); const router = useRouter();
   const countries = useMemo(() => sortedCountries(locale), [locale]);
   const [slot, setSlot] = useState<{ sessionId: string; visitType: "regular" | "urgent" | "emergency"; price: number; isOnline?: boolean } | null>(null);
@@ -23,7 +23,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   const [followUp, setFollowUp] = useState(false);
   const [patientId, setPatientId] = useState<string | null>(null);
   const [np, setNp] = useState({ fullName: "", age: "", phone: "" });
-  const [method, setMethod] = useState("instapay"); const [amount, setAmount] = useState<number | null>(null); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
+  const [method, setMethod] = useState(canRecord ? "instapay" : ""); const [courtesyFor, setCourtesyFor] = useState(""); const [amount, setAmount] = useState<number | null>(null); const [ref, setRef] = useState(""); const [file, setFile] = useState<File | null>(null);
   const { run, pending, view } = useRun();
   // emergency agreed by phone: any branch (or online), any day and time, no place limit, amount as agreed
   const todayC = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
@@ -50,13 +50,16 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
   useEffect(() => { if (/^01\d{9}$/.test(q.trim()) && !np.phone) setNp((x) => ({ ...x, phone: q.trim() })); }, [q, np.phone]);
 
   const [sameDay, setSameDay] = useState<{ saveAs: "confirmed" | "awaiting_transfer"; code: string } | null>(null);
+  // a courtesy visit: confirmed at no charge, nothing recorded as paid
+  const courtesy = canCourtesy && method === "courtesy";
   const save = (saveAs: "confirmed" | "awaiting_transfer", allowSameDay = false) => run(async () => {
     let receiptFileId: string | null = null;
-    if (file && saveAs === "confirmed") { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await sendUpload(fd, staffUploadAction); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
+    if (file && saveAs === "confirmed" && !courtesy) { const fd = new FormData(); fd.set("file", file); fd.set("docType", "receipt"); const up = await sendUpload(fd, staffUploadAction); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
     return manualBookingAction({
       ...(em.on ? { emergency: { branchId: em.branchId, date: em.date, time: em.time } } : { sessionId: slot!.sessionId }), visitType: slot!.visitType, isFollowUp: followUp, ...(onlineSid ? { residenceCountry: res.country, nationality: res.nationality } : {}),
       patient: patientId ? { id: patientId } : { fullName: np.fullName, age: np.age ? Number(np.age) : null, phone: np.phone },
-      payment: saveAs === "confirmed" ? { method: method as "cash", amount: amount ?? undefined, reference: ref || undefined, receiptFileId } : null,
+      payment: saveAs === "confirmed" && !courtesy ? { method: method as "cash", amount: amount ?? undefined, reference: ref || undefined, receiptFileId } : null,
+      ...(courtesy ? { complimentary: true, notes: `مجاملة${courtesyFor.trim() ? `: ${courtesyFor.trim()}` : ""}` } : {}),
       saveAs, allowSameDay,
     }).then((r) => { if (!r.ok && r.error === "already_booked_that_day") { setSameDay({ saveAs, code: String((r as { details?: { code?: string } }).details?.code ?? "") }); return { ok: true as const, data: null }; } return r; });
   }, (d) => { if (d) router.push(`/dashboard/bookings/${(d as { id: string }).id}`); });
@@ -141,13 +144,21 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
       {slot && patientReady && (
         <section className="card space-y-3 p-4">
           <h2 className="font-bold">3. {L(locale, "الدفع", "Payment")}</h2>
-          {canRecord ? (
+          {canRecord || canCourtesy ? (
             <>
               <div className="grid grid-cols-3 gap-1">
-                {[["instapay", L(locale, "إنستاباي", "InstaPay")], ["vodafone_cash", L(locale, "فودافون", "Vodafone")], ["cash", L(locale, "نقدي", "Cash")], ["bank_transfer", L(locale, "تحويل بنكي", "Bank")], ["other", L(locale, "أخرى", "Other")]].map(([k, l]) => (
-                  <button key={k} type="button" onClick={() => setMethod(k)} className={cn("btn btn-sm", method === k ? "btn-primary" : "btn-secondary")}>{l}</button>
+                {[...(canRecord ? [["instapay", L(locale, "إنستاباي", "InstaPay")], ["vodafone_cash", L(locale, "فودافون", "Vodafone")], ["cash", L(locale, "نقدي", "Cash")], ["bank_transfer", L(locale, "تحويل بنكي", "Bank")], ["other", L(locale, "أخرى", "Other")]] : []),
+                  ...(canCourtesy ? [["courtesy", L(locale, "مجاملة", "Courtesy")]] : [])].map(([k, l]) => (
+                  <button key={k} type="button" aria-pressed={method === k} onClick={() => setMethod(k)} className={cn("btn btn-sm", method === k ? "btn-primary" : "btn-secondary")}>{l}</button>
                 ))}
               </div>
+              {courtesy && (
+                <div className="space-y-2 rounded-xl bg-paper p-3 text-sm">
+                  <p><b>{L(locale, "بدون مقابل.", "No charge.")}</b> {L(locale, "يُحفظ الحجز مؤكدًا ولا يُسجَّل أي مبلغ، فلا يدخل في الإيرادات. ويظهر للدكتور في ملخص اليوم باسم من سجّله.", "The booking is saved as confirmed and no money is recorded, so it never counts as income. The doctor sees it in the daily summary with the name of who recorded it.")}</p>
+                  <input className="input" maxLength={120} placeholder={L(locale, "مجاملة لمن؟ (اختياري) — مثال: قريب الدكتور", "Courtesy for whom? (optional)")} value={courtesyFor} onChange={(e) => setCourtesyFor(e.target.value)} />
+                </div>
+              )}
+              {canRecord && !courtesy && <>
               <Field label={L(locale, "المبلغ", "Amount")} hint={!canOverride ? L(locale, "تغيير المبلغ يحتاج صلاحية.", "Changing the amount needs a permission.") : undefined}>
                 {(id) => <input id={id} type="number" className="input" value={amount ?? ""} disabled={!canOverride && !em.on} placeholder={em.on ? L(locale, "المبلغ المتفق عليه", "Agreed amount") : undefined} onChange={(e) => setAmount(Number(e.target.value))} />}
               </Field>
@@ -155,6 +166,7 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
                 <input className="input" placeholder={L(locale, "المرجع (اختياري)", "Reference (optional)")} value={ref} onChange={(e) => setRef(e.target.value)} />
                 <input type="file" accept="image/*,application/pdf" className="input py-2 text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label={L(locale, "صورة الإيصال", "Receipt")} />
               </div>
+              </>}
             </>
           ) : <Alert kind="info">{L(locale, "لا تملك صلاحية تسجيل الدفع؛ سيُحفظ الحجز في انتظار التحويل.", "You cannot record payments; the booking will be saved as awaiting transfer.")}</Alert>}
           {view}
@@ -168,8 +180,12 @@ export function ManualBooking({ branches, canOverride, canRecord, canCreatePatie
             </Alert>
           )}
           <div className="grid gap-2 sm:grid-cols-2">
-            {canRecord && <button className="btn btn-primary" disabled={pending} onClick={() => save("confirmed")}>{L(locale, "حفظ كحجز مؤكد", "Save as confirmed")}</button>}
-            <button className="btn btn-secondary" disabled={pending} onClick={() => save("awaiting_transfer")}>{L(locale, "حفظ في انتظار التحويل", "Save as awaiting transfer")}</button>
+            {courtesy
+              ? <button className="btn btn-primary sm:col-span-2" disabled={pending} onClick={() => save("confirmed")}>{L(locale, "حفظ كمجاملة (بدون مقابل)", "Save as a courtesy visit (no charge)")}</button>
+              : <>
+                {canRecord && <button className="btn btn-primary" disabled={pending} onClick={() => save("confirmed")}>{L(locale, "حفظ كحجز مؤكد", "Save as confirmed")}</button>}
+                <button className="btn btn-secondary" disabled={pending} onClick={() => save("awaiting_transfer")}>{L(locale, "حفظ في انتظار التحويل", "Save as awaiting transfer")}</button>
+              </>}
           </div>
         </section>
       )}

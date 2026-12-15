@@ -46,6 +46,40 @@ export async function updateProfile(accountId: string, id: string, input: { full
   return p;
 }
 
+/**
+ * The account holder takes a person off their account (someone added by mistake, or no longer booked for).
+ * Never booked: the record and anything uploaded for it are deleted.
+ * Has bookings: visits, payments and medical papers are the clinic's records, so the file stays with the clinic and only
+ * leaves the account (with its bookings). Refused while a booking is still in progress, and for the only person left.
+ */
+export async function removeProfile(accountId: string, id: string) {
+  const mine = await myProfiles(accountId);
+  const p = mine.find((x) => x.id === id);
+  if (!p) fail("not_found", 404);
+  if (mine.length < 2) fail("last_profile", 409);
+  const [open] = (await db.execute(sql`select b.id from bookings b join sessions s on s.id = b.session_id where b.patient_id = ${id} and (
+      (b.status = 'confirmed' and s.ends_at > now())
+      or b.status in ('needs_resolution', 'refund_pending')
+      or (b.status in ('pending_payment', 'awaiting_transfer') and (b.hold_expires_at > now() or b.receipt_at is not null))) limit 1`)) as unknown as { id: string }[];
+  if (open) fail("profile_open_booking", 409);
+  const [has] = await db.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.patientId, id)).limit(1);
+  const fileIds: string[] = [];
+  await db.transaction(async (tx) => {
+    if (has) {
+      await tx.update(schema.patientProfiles).set({ accountId: null, leftAccountAt: new Date() }).where(eq(schema.patientProfiles.id, id));
+      await tx.update(schema.bookings).set({ accountId: null }).where(and(eq(schema.bookings.patientId, id), eq(schema.bookings.accountId, accountId)));
+    } else {
+      const docs = await tx.select({ fileId: schema.documents.fileId }).from(schema.documents).where(eq(schema.documents.patientId, id));
+      fileIds.push(...docs.map((d) => d.fileId));
+      await tx.delete(schema.patientProfiles).where(eq(schema.patientProfiles.id, id)); // its papers and forms go with it
+    }
+  });
+  const { removeFileIfUnused } = await import("./documents");
+  for (const f of fileIds) await removeFileIfUnused(f);
+  await audit(accountId, "patient.removed_from_account", "patient", id, { name: p!.fullName, keptByClinic: !!has });
+  return { keptByClinic: !!has };
+}
+
 /** Staff-created records with no account that share a phone number with a signed-up patient (never linked automatically). */
 /** Staff-created records (no account) whose phone matches an account's phone or one of its patient records. */
 export async function possibleMatches(limit = 50) {
@@ -53,7 +87,7 @@ export async function possibleMatches(limit = 50) {
       (select ap.id from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone and ap.anonymized = false limit 1) as account_profile_id
     from patient_profiles p
     join users u on u.kind = 'patient' and u.active and (u.phone = p.phone or exists (select 1 from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone))
-    where p.account_id is null and p.anonymized = false limit ${limit}`) as unknown as Promise<{ profile_id: string; full_name: string; phone: string; user_id: string; email: string; account_name: string; account_profile_id: string | null }[]>;
+    where p.account_id is null and p.anonymized = false and p.left_account_at is null limit ${limit}`) as unknown as Promise<{ profile_id: string; full_name: string; phone: string; user_id: string; email: string; account_name: string; account_profile_id: string | null }[]>;
 }
 
 /** Link a staff-created record to an account; if the account already has a record with the same phone, merge into it. */
@@ -71,7 +105,7 @@ export async function linkProfile(actor: { id: string; perms: Set<string> }, pro
   if (!actor.perms.has("patients.link_account")) fail("forbidden", 403);
   const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "patient")));
   if (!u) fail("not_found", 404);
-  await db.update(schema.patientProfiles).set({ accountId: userId }).where(and(eq(schema.patientProfiles.id, profileId), isNull(schema.patientProfiles.accountId)));
+  await db.update(schema.patientProfiles).set({ accountId: userId, leftAccountAt: null }).where(and(eq(schema.patientProfiles.id, profileId), isNull(schema.patientProfiles.accountId)));
   await db.update(schema.bookings).set({ accountId: userId }).where(and(eq(schema.bookings.patientId, profileId), isNull(schema.bookings.accountId)));
   await audit(actor.id, "patient.linked", "patient", profileId, { userId });
 }
@@ -125,7 +159,9 @@ export async function anonymizeAccount(actorId: string, userId: string) {
     await tx.update(schema.bookings).set({ accountId: null, internalNotes: null, callNote: null, holdIp: null, deviceId: null }).where(eq(schema.bookings.accountId, userId));
     await tx.delete(schema.waitlist).where(or(eq(schema.waitlist.userId, userId), eq(schema.waitlist.email, u!.email)));
     // copies of emails sent to the account (names, codes, links) are no longer kept
-    await tx.update(schema.emailOutbox).set({ to: `deleted-${userId}@deleted.invalid`, subject: "(removed)", body: "(removed: account deleted)" }).where(eq(schema.emailOutbox.to, u!.email));
+    // (kept when the same address also holds a staff account: those copies belong to that account)
+    const [shared] = await tx.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, u!.email), ne(schema.users.id, userId))).limit(1);
+    if (!shared) await tx.update(schema.emailOutbox).set({ to: `deleted-${userId}@deleted.invalid`, subject: "(removed)", body: "(removed: account deleted)" }).where(eq(schema.emailOutbox.to, u!.email));
     await tx.update(schema.users).set({ email: `deleted-${userId}@deleted.invalid`, name: "", phone: null, passwordHash: null, active: false, totpSecret: null, backupCodes: [] }).where(eq(schema.users.id, userId));
     await tx.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
     await tx.delete(schema.verificationCodes).where(eq(schema.verificationCodes.userId, userId));
@@ -148,4 +184,3 @@ export async function exportAccount(userId: string) {
     .from(schema.visitForms).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.visitForms.patientId)).where(eq(schema.patientProfiles.accountId, userId));
   return { visitForms: forms, account: u, profiles: profiles.map(({ id, fullName, age, phone, gender, createdAt }) => ({ id, fullName, age, phone, gender, createdAt })), bookings, documents: docs };
 }
-void ne;

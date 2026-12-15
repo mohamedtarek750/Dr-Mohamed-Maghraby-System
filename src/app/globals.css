@@ -73,6 +73,7 @@ body:has([data-hide-fab]) .wa-fab { display: none; }
 
 /* Dark mode: the system only (staff dashboard and the patient's account), switched on by the "dark" class on <html>. */
 html.dark {
+  --clinivly-mark: #e6edf5;
   color-scheme: dark;
   --color-crimson: #e8667a;
   --color-crimson-dark: #f08797;

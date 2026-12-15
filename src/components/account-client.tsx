@@ -11,7 +11,7 @@ import { L, cn, money } from "@/lib/l";
 
 export function SignOutButton({ label }: { label: string }) {
   const router = useRouter();
-  return <button className="btn btn-ghost btn-sm" onClick={async () => { await signOutAction(); router.replace("/"); router.refresh(); }}>{label}</button>;
+  return <button className="btn btn-ghost btn-sm" onClick={async () => { await signOutAction(); router.replace("/account/login"); router.refresh(); }}>{label}</button>;
 }
 
 export function Countdown({ until }: { until: string }) {

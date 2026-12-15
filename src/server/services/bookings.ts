@@ -10,8 +10,8 @@ export function insideWindow(at: Date, open: string, close: string) {
   const t = cairoTime(at);
   return open <= close ? t >= open && t <= close : t >= open || t <= close;
 }
-import { getSetting, type OnlineRules, type SeatCat } from "./settings";
-import { onlineOffer, categoryFree, ownCategories } from "./online-seats";
+import { getSetting, type OnlineRules } from "./settings";
+import { onlineOffer, categoryFree, patientGroup, urgentPrice } from "./online-seats";
 import { takenSeats, effectiveCapacity, closedForRest } from "./schedule";
 import { notifyBooking } from "./notify";
 
@@ -52,40 +52,13 @@ export function daysUntil(date: string, now = new Date()) {
 export function abroadSoon(rules: OnlineRules, tier: OnlineTier, date: string | null | undefined, now = new Date()) {
   return tier !== "egypt" && !!date && rules.abroadSoonPriceDays > 0 && daysUntil(date, now) <= rules.abroadSoonPriceDays;
 }
-/**
- * The online places a group may take in a period right now, in the order they are offered.
- * Patients in Egypt: the regular place, then (when it is full) the urgent one.
- * Patients abroad: the shared (urgent) place; near the day, also the place kept for Egypt if nobody took it.
- */
-export function onlinePlaces(rules: OnlineRules, tier: OnlineTier, startsAt: Date, now = new Date()): ("regular" | "urgent")[] {
-  if (rules.regularTiers[tier]) return rules.urgentTiers[tier] ? ["regular", "urgent"] : ["regular"];
-  const out: ("regular" | "urgent")[] = rules.urgentTiers[tier] ? ["urgent"] : [];
-  const h = rules.abroadRegularOpenHours ?? 0;
-  if (tier !== "egypt" && h > 0 && startsAt.getTime() - h * 3_600_000 <= now.getTime()) out.push("regular");
-  return out;
-}
-/** Online: the place asked for must be one this group may take now (and, unless `anyOrder`, the first one still free). */
-async function assertOnlinePlace(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, residence: string | null | undefined, nationality: string | null | undefined, opts: { anyOrder?: boolean; excludeBookingId?: string } = {}) {
-  const rules = await getSetting("onlineRules", tx);
-  const places = onlinePlaces(rules, onlineTier(residence, nationality), s.startsAt);
-  if (!places.includes(vt as "regular")) fail(vt === "urgent" ? "online_urgent_not_for_you" : "online_regular_not_for_you");
-  if (opts.anyOrder) return;
-  for (const p of places) {
-    if (p === vt) break;
-    if ((await takenSeats(tx, s.id, p, opts.excludeBookingId)) < (await capacityNow(tx, s, p, opts.excludeBookingId))) fail(vt === "urgent" ? "urgent_only_when_full" : "online_shared_place_first");
-  }
-}
 export async function onlineOrBranchPrice(tx: Tx | typeof db, branchId: string, visitType: string, residence?: string | null, nationality?: string | null, sessionDate?: string | null) {
   const [br] = await tx.select().from(schema.branches).where(eq(schema.branches.id, branchId));
   const base = await priceFor(tx, branchId, visitType); // also enforces "offered"
   if (!br?.isOnline) return base;
-  const p = await getSetting("onlinePricing", tx as Tx);
-  const rules = await getSetting("onlineRules", tx as Tx);
-  const tier = onlineTier(residence, nationality);
-  // patients abroad: one price whichever place they take, higher when the appointment is soon
-  if (tier !== "egypt") return abroadSoon(rules, tier, sessionDate) ? p[tier === "egyptianAbroad" ? "urgentEgyptianAbroad" : "urgentForeignAbroad"] : p[tier];
-  if (visitType === "urgent" && !rules.regularTiers[tier]) return p[tier];
-  return visitType === "urgent" ? p.urgentEgypt : p.egypt;
+  // online: the price belongs to the patient's group; an urgent booking never costs less than that
+  const cfg = await getSetting("onlineSeats", tx as Tx), group = patientGroup(residence, nationality);
+  return visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group];
 }
 
 export async function priceFor(tx: Tx | typeof db, branchId: string, visitType: string) {
@@ -111,7 +84,7 @@ export async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect
 /** Throws `period_full` unless a seat is free (or overbooking is allowed). */
 /** A place kept for a booking is still free (online: in its own group). */
 async function seatStillFree(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, category: string | null, excludeBookingId: string) {
-  if (category) return categoryFree(tx, s, category, excludeBookingId);
+  if (category) return categoryFree(tx, s, category, excludeBookingId, vt);
   return (await takenSeats(tx, s.id, vt, excludeBookingId)) < (await capacityNow(tx, s, vt, excludeBookingId));
 }
 
@@ -342,6 +315,52 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
 }
 
 /* ------------------------------------------------------------------ */
+/* Courtesy visits (no charge)                                        */
+/* ------------------------------------------------------------------ */
+/**
+ * Turns a booking nobody paid for into a courtesy visit (confirmed, price 0, no payment), or back into a normal booking
+ * at the listed price, which is then owed. Money already received is never touched: it has to be returned first.
+ */
+export async function setComplimentary(actor: { id: string; perms: Set<string> }, bookingId: string, on: boolean) {
+  if (!actor.perms.has("bookings.complimentary")) fail("forbidden", 403);
+  const confirmedNow = await db.transaction(async (tx) => {
+    const b = await lockBooking(tx, bookingId);
+    if (b.complimentary === on) return false;
+    if (b.amountPaid > 0) fail("already_paid", 409);
+    if (on) {
+      if (!["confirmed", "awaiting_transfer", "pending_payment", "expired"].includes(b.status)) fail("invalid_status");
+      await tx.update(schema.bookings).set({ complimentary: true, price: 0, pendingSessionId: null, pendingVisitType: null, pendingSeatCategory: null, pendingHoldExpiresAt: null, pendingPrice: null })
+        .where(eq(schema.bookings.id, b.id));
+      let confirmed = false;
+      if (b.status !== "confirmed") {
+        const s = await lockSession(tx, b.sessionId);
+        if (s.status !== "open" && s.status !== "emergency") fail("period_closed");
+        // the same check a payment goes through: the place is taken now if the hold had ended
+        if ((await confirmPaidBooking(tx, b.id, 0, actor.id, null)) !== "confirmed") fail("period_full", 409, { visitType: b.visitType });
+        confirmed = true;
+      }
+      await logEvent(tx, b.id, "made_complimentary", b.status, "confirmed", actor.id, { priceWas: b.price });
+      await audit(actor.id, "booking.complimentary", "booking", b.id, { on: true, priceWas: b.price }, tx);
+      return confirmed;
+    }
+    if (b.status !== "confirmed" || b.visitType === "emergency") fail("invalid_status");
+    const s = await lockSession(tx, b.sessionId);
+    const [br] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s.branchId));
+    let price: number;
+    if (br?.isOnline) {
+      const cfg = await getSetting("onlineSeats", tx);
+      const group = patientGroup(b.residenceCountry ?? "EG", b.nationality ?? "EG");
+      price = b.visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group];
+    } else price = await priceFor(tx, s.branchId, b.visitType);
+    await tx.update(schema.bookings).set({ complimentary: false, price }).where(eq(schema.bookings.id, b.id));
+    await logEvent(tx, b.id, "complimentary_removed", b.status, b.status, actor.id, { price });
+    await audit(actor.id, "booking.complimentary", "booking", b.id, { on: false, price }, tx);
+    return false;
+  });
+  if (confirmedNow) await notifyBooking(bookingId, "confirmed");
+}
+
+/* ------------------------------------------------------------------ */
 /* Manual transfer queue (staff)                                      */
 /* ------------------------------------------------------------------ */
 export async function confirmTransfer(actorId: string, bookingId: string, input: { method: string; reference?: string; receiptFileId?: string | null; amount?: number }) {
@@ -392,7 +411,7 @@ export async function reviveBooking(actorId: string, bookingId: string) {
     const expired = b.status === "expired" || ((b.status === "awaiting_transfer" || b.status === "pending_payment") && !holdActive(b));
     if (!expired) fail("invalid_status");
     const s = await lockSession(tx, b.sessionId);
-    if (b.seatCategory) { if (!(await categoryFree(tx, s, b.seatCategory, b.id))) fail("period_full", 409, { visitType: b.visitType }); }
+    if (b.seatCategory) { if (!(await categoryFree(tx, s, b.seatCategory, b.id, b.visitType))) fail("period_full", 409, { visitType: b.visitType }); }
     else await assertSeat(tx, s, b.visitType, { excludeBookingId: b.id });
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
     const exp = expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt > new Date() ? closesAt : s.startsAt);
@@ -413,8 +432,13 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
   emergencyTime?: string;
   /** online consultations: price and place follow where the patient lives */
   residenceCountry?: string | null; nationality?: string | null;
+  /** a courtesy visit: confirmed at no charge and with no payment, so it is never counted as income */
+  complimentary?: boolean;
 }) {
   if (!actor.perms.has("bookings.create_manual")) fail("forbidden", 403);
+  const courtesy = !!input.complimentary;
+  if (courtesy && !actor.perms.has("bookings.complimentary")) fail("forbidden", 403);
+  if (courtesy && (input.saveAs !== "confirmed" || input.payment)) fail("invalid_input");
   const policy = await getSetting("policy");
   const contact = await getSetting("contact");
   const result = await db.transaction(async (tx) => {
@@ -437,13 +461,15 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
       else {
         if (!actor.perms.has("bookings.overbook")) fail("period_full", 409, { visitType: input.visitType });
         const cfg = await getSetting("onlineSeats", tx);
-        seatCategory = input.visitType === "urgent" ? "urgent" : ownCategories(input.residenceCountry, input.nationality)[0];
-        price = cfg.prices[seatCategory as SeatCat]; full = true;
+        const group = patientGroup(input.residenceCountry, input.nationality);
+        seatCategory = input.visitType === "urgent" ? "urgent" : group;
+        price = input.visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group]; full = true;
       }
     } else {
       price = emergency ? (input.payment?.amount ?? 0) : await priceFor(tx, s.branchId, input.visitType);
       if (!emergency) full = (await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") })).full;
     }
+    if (courtesy) price = 0;
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
     if (!input.allowSameDay && !emergency) { const dup = await sameDayBooking(tx, patient!.id, s.date); if (dup) fail("already_booked_that_day", 409, { code: dup }); }
@@ -453,14 +479,14 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
       amount = input.payment.amount;
     }
     const confirmed = input.saveAs === "confirmed";
-    if (confirmed && !input.payment) fail("payment_required");
-    if (confirmed && !actor.perms.has("payments.record_manual")) fail("forbidden", 403);
+    if (confirmed && !courtesy && !input.payment) fail("payment_required");
+    if (confirmed && !courtesy && !actor.perms.has("payments.record_manual")) fail("forbidden", 403);
     const closesAt = emergency ? s.endsAt : s.startsAt;
     const [b] = await tx.insert(schema.bookings).values({
       code: bookingCode(), sessionId: s.id, visitType, seatCategory, patientId: patient!.id, accountId: patient!.accountId,
       status: confirmed ? "confirmed" : "awaiting_transfer",
       holdExpiresAt: confirmed ? null : expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt),
-      holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff",
+      holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff", complimentary: courtesy,
       isFollowUp: !!input.isFollowUp || (await cameBefore(tx, patient.id)), createdBy: actor.id, confirmedAt: confirmed ? new Date() : null, overbooked: full,
       internalNotes: input.notes || null, appointmentTime: emergency ? input.emergencyTime ?? null : null,
       residenceCountry: online ? input.residenceCountry : null, nationality: online ? input.nationality : null,
@@ -471,8 +497,9 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
         reference: input.payment.reference, receiptFileId: input.payment.receiptFileId ?? null, recordedBy: actor.id, processedAt: new Date(),
       });
     }
-    await logEvent(tx, b.id, "created_by_staff", null, b.status, actor.id, { overbooked: full });
+    await logEvent(tx, b.id, "created_by_staff", null, b.status, actor.id, { overbooked: full, ...(courtesy ? { complimentary: true } : {}) });
     await audit(actor.id, "booking.manual_created", "booking", b.id, { overbooked: full }, tx);
+    if (courtesy) await audit(actor.id, "booking.complimentary", "booking", b.id, { on: true }, tx);
     return b;
   });
   if (result.accountId) await notifyBooking(result.id, result.status === "confirmed" ? "confirmed" : "awaiting_transfer");
@@ -533,13 +560,15 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       else {
         if (actor.isPatient || !actor.perms.has("bookings.overbook")) fail("period_full", 409, { visitType: target.visitType });
         const cfg = await getSetting("onlineSeats", tx);
-        targetCategory = target.visitType === "urgent" ? "urgent" : ownCategories(residence, nationality)[0];
-        targetPrice = cfg.prices[targetCategory as SeatCat]; overbooked = true;
+        const group = patientGroup(residence, nationality);
+        targetCategory = target.visitType === "urgent" ? "urgent" : group;
+        targetPrice = target.visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group]; overbooked = true;
       }
     } else {
       targetPrice = await priceFor(tx, tgt.branchId, target.visitType);
       overbooked = (await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") })).full;
     }
+    if (b.complimentary) targetPrice = 0; // a courtesy visit stays one wherever it is moved
     const diff = targetPrice - b.amountPaid;
 
     if (diff > 0 && actor.isPatient && !clinicClosed && !free) {
@@ -785,6 +814,7 @@ export async function markSeen(actor: { id: string; perms: Set<string> }, bookin
     if (seen === !!b.seenAt) return; // already so (two screens, double tap)
     await tx.update(schema.bookings).set(seen ? { seenAt: new Date(), seenBy: actor.id, noShowAt: null } : { seenAt: null, seenBy: null }).where(eq(schema.bookings.id, b.id));
     await logEvent(tx, b.id, seen ? "seen" : "seen_undone", b.status, b.status, actor.id, {});
+    await audit(actor.id, seen ? "booking.completed" : "booking.completed_undone", "booking", b.id, {}, tx);
   });
 }
 

@@ -71,6 +71,16 @@ export async function addDocument(input: { patientId: string; bookingId?: string
   return d;
 }
 
+/** A prescription the account holder uploaded on its own is filed under the visit it was written at (their upload, the same person's visit). */
+export async function filePrescriptionUnderVisit(accountId: string, documentId: string, bookingId: string) {
+  const [d] = await db.select().from(schema.documents).where(and(eq(schema.documents.id, documentId), eq(schema.documents.uploadedBy, accountId), eq(schema.documents.docType, "prescription")));
+  if (!d) fail("not_found", 404);
+  const [b] = await db.select().from(schema.bookings).where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.accountId, accountId)));
+  if (!b || b.patientId !== d!.patientId) fail("visit_not_yours");
+  await db.update(schema.documents).set({ bookingId: b!.id }).where(eq(schema.documents.id, d!.id));
+  await audit(accountId, "document.filed_under_visit", "document", d!.id, { bookingId: b!.id, patientId: d!.patientId });
+}
+
 export async function listDocuments(patientIds: string[]) {
   if (!patientIds.length) return [];
   const { inArray } = await import("drizzle-orm");
@@ -104,4 +114,3 @@ export async function deleteDocument(actorId: string, documentId: string) {
   await removeFileIfUnused(d!.fileId); // a transfer receipt stays while its payment points to it
   await audit(actorId, "document.deleted", "document", d!.id, { patientId: d!.patientId });
 }
-void and;

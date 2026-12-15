@@ -8,6 +8,7 @@ export const PERMISSIONS = [
   ["bookings", "bookings.reschedule_past", "نقل حجز بدأت فترته بالفعل", "Move a booking whose period has already started"],
   ["bookings", "bookings.cancel", "إلغاء حجز", "Cancel a booking"],
   ["bookings", "bookings.overbook", "إضافة حجز يتجاوز سعة الفترة", "Add a booking beyond the period's capacity"],
+  ["bookings", "bookings.complimentary", "تسجيل حجز مجاملة بدون مقابل", "Record a courtesy booking at no charge"],
   ["bookings", "bookings.set_call_status", "تسجيل نتيجة مكالمة التأكيد", "Record the result of the confirmation call"],
   ["bookings", "bookings.edit_notes", "إضافة ملاحظات داخلية على الحجز", "Add internal notes to a booking"],
   ["bookings", "bookings.set_meeting_link", "تحديد رابط زووم للكشف الأونلاين", "Set the Zoom link of an online booking"],
@@ -70,17 +71,34 @@ export const AREA_NAMES: Record<string, [string, string]> = {
 export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwner: boolean; perms: Permission[] }[] = [
   { key: "owner", nameAr: "المالك (الدكتور)", nameEn: "Owner (the doctor)", isOwner: true, perms: ALL_PERMISSIONS },
   {
-    key: "booking_staff", nameAr: "موظفة الحجز", nameEn: "Booking staff", isOwner: false,
+    key: "booking_staff", nameAr: "المديرة", nameEn: "Manager", isOwner: false,
     perms: [
       "bookings.view", "bookings.view_occupancy", "bookings.create_manual", "bookings.confirm_transfer",
-      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link",
+      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link", "bookings.set_call_status", "bookings.complimentary", "audit.view",
       "patients.view", "patients.view_contact", "patients.create", "patients.edit", "documents.upload",
       "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view", "schedule.manage", "schedule.manage_exceptions",
       "expenses.manage", "patients.followup", "forms.fill",
     ],
   },
   {
+    // a second doctor: sees patients and their medical files and finishes visits; no money, settings or staff
+    key: "doctor", nameAr: "دكتور / دكتورة", nameEn: "Doctor", isOwner: false,
+    perms: [
+      "bookings.view", "bookings.view_occupancy", "bookings.edit_notes", "visits.mark_seen",
+      "patients.view", "patients.view_contact", "patients.edit", "patients.followup",
+      "documents.view", "documents.upload", "forms.view", "forms.fill", "schedule.view",
+    ],
+  },
+  {
     key: "confirmation_staff", nameAr: "موظفة التأكيد", nameEn: "Confirmation staff", isOwner: false,
     perms: ["bookings.view", "bookings.view_occupancy", "bookings.set_call_status", "patients.view", "patients.view_contact", "schedule.view"],
   },
+  // the person who maintains the system: holds no permissions of their own (see FOLLOWS)
+  { key: "developer", nameAr: "مطوّر النظام", nameEn: "System developer", isOwner: false, perms: [] },
 ];
+
+/**
+ * A role that always has exactly what another role has, read at the moment of use: the developer can do what the
+ * manager can do today and nothing else. Its own permissions cannot be edited, and nobody holding it is given extras.
+ */
+export const FOLLOWS: Record<string, string> = { developer: "booking_staff" };

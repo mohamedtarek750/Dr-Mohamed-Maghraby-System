@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor, CONSENTS } from "./helpers";
-import { DEFAULT_ROLES, ALL_PERMISSIONS } from "@/server/lib/permissions";
+import { DEFAULT_ROLES, ALL_PERMISSIONS, FOLLOWS } from "@/server/lib/permissions";
 import { createPatientHold, createManualBooking, rescheduleBooking, cancelByStaff, cancelByPatient, approveRefund } from "@/server/services/bookings";
 import { patientBooking, patientBookings } from "@/server/services/views";
-import { updateStaff, setRolePermission, updateTemplate, closeDate, savePrice } from "@/server/services/admin";
+import { updateStaff, inviteStaff, resetStaffPassword, setRolePermission, updateTemplate, closeDate, savePrice } from "@/server/services/admin";
 import { myProfiles } from "@/server/services/patients";
 import { startGatewayPayment, mockCheckoutOutcome } from "@/server/services/payments";
 import { setUserOverride } from "@/server/services/admin";
@@ -17,7 +17,9 @@ describe("default roles", () => {
   it("each default role has exactly the permissions of section 4", async () => {
     for (const r of DEFAULT_ROLES) {
       const a = await staffActor(r.key);
-      expect([...a.perms].sort()).toEqual([...r.perms].sort());
+      // a role that follows another (the developer follows the manager) has that role's list
+      const list = FOLLOWS[r.key] ? DEFAULT_ROLES.find((x) => x.key === FOLLOWS[r.key])!.perms : r.perms;
+      expect([...a.perms].sort()).toEqual([...list].sort());
     }
     const owner = await staffActor("owner");
     expect(owner.perms.size).toBe(ALL_PERMISSIONS.length);
@@ -50,6 +52,35 @@ describe("default roles", () => {
     expect(p.has("documents.view")).toBe(true);
     expect(p.has("bookings.cancel")).toBe(false);
     await expect(setUserOverride(yara, owner.id, "documents.view", "revoke")).rejects.toThrow("forbidden");
+  });
+
+  it("only an owner hands out the owner role; staff managers cannot invite, promote or take over an owner", async () => {
+    const owner = await staffActor("owner");
+    const yara = await staffActor("booking_staff");
+    const jana = await staffActor("confirmation_staff");
+    yara.perms.add("users.manage"); // the clinic gave its manager the staff screen
+    const [ownerRole] = await db.select().from(schema.roles).where(eq(schema.roles.key, "owner"));
+    const [bookingRole] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
+    const [confirmRole] = await db.select().from(schema.roles).where(eq(schema.roles.key, "confirmation_staff"));
+    // a manager: no new owner, no promotion (of someone else or herself), no change to the owner's account
+    await expect(inviteStaff(yara, { email: "sneaky@staff.local", name: "S", roleId: ownerRole.id })).rejects.toThrow("forbidden");
+    await expect(updateStaff(yara, jana.id, { roleId: ownerRole.id })).rejects.toThrow("forbidden");
+    await expect(updateStaff(yara, yara.id, { roleId: ownerRole.id })).rejects.toThrow("cannot_change_own_permissions");
+    await expect(updateStaff(yara, owner.id, { roleId: confirmRole.id })).rejects.toThrow("forbidden");
+    await expect(updateStaff(yara, owner.id, { email: "taken-over@staff.local" })).rejects.toThrow("forbidden");
+    await expect(resetStaffPassword(yara, owner.id)).rejects.toThrow();
+    expect((await db.select().from(schema.users).where(eq(schema.users.email, "sneaky@staff.local"))).length).toBe(0);
+    // someone without the staff permission cannot invite at all
+    await expect(inviteStaff(jana, { email: "x@staff.local", name: "X", roleId: confirmRole.id })).rejects.toThrow("forbidden");
+    // a job holding a permission the manager lacks is above hers
+    const lacks = (await db.select().from(schema.permissions)).find((p) => !yara.perms.has(p.key as never))!;
+    await setRolePermission(owner, confirmRole.id, lacks.key as never, true);
+    await expect(inviteStaff(yara, { email: "above@staff.local", name: "A", roleId: confirmRole.id })).rejects.toThrow("role_above_yours");
+    await setRolePermission(owner, confirmRole.id, lacks.key as never, false);
+    // what she may do: a job at or below her own; the owner may hand out any job
+    expect((await inviteStaff(yara, { email: "new-confirm@staff.local", name: "N", roleId: confirmRole.id })).user.roleId).toBe(confirmRole.id);
+    expect((await inviteStaff(yara, { email: "new-manager@staff.local", name: "M", roleId: bookingRole.id })).user.roleId).toBe(bookingRole.id);
+    expect((await inviteStaff(owner, { email: "second-doctor@staff.local", name: "D", roleId: ownerRole.id })).user.roleId).toBe(ownerRole.id);
   });
 
   it("the owner role cannot lose permissions and the last owner cannot be deactivated", async () => {

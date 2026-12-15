@@ -59,17 +59,31 @@ export type ClinicRules = {
   visitForms: boolean;
 };
 
-/** Online places are split into groups; each group has its own number of places in every online period and its own price. */
-export type SeatCat = "egyptian" | "resident" | "abroad" | "foreign" | "urgent";
-export const SEAT_CATS: SeatCat[] = ["egyptian", "resident", "abroad", "foreign", "urgent"];
-export type OnlineSeats = {
-  seats: Record<SeatCat, number>;
-  prices: Record<SeatCat, number>;
-  /** this many hours before the period, places nobody took open to other groups (0 = never) */
-  releaseHours: number;
-  /** who may take an opened place: urgent bookings (at the urgent price), patients abroad, non-Egyptians (at their own price) */
-  releaseTo: { urgent: boolean; abroad: boolean; foreign: boolean };
-};
+import { type SeatKind, type OnlinePlace, type OnlineSeats } from "@/lib/online-places";
+export { SEAT_KINDS, type SeatKind, type OnlinePlace, type OnlineSeats } from "@/lib/online-places";
+/** Places in every period of a clinic branch (set beside its prices; a branch not listed uses its periods' own numbers). */
+export type BranchPlaces = Record<string, { regular: number; urgent: number }>;
+
+/** Settings saved before places were listed one by one (a count per group) read as the same places. */
+export function normalizeSeats(v: unknown): OnlineSeats {
+  const x = (v ?? {}) as Record<string, unknown>;
+  const old = x.seats as Record<string, number> | undefined;
+  if (!old) {
+    const places = (Array.isArray(x.places) ? x.places : []) as OnlinePlace[];
+    return { places: places.map((p) => ({ accepts: p.accepts ?? [], releaseHours: p.releaseHours ?? 0, releaseTo: p.releaseTo ?? [] })), prices: { ...DEFAULT_SEAT_PRICES, ...((x.prices as object) ?? {}) } };
+  }
+  const pr = (x.prices ?? {}) as Record<string, number>, to = (x.releaseTo ?? {}) as Record<string, boolean>;
+  const hours = Number(x.releaseHours) || 0;
+  const open: SeatKind[] = [to.abroad && "egyptianAbroad", to.foreign && "foreignAbroad", to.urgent && "urgent"].filter(Boolean) as SeatKind[];
+  const map: [string, SeatKind[]][] = [["egyptian", ["egypt"]], ["resident", ["egypt"]], ["abroad", ["egyptianAbroad", "foreignAbroad"]], ["foreign", ["foreignAbroad"]], ["urgent", ["urgent"]]];
+  const places: OnlinePlace[] = [];
+  for (const [k, accepts] of map) for (let i = 0; i < (old[k] ?? 0); i++) {
+    const urgent = k === "urgent";
+    places.push({ accepts, releaseHours: urgent ? 0 : hours, releaseTo: urgent || !hours ? [] : open.filter((o) => !accepts.includes(o)) });
+  }
+  return { places, prices: { egypt: pr.resident ?? pr.egyptian ?? DEFAULT_SEAT_PRICES.egypt, egyptianAbroad: pr.abroad ?? DEFAULT_SEAT_PRICES.egyptianAbroad, foreignAbroad: pr.foreign ?? DEFAULT_SEAT_PRICES.foreignAbroad, urgent: pr.urgent ?? DEFAULT_SEAT_PRICES.urgent } };
+}
+const DEFAULT_SEAT_PRICES: Record<SeatKind, number> = { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgent: 4000 };
 /** The monthly summary e-mailed to the doctor (Owner accounts only, read at sending time). */
 export type MonthlyReport = { enabled: boolean };
 
@@ -99,19 +113,27 @@ export const DEFAULTS = {
   onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } as OnlinePricing,
   clinicRules: { markAttendance: true, visitForms: true } as ClinicRules,
   onlineSeats: {
-    seats: { egyptian: 0, resident: 1, abroad: 0, foreign: 0, urgent: 1 },
-    prices: { egyptian: 3000, resident: 3000, abroad: 5000, foreign: 10000, urgent: 4000 },
-    releaseHours: 48, releaseTo: { urgent: true, abroad: true, foreign: true },
+    places: [
+      { accepts: ["egypt"], releaseHours: 48, releaseTo: ["egyptianAbroad", "foreignAbroad", "urgent"] },
+      { accepts: ["urgent"], releaseHours: 0, releaseTo: [] },
+    ],
+    prices: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgent: 4000 },
   } as OnlineSeats,
+  branchPlaces: {} as BranchPlaces,
   monthlyReport: { enabled: true } as MonthlyReport,
   onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: false, foreignAbroad: false }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "", abroadRegularOpenHours: 48, abroadSoonPriceDays: 7 } as OnlineRules,
 };
 type Defaults = typeof DEFAULTS;
 export type SettingKey = keyof Defaults;
 
+function read<K extends SettingKey>(key: K, stored: unknown): Defaults[K] {
+  if (key === "onlineSeats") return (stored ? normalizeSeats(stored) : DEFAULTS.onlineSeats) as Defaults[K];
+  return { ...DEFAULTS[key], ...((stored as object) ?? {}) } as Defaults[K];
+}
+
 export async function getSetting<K extends SettingKey>(key: K, tx: DbOrTx = db): Promise<Defaults[K]> {
   const [row] = await tx.select().from(schema.settings).where(eq(schema.settings.key, key));
-  return { ...DEFAULTS[key], ...((row?.value as object) ?? {}) } as Defaults[K];
+  return read(key, row?.value);
 }
 
 export async function getSettings<K extends SettingKey>(keys: K[]): Promise<Pick<Defaults, K>> {
@@ -119,7 +141,7 @@ export async function getSettings<K extends SettingKey>(keys: K[]): Promise<Pick
   const out = {} as Pick<Defaults, K>;
   for (const k of keys) {
     const r = rows.find((x) => x.key === k);
-    (out as Record<string, unknown>)[k] = { ...DEFAULTS[k], ...((r?.value as object) ?? {}) };
+    (out as Record<string, unknown>)[k] = read(k, r?.value);
   }
   return out;
 }

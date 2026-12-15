@@ -3,23 +3,30 @@ import { env } from "../lib/env";
 import { brandedHtml } from "./email-html";
 
 export interface EmailMessage { to: string; subject: string; text: string; attachments?: { filename: string; content: string | Buffer }[] }
-export interface EmailProvider { name: string; send(m: EmailMessage): Promise<void> }
+/** `send` may return a note when the message went out another way than the first choice (kept beside it in the outbox). */
+export interface EmailProvider { name: string; send(m: EmailMessage): Promise<void | { via: string; note: string }> }
 
 class LogEmailProvider implements EmailProvider {
   name = "log";
   async send() { /* stored in outbox only */ }
 }
 
+const fromName = () => process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby";
+
+/** Sends from the clinic's own domain. Replies go to the clinic mailbox, because nobody reads the sending address. */
 class ResendEmailProvider implements EmailProvider {
   name = "resend";
   async send(m: EmailMessage) {
     const key = process.env.RESEND_API_KEY;
-    const from = process.env.EMAIL_FROM;
-    if (!key || !from) throw new Error("RESEND_API_KEY / EMAIL_FROM not configured");
+    const address = process.env.EMAIL_FROM;
+    if (!key || !address) throw new Error("RESEND_API_KEY / EMAIL_FROM not configured");
+    const from = address.includes("<") ? address : `${fromName()} <${address}>`;
+    const replyTo = process.env.EMAIL_REPLY_TO || process.env.GMAIL_USER || undefined;
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) }),
+      body: JSON.stringify({ from, to: [m.to], reply_to: replyTo, subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) }),
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) throw new Error(`resend ${res.status}`);
   }
@@ -34,23 +41,45 @@ class GmailEmailProvider implements EmailProvider {
     if (!user || !pass) throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD not configured");
     const nodemailer = (await import("nodemailer")).default;
     const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
-    await t.sendMail({ from: `"${process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby"}" <${user}>`, to: m.to, subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments });
+    await t.sendMail({ from: `"${fromName()}" <${user}>`, to: m.to, subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments });
   }
 }
+
+/** The clinic domain first; if it refuses or is unreachable, the same message leaves from the clinic mailbox so nothing is lost. */
+class DomainThenMailbox implements EmailProvider {
+  name = "resend";
+  constructor(private first: EmailProvider = new ResendEmailProvider(), private second: EmailProvider = new GmailEmailProvider()) {}
+  async send(m: EmailMessage) {
+    try { await this.first.send(m); return; } catch (e) {
+      const why = String((e as Error).message);
+      await this.second.send(m).catch((e2) => { throw new Error(`${why}; ${this.second.name}: ${String((e2 as Error).message)}`); });
+      return { via: this.second.name, note: `${why} — sent from the clinic mailbox instead` };
+    }
+  }
+}
+
+const mailboxReady = () => !!process.env.GMAIL_USER && !!process.env.GMAIL_APP_PASSWORD;
 
 export function emailProvider(): EmailProvider {
   const p = env.emailProvider() as string;
   if (p === "gmail") return new GmailEmailProvider();
-  return p === "resend" ? new ResendEmailProvider() : new LogEmailProvider();
+  if (p === "resend") return mailboxReady() ? new DomainThenMailbox() : new ResendEmailProvider();
+  return new LogEmailProvider();
 }
+export const __test = { DomainThenMailbox };
 
 /** Sends an email and always records it in the outbox (without throwing on provider failure). */
 export async function sendEmail(m: EmailMessage) {
   const p = emailProvider();
   let status = p.name === "log" ? "logged" : "sent";
   let error: string | null = null;
-  try { await p.send(m); console.log(`[email] ${p.name} sent`); } catch (e) { status = "failed"; error = String((e as Error).message); console.error(`[email] ${p.name} FAILED: ${error}`); }
-  await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text.replace(/^((?:الرمز|Code)\s*:\s*)\d{4,8}$/gm, "$1••••••") + (m.attachments?.length ? `\n\n[${m.attachments.map((a) => a.filename).join(", ")}]` : ""), provider: p.name, status, error });
+  let via = p.name;
+  try {
+    const other = await p.send(m);
+    if (other) { via = other.via; error = other.note; console.error(`[email] ${p.name} FAILED: ${other.note}`); }
+    console.log(`[email] ${via} sent`);
+  } catch (e) { status = "failed"; error = String((e as Error).message); console.error(`[email] ${p.name} FAILED: ${error}`); }
+  await db.insert(schema.emailOutbox).values({ to: m.to, subject: m.subject, body: m.text.replace(/^((?:الرمز|Code)\s*:\s*)\d{4,8}$/gm, "$1••••••") + (m.attachments?.length ? `\n\n[${m.attachments.map((a) => a.filename).join(", ")}]` : ""), provider: via, status, error });
 }
 
 /**

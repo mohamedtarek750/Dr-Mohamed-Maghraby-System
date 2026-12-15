@@ -72,13 +72,13 @@ export async function verifyEmailAction(input: { code: string }) {
   });
 }
 
-export async function forgotAction(input: { email: string }) {
-  return act(async () => auth.requestPasswordReset(Email.parse(input.email), await clientIp()));
+export async function forgotAction(input: { email: string; staff?: boolean }) {
+  return act(async () => auth.requestPasswordReset(Email.parse(input.email), await clientIp(), input.staff === true));
 }
-export async function resetAction(input: { email: string; code: string; password: string }) {
+export async function resetAction(input: { email: string; code: string; password: string; staff?: boolean }) {
   return act(async () => {
-    const d = z.object({ email: Email, code: z.string().trim().length(6), password: z.string().min(1).max(200) }).parse(input);
-    await auth.resetPassword(d.email, d.code, d.password);
+    const d = z.object({ email: Email, code: z.string().trim().length(6), password: z.string().min(1).max(200), staff: z.boolean().optional() }).parse(input);
+    await auth.resetPassword(d.email, d.code, d.password, !!d.staff);
   });
 }
 

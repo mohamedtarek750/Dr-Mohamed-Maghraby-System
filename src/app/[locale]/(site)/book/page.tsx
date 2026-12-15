@@ -7,6 +7,8 @@ import { EmergencyNote } from "@/components/emergency-note";
 import { L } from "@/lib/l";
 import { Link } from "@/i18n/navigation";
 import { Home } from "lucide-react";
+import { redirect } from "next/navigation";
+import { currentViewer } from "@/server/web/current";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -18,6 +20,12 @@ export default async function BookPage({ params, searchParams }: { params: Promi
   const { locale } = await params;
   setRequestLocale(locale);
   const { branch, date, period, after } = await searchParams;
+  // a signed-in patient books inside their account, away from the public pages
+  const viewer = await currentViewer();
+  if (viewer?.user.kind === "patient") {
+    const q = new URLSearchParams(Object.entries({ branch, date, period, after }).filter((x): x is [string, string] => typeof x[1] === "string")).toString();
+    redirect(`${locale === "en" ? "/en" : ""}/account/book${q ? `?${q}` : ""}`);
+  }
   const uuid = /^[0-9a-f-]{36}$/;
   const again = date && /^\d{4}-\d{2}-\d{2}$/.test(date) && period && uuid.test(period) ? { date, period, after: after && uuid.test(after) ? after : null } : undefined;
   const c = await getClinic();

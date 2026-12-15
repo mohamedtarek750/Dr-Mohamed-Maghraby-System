@@ -31,13 +31,14 @@ async function bookingPolicyText(locale: string) {
   const fam = Math.max(p.maxUnpaidHolds, FAMILY_HOLDS);
   const m = (n: number) => money(n, locale);
   const pr = seats.prices;
+  const opens = seats.places.some((x) => x.releaseHours > 0 && x.releaseTo.length);
   const onlineAr = `## الاستشارة الأونلاين
-- السعر حسب مكان الإقامة والجنسية: مصري مقيم في مصر ${money(Math.min(pr.egyptian, pr.resident), "ar")}، أجنبي مقيم في مصر ${money(pr.resident, "ar")}، مصري مقيم خارج مصر ${money(pr.abroad, "ar")}، أجنبي مقيم خارج مصر ${money(pr.foreign, "ar")}، والكشف المستعجل ${money(pr.urgent, "ar")}.
-- لكل فئة عدد محدد من الأماكن في كل فترة${seats.releaseHours > 0 ? `، وقبل الموعد بـ ${seats.releaseHours} ساعة تُتاح الأماكن غير المحجوزة لباقي الفئات بسعر فئة الحاجز` : ""}.
+- السعر حسب مكان الإقامة والجنسية: المقيم في مصر ${money(pr.egypt, "ar")}، المصري المقيم خارج مصر ${money(pr.egyptianAbroad, "ar")}، غير المصري المقيم خارج مصر ${money(pr.foreignAbroad, "ar")}.
+- أماكن كل يوم محددة لكل فئة. إذا امتلأت أماكن فئتك قد يُعرض عليك حجز مستعجل بسعر ${money(pr.urgent, "ar")} (أو بسعر فئتك إن كان أعلى)${opens ? "، وقبل الموعد قد تُتاح الأماكن غير المحجوزة لفئات أخرى بسعر فئة الحاجز" : ""}.
 - قد يُطلب منك رفع صورة جواز السفر لإثبات الإقامة خارج مصر.`;
   const onlineEn = `## Online consultations
-- The price depends on where you live and your nationality: Egyptian living in Egypt ${money(Math.min(pr.egyptian, pr.resident), "en")}, foreigner living in Egypt ${money(pr.resident, "en")}, Egyptian living abroad ${money(pr.abroad, "en")}, foreigner living abroad ${money(pr.foreign, "en")}, urgent visit ${money(pr.urgent, "en")}.
-- Each group has a set number of places per period${seats.releaseHours > 0 ? `; ${seats.releaseHours} hours before the appointment, places nobody took open to the other groups at the booker's own price` : ""}.
+- The price depends on where you live and your nationality: living in Egypt ${money(pr.egypt, "en")}, Egyptian living abroad ${money(pr.egyptianAbroad, "en")}, non-Egyptian living abroad ${money(pr.foreignAbroad, "en")}.
+- Each day's places are set for each group. When your group's places are full you may be offered an urgent booking at ${money(pr.urgent, "en")} (or your own group's price if that is higher)${opens ? "; before the appointment, places nobody took may open to other groups at the booker's own price" : ""}.
 - You may be asked to upload your passport to show you live outside Egypt.`;
   const ar = `## الحجز
 - يمكن الحجز حتى ${p.bookingWindowDays} يومًا مقدمًا، ويُغلق الحجز الأونلاين قبل بداية الفترة بـ ${p.closeBeforeMin} دقيقة.

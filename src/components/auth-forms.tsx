@@ -140,14 +140,14 @@ export function ForgotForm({ staff }: { staff?: boolean }) {
   const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
   if (done) return <div className="space-y-4"><Alert kind="ok">{L(locale, "تم تغيير كلمة المرور. سجّل الدخول الآن.", "Your password was changed. Please sign in.")}</Alert><Link href={staff ? "/dashboard/login" : "/account/login"} className="btn btn-primary w-full">{L(locale, "تسجيل الدخول", "Sign in")}</Link></div>;
   if (!sent) return (
-    <form className="space-y-4" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await forgotAction({ email }); if (r.ok) { setSent(true); setDc(r.data!.code); } else setE(r.error); }); }}>
+    <form className="space-y-4" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await forgotAction({ email, staff: !!staff }); if (r.ok) { setSent(true); setDc(r.data!.code); } else setE(r.error); }); }}>
       {e && <Alert>{err(e)}</Alert>}
       <Field label={L(locale, "البريد الإلكتروني", "Email")}>{(id) => <input id={id} type="email" className="input" value={email} onChange={(x) => setEmail(x.target.value)} required dir="ltr" />}</Field>
       <Submit pending={pending} className="w-full">{L(locale, "أرسل رمز الاستعادة", "Send reset code")}</Submit>
     </form>
   );
   return (
-    <form className="space-y-4" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await resetAction({ email, code, password: pw }); if (r.ok) setDone(true); else setE(r.error); }); }}>
+    <form className="space-y-4" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await resetAction({ email, code, password: pw, staff: !!staff }); if (r.ok) setDone(true); else setE(r.error); }); }}>
       <Alert kind="info">{L(locale, "إذا كان البريد مسجلًا فستصلك رسالة برمز من 6 أرقام.", "If the email is registered you will receive a 6-digit code.")}</Alert>
       <DevCode code={dc} />
       {e && <Alert>{err(e)}</Alert>}

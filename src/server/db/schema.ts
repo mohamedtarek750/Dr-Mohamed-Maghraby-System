@@ -34,7 +34,8 @@ export const rolePermissions = pgTable("role_permissions", {
 export const users = pgTable("users", {
   id: id(),
   kind: text("kind").notNull(), // patient | staff
-  email: text("email").notNull().unique(),
+  /** one address may hold a patient account and a staff account, never two of the same kind */
+  email: text("email").notNull(),
   name: text("name").notNull().default(""),
   phone: text("phone"),
   passwordHash: text("password_hash"),
@@ -59,8 +60,12 @@ export const users = pgTable("users", {
   deletionRequestedAt: ts("deletion_requested_at"),
   inviteTokenHash: text("invite_token_hash"),
   inviteExpiresAt: ts("invite_expires_at"),
+  /** staff taken off the staff list by the owner; the row stays so the activity log keeps their name and e-mail */
+  removedAt: ts("removed_at"),
+  /** automatic e-mails this staff member switched on or off themselves (kind → on); missing = the default */
+  emailPrefs: jsonb("email_prefs").$type<Record<string, boolean>>().notNull().default({}),
   createdAt: createdAt(),
-});
+}, (t) => [uniqueIndex("users_email_kind_uq").on(t.email, t.kind)]);
 
 export const userPermissionOverrides = pgTable("user_permission_overrides", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -112,6 +117,8 @@ export const patientProfiles = pgTable("patient_profiles", {
   notes: text("notes"),
   createdBy: uuid("created_by").references(() => users.id),
   anonymized: boolean("anonymized").notNull().default(false),
+  /** the account holder took this person off their account; the clinic keeps the file and it is not offered for linking again */
+  leftAccountAt: ts("left_account_at"),
   createdAt: createdAt(),
 }, (t) => [index("patient_phone_idx").on(t.phone), index("patient_account_idx").on(t.accountId)]);
 
@@ -231,6 +238,8 @@ export const bookings = pgTable("bookings", {
   nationality: text("nationality"), // ISO-3166 alpha-2, online consultations
   passportDocId: uuid("passport_doc_id"),
   overbooked: boolean("overbooked").notNull().default(false),
+  /** a courtesy visit: confirmed at no charge, with no payment recorded, so it never counts as income */
+  complimentary: boolean("complimentary").notNull().default(false),
   /** online: which group of places this booking takes (egyptian | resident | abroad | foreign | urgent) */
   seatCategory: text("seat_category"),
   pendingSeatCategory: text("pending_seat_category"),

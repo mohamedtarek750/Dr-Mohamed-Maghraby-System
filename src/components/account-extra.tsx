@@ -1,11 +1,12 @@
 "use client";
 import { sendUpload } from "@/lib/upload-client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
+import { Upload } from "lucide-react";
 import { useRouter } from "@/i18n/navigation";
 import { Alert, DevCode, Field, Submit, useErr } from "./ui/form";
 import { TwoFactorChoice } from "./auth-forms";
-import { createProfileAction, updateProfileAction, uploadPatientDocumentAction } from "@/app/actions/booking";
+import { createProfileAction, updateProfileAction, removeProfileAction, uploadPatientDocumentAction, linkPrescriptionAction } from "@/app/actions/booking";
 import { changePasswordAction, disable2faAction, signOutOthersAction } from "@/app/actions/auth";
 import { updateBasicsAction, requestEmailChangeAction, confirmEmailChangeAction, deleteAccountAction } from "@/app/actions/account";
 import { Sheet } from "./dash/ui";
@@ -13,18 +14,18 @@ import { Link } from "@/i18n/navigation";
 import { ageFrom } from "@/lib/age";
 import { L } from "@/lib/l";
 
-type P = { id: string; fullName: string; age: number | null; phone: string; gender: string | null; birthDate?: string | null; medications?: string | null };
+type P = { id: string; fullName: string; age: number | null; phone: string; gender: string | null; birthDate?: string | null };
 
 function ProfileForm({ p, onDone }: { p?: P; onDone: () => void }) {
   const locale = useLocale(); const err = useErr();
-  const [f, setF] = useState({ fullName: p?.fullName ?? "", age: p?.age?.toString() ?? "", phone: p?.phone ?? "", gender: p?.gender ?? "", birthDate: p?.birthDate ?? "", medications: p?.medications ?? "" });
+  const [f, setF] = useState({ fullName: p?.fullName ?? "", age: p?.age?.toString() ?? "", phone: p?.phone ?? "", gender: p?.gender ?? "", birthDate: p?.birthDate ?? "" });
   const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
   const auto = ageFrom(f.birthDate);
   return (
     <form className="space-y-3" onSubmit={(ev) => {
       ev.preventDefault();
       start(async () => {
-        const data = { fullName: f.fullName, age: auto ?? (f.age ? Number(f.age) : null), phone: f.phone, gender: (f.gender || null) as "male" | "female" | null, birthDate: f.birthDate || null, medications: f.medications.trim() || null };
+        const data = { fullName: f.fullName, age: auto ?? (f.age ? Number(f.age) : null), phone: f.phone, gender: (f.gender || null) as "male" | "female" | null, birthDate: f.birthDate || null };
         const r = p ? await updateProfileAction(p.id, data) : await createProfileAction(data);
         if (r.ok) onDone(); else setE(r.error);
       });
@@ -39,9 +40,6 @@ function ProfileForm({ p, onDone }: { p?: P; onDone: () => void }) {
       </div>
       {!f.birthDate && <Field label={L(locale, "السن (إن لم تكتب تاريخ الميلاد)", "Age (if no date of birth)")}>{(id) => <input id={id} type="number" min={0} max={120} className="input" value={f.age} onChange={(x) => setF({ ...f, age: x.target.value })} />}</Field>}
       <Field label={L(locale, "الموبايل", "Mobile")}>{(id) => <input id={id} dir="ltr" className="input" value={f.phone} onChange={(x) => setF({ ...f, phone: x.target.value })} required />}</Field>
-      <Field label={L(locale, "الأدوية التي يتناولها الآن", "Medicines taken now")} hint={L(locale, "اسم الدواء والجرعة، كل دواء في سطر. يراها الطبيب فقط.", "Name and dose, one per line. Only the doctor sees this.")}>
-        {(id) => <textarea id={id} className="input" maxLength={1500} value={f.medications} onChange={(x) => setF({ ...f, medications: x.target.value })} />}
-      </Field>
       <Submit pending={pending} className="w-full">{L(locale, "حفظ", "Save")}</Submit>
     </form>
   );
@@ -59,7 +57,6 @@ export function ProfilesEditor({ profiles }: { profiles: P[] }) {
           <div key={p.id} className="card flex items-start justify-between gap-3 p-4">
             <span className="min-w-0"><b>{p.fullName}</b>
               <span className="block text-sm text-muted"><span dir="ltr">{p.phone}</span>{age != null && ` · ${L(locale, `${age} سنة`, `${age} years`)}`}</span>
-              {p.medications && <span className="mt-1 block truncate text-xs text-ink-soft">{L(locale, "الأدوية:", "Medicines:")} {p.medications.replace(/\n/g, "، ")}</span>}
             </span>
             <button className="btn btn-secondary btn-sm shrink-0" onClick={() => setEdit(p)}>{L(locale, "تعديل", "Edit")}</button>
           </div>
@@ -69,30 +66,101 @@ export function ProfilesEditor({ profiles }: { profiles: P[] }) {
       {edit && (
         <Sheet open title={edit === "new" ? L(locale, "إضافة مريض", "Add a patient") : edit.fullName} onClose={() => setEdit(null)}>
           <ProfileForm p={edit === "new" ? undefined : edit} onDone={done} />
+          {edit !== "new" && profiles.length > 1 && <RemoveProfile p={edit} onDone={done} />}
         </Sheet>
       )}
     </div>
   );
 }
 
-export function DocumentUpload({ profiles }: { profiles: { id: string; name: string }[] }) {
+/** Take a person off the account: someone added by mistake, or no longer booked for. */
+function RemoveProfile({ p, onDone }: { p: P; onDone: () => void }) {
+  const locale = useLocale(); const err = useErr();
+  const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
+  return (
+    <div className="mt-4 space-y-2 border-t border-line pt-4">
+      {e && <Alert>{err(e)}</Alert>}
+      <button type="button" className="btn btn-ghost w-full text-err" disabled={pending} onClick={() => {
+        if (!confirm(L(locale, `حذف «${p.fullName}» من حسابك؟ إن كانت له زيارات سابقة فستبقى في سجلات العيادة ولن تظهر في حسابك.`, `Remove "${p.fullName}" from your account? Any past visits stay in the clinic's records and will no longer show in your account.`))) return;
+        start(async () => { const r = await removeProfileAction(p.id); if (r.ok) onDone(); else setE(r.error); });
+      }}>{L(locale, "حذف هذا المريض من حسابي", "Remove this patient from my account")}</button>
+    </div>
+  );
+}
+
+type VisitOpt = { id: string; patientId: string; label: string };
+
+/** Upload a medical paper. A prescription is filed under the visit it was written at. */
+export function DocumentUpload({ profiles, visits = [] }: { profiles: { id: string; name: string }[]; visits?: VisitOpt[] }) {
   const locale = useLocale(); const err = useErr(); const router = useRouter();
   const [e, setE] = useState<string | null>(null); const [ok, setOk] = useState(false); const [pending, start] = useTransition();
+  const [pid, setPid] = useState(profiles[0]?.id ?? ""); const [type, setType] = useState("prescription");
+  // null = the newest visit of the chosen patient; "none" = a prescription from somewhere else
+  const [bid, setBid] = useState<string | null>(null);
+  const mine = visits.filter((v) => v.patientId === pid);
+  const visit = type !== "prescription" || bid === "none" ? "" : mine.find((v) => v.id === bid)?.id ?? mine[0]?.id ?? "";
   return (
     <form className="card space-y-3 p-4" onSubmit={(ev) => {
       ev.preventDefault(); const form = ev.currentTarget; const fd = new FormData(form);
-      start(async () => { const r = await sendUpload(fd, uploadPatientDocumentAction); if (r.ok) { setOk(true); form.reset(); router.refresh(); } else setE(r.error); });
+      if (visit) fd.set("bookingId", visit);
+      setE(null); setOk(false);
+      start(async () => { const r = await sendUpload(fd, uploadPatientDocumentAction); if (r.ok) { setOk(true); form.reset(); setType("prescription"); setPid(profiles[0]?.id ?? ""); setBid(null); router.refresh(); } else setE(r.error); });
     }}>
       {e && <Alert>{err(e)}</Alert>}
       {ok && <Alert kind="ok">{L(locale, "تم رفع الملف.", "File uploaded.")}</Alert>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={L(locale, "المريض", "Patient")}>{(id) => <select id={id} name="patientId" className="input">{profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>
-        <Field label={L(locale, "النوع", "Type")}>{(id) => <select id={id} name="docType" className="input"><option value="prescription">{L(locale, "روشتة", "Prescription")}</option><option value="lab">{L(locale, "تحليل", "Lab result")}</option><option value="scan">{L(locale, "أشعة", "Scan")}</option><option value="other">{L(locale, "أخرى", "Other")}</option></select>}</Field>
+        <Field label={L(locale, "المريض", "Patient")}>{(id) => <select id={id} name="patientId" className="input" value={pid} onChange={(x) => { setPid(x.target.value); setBid(null); }}>{profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>
+        <Field label={L(locale, "النوع", "Type")}>{(id) => <select id={id} name="docType" className="input" value={type} onChange={(x) => setType(x.target.value)}><option value="prescription">{L(locale, "روشتة", "Prescription")}</option><option value="lab">{L(locale, "تحليل", "Lab result")}</option><option value="scan">{L(locale, "أشعة", "Scan")}</option><option value="other">{L(locale, "أخرى", "Other")}</option></select>}</Field>
       </div>
+      {type === "prescription" && (
+        <Field label={L(locale, "روشتة أي زيارة؟", "Which visit is this prescription from?")} hint={mine.length ? L(locale, "تُحفظ الروشتة مع الزيارة التي كُتبت فيها.", "The prescription is kept with the visit it was written at.") : L(locale, "لا توجد زيارات تمت لهذا المريض بعد.", "This patient has no completed visits yet.")}>
+          {(id) => <select id={id} className="input" value={visit || "none"} onChange={(x) => setBid(x.target.value)}>
+            {mine.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+            <option value="none">{L(locale, "روشتة قديمة لا تخص زيارة هنا", "An older prescription, not from a visit here")}</option>
+          </select>}
+        </Field>
+      )}
       <Field label={`${L(locale, "عنوان", "Title")} (${L(locale, "اختياري", "optional")})`}>{(id) => <input id={id} name="title" className="input" maxLength={120} />}</Field>
       <Field label={L(locale, "الملف (صورة أو PDF حتى 4 ميجا)", "File (image or PDF, up to 4 MB)")}>{(id) => <input id={id} name="file" type="file" accept="image/*,application/pdf" required className="input py-2" />}</Field>
       <Submit pending={pending}>{L(locale, "رفع", "Upload")}</Submit>
     </form>
+  );
+}
+
+/** One button on a visit: choose the photo or PDF and it is saved as that visit's prescription. */
+export function VisitRxUpload({ bookingId, patientId, more }: { bookingId: string; patientId: string; more?: boolean }) {
+  const locale = useLocale(); const err = useErr(); const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+  const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
+  return (
+    <>
+      <input ref={input} type="file" accept="image/*,application/pdf" className="hidden" aria-hidden tabIndex={-1} onChange={(ev) => {
+        const el = ev.currentTarget; const file = el.files?.[0];
+        if (!file) return;
+        const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("bookingId", bookingId); fd.set("docType", "prescription");
+        setE(null);
+        start(async () => { const r = await sendUpload(fd, uploadPatientDocumentAction); el.value = ""; if (r.ok) router.refresh(); else setE(r.error); });
+      }} />
+      <button type="button" className={`btn btn-sm ${more ? "btn-secondary" : "btn-primary"}`} disabled={pending} onClick={() => input.current?.click()}>
+        <Upload size={16} aria-hidden />{pending ? L(locale, "جارٍ الرفع…", "Uploading…") : more ? L(locale, "إضافة روشتة أخرى", "Add another") : L(locale, "ارفع روشتة هذه الزيارة", "Upload this visit's prescription")}
+      </button>
+      {e && <span className="w-full text-xs font-semibold text-err" role="alert">{err(e)}</span>}
+    </>
+  );
+}
+
+/** A prescription the patient uploaded without a visit: file it under the visit it belongs to. */
+export function LinkPrescription({ documentId, visits }: { documentId: string; visits: { id: string; label: string }[] }) {
+  const locale = useLocale(); const err = useErr(); const router = useRouter();
+  const [bid, setBid] = useState(visits[0]?.id ?? ""); const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
+  if (!visits.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
+      <label className="text-xs text-muted" htmlFor={`v-${documentId}`}>{L(locale, "هذه روشتة زيارة:", "This is the prescription of the visit on:")}</label>
+      <select id={`v-${documentId}`} className="input h-9 w-auto flex-1 py-1 text-sm" value={bid} onChange={(x) => setBid(x.target.value)}>{visits.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={pending || !bid} onClick={() => start(async () => { const r = await linkPrescriptionAction(documentId, bid); if (r.ok) router.refresh(); else setE(r.error); })}>{L(locale, "ربطها بالزيارة", "File under this visit")}</button>
+      {e && <span className="w-full text-xs font-semibold text-err" role="alert">{err(e)}</span>}
+    </div>
   );
 }
 

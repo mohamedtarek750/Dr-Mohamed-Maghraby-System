@@ -1,53 +1,14 @@
-import { sql } from "drizzle-orm";
+import { sql, eq, and, gte, inArray } from "drizzle-orm";
 import { db, schema, type DbOrTx } from "../db";
-import { getSetting, setSetting, SEAT_CATS, type OnlineSeats, type SeatCat } from "./settings";
-import { eq, and, gte } from "drizzle-orm";
+import { getSetting, setSetting } from "./settings";
 
-/**
- * Online consultations: every online period has a number of places for each group of patients, and each group its own
- * price. A patient is offered the first free place of their own groups; when those are full, the urgent place
- * (at the urgent price). Near the day, places nobody took open to the groups the clinic chose.
- */
-export const NORMAL: SeatCat[] = ["egyptian", "resident", "abroad", "foreign"];
+import { SEAT_KINDS, placesFor, seatCounts, canSeat, notFitting, pickSeat, patientGroup, kindOf, expand, type SeatKind, type Taken, type OnlineSeats } from "@/lib/online-places";
+export * from "@/lib/online-places";
 
-/** The groups a patient belongs to, in the order their places are offered. */
-export function ownCategories(residence?: string | null, nationality?: string | null): SeatCat[] {
-  const inEgypt = !residence || residence === "EG";
-  const egyptian = nationality ? nationality === "EG" : inEgypt;
-  if (inEgypt) return egyptian ? ["egyptian", "resident"] : ["resident", "foreign"];
-  return egyptian ? ["abroad"] : ["foreign", "abroad"];
-}
-
-export type SeatOffer = { category: SeatCat; visitType: "regular" | "urgent"; price: number; released: boolean };
-export type Taken = Partial<Record<SeatCat, number>>;
-
-export const isReleased = (cfg: OnlineSeats, startsAt: Date, now = new Date()) =>
-  cfg.releaseHours > 0 && startsAt.getTime() - cfg.releaseHours * 3_600_000 <= now.getTime();
-
-/** Pure rule: which place (and price) this patient gets, or null when nothing is left for them. */
-export function pickSeat(cfg: OnlineSeats, own: SeatCat[], taken: Taken, startsAt: Date, now = new Date(), totalCap?: number): SeatOffer | null {
-  const used = (c: SeatCat) => taken[c] ?? 0;
-  if (totalCap != null && SEAT_CATS.reduce((n, c) => n + used(c), 0) >= totalCap) return null;
-  const free = (c: SeatCat) => used(c) < (cfg.seats[c] ?? 0);
-  for (const c of own) if (free(c)) return { category: c, visitType: "regular", price: cfg.prices[c], released: false };
-  const released = isReleased(cfg, startsAt, now);
-  const others = NORMAL.filter((c) => !own.includes(c) && free(c));
-  if (released && others.length) {
-    // allowed when one of the patient's groups may take released places; the price is always their own (first) group's
-    const allowed = (own.includes("abroad") && cfg.releaseTo.abroad) || (own.includes("foreign") && cfg.releaseTo.foreign);
-    if (allowed) return { category: others[0], visitType: "regular", price: cfg.prices[own[0]], released: true };
-  }
-  // the urgent place never costs less than the patient's own normal price (a patient abroad must not pay less by going urgent)
-  const urgentPrice = Math.max(cfg.prices.urgent, ...own.map((c) => cfg.prices[c] ?? 0));
-  if (free("urgent")) return { category: "urgent", visitType: "urgent", price: urgentPrice, released: false };
-  if (released && others.length && cfg.releaseTo.urgent) return { category: others[0], visitType: "urgent", price: urgentPrice, released: true };
-  return null;
-}
-
-/** A booking's group (older bookings have none: an urgent one counts as urgent, any other as "living in Egypt"). */
-const CAT = (col: string, vt: string) => `coalesce(${col}, case when ${vt} = 'urgent' then 'urgent' else 'resident' end)`;
-
-/** Places taken in each group of one or more periods (confirmed, transfer holds still running, pending moves). */
+/** A booking's kind. Urgent bookings are "urgent"; older bookings carry the names used before places were listed. */
+const KIND = (col: string, vt: string) => `case when ${vt} = 'urgent' then 'urgent' when ${col} in ('egyptian','resident') or ${col} is null then 'egypt'
+  when ${col} = 'abroad' then 'egyptianAbroad' when ${col} = 'foreign' then 'foreignAbroad' when ${col} = 'urgent' then 'urgent' else ${col} end`;
+/** Bookings of each kind in one or more periods (confirmed, transfer holds still running, pending moves). */
 export async function takenByCategory(tx: DbOrTx, sessionIds: string[], excludeBookingId?: string): Promise<Map<string, Taken>> {
   const out = new Map<string, Taken>();
   if (!sessionIds.length) return out;
@@ -55,44 +16,65 @@ export async function takenByCategory(tx: DbOrTx, sessionIds: string[], excludeB
   const ids = `{${sessionIds.join(",")}}`;
   const rows = (await tx.execute(sql`
     select session_id as sid, c, count(*)::int as n from (
-      select b.session_id, ${sql.raw(CAT("b.seat_category", "b.visit_type"))} as c from bookings b
+      select b.session_id, ${sql.raw(KIND("b.seat_category", "b.visit_type"))} as c from bookings b
         where b.session_id = any(${ids}::uuid[]) and b.id <> ${ex}
           and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now()))
       union all
-      select b.pending_session_id, ${sql.raw(CAT("b.pending_seat_category", "b.pending_visit_type"))} from bookings b
+      select b.pending_session_id, ${sql.raw(KIND("b.pending_seat_category", "b.pending_visit_type"))} from bookings b
         where b.pending_session_id = any(${ids}::uuid[]) and b.id <> ${ex} and b.pending_hold_expires_at > now()
-    ) x group by 1, 2`)) as unknown as { sid: string; c: SeatCat; n: number }[];
+    ) x group by 1, 2`)) as unknown as { sid: string; c: SeatKind; n: number }[];
   for (const r of rows) out.set(r.sid, { ...(out.get(r.sid) ?? {}), [r.c]: Number(r.n) });
   return out;
 }
 
 type S = { id: string; startsAt: Date; capacityRegular: number; capacityUrgent: number };
 
-/** The place this patient would get in a period right now (call inside the transaction that locked the period). */
+/** What this patient would get in a period right now (call inside the transaction that locked the period). */
 export async function onlineOffer(tx: DbOrTx, s: S, residence?: string | null, nationality?: string | null, excludeBookingId?: string, now = new Date()) {
   const cfg = await getSetting("onlineSeats", tx);
   const taken = (await takenByCategory(tx, [s.id], excludeBookingId)).get(s.id) ?? {};
-  return pickSeat(cfg, ownCategories(residence, nationality), taken, s.startsAt, now, s.capacityRegular + s.capacityUrgent);
+  return pickSeat(cfg, patientGroup(residence, nationality), taken, s.startsAt, now, { regular: s.capacityRegular, urgent: s.capacityUrgent });
 }
 
-/** Is the group's place still free (a card payment finishing late, a move after paying the difference)? */
-export async function categoryFree(tx: DbOrTx, s: S, category: string, excludeBookingId?: string) {
+/** Can a booking of this kind still be seated (a card payment finishing late, a move after paying the difference)? */
+export async function categoryFree(tx: DbOrTx, s: S, category: string, excludeBookingId?: string, visitType = "regular") {
   const cfg = await getSetting("onlineSeats", tx);
   const taken = (await takenByCategory(tx, [s.id], excludeBookingId)).get(s.id) ?? {};
-  const total = SEAT_CATS.reduce((n, c) => n + (taken[c] ?? 0), 0);
-  return total < s.capacityRegular + s.capacityUrgent && (taken[category as SeatCat] ?? 0) < (cfg.seats[category as SeatCat] ?? 0);
+  return canSeat(placesFor(cfg, s.capacityRegular, s.capacityUrgent), taken, kindOf(category, visitType), s.startsAt);
 }
 
-/** Save the groups and keep every online period's size in step: regular = all groups but urgent, urgent = urgent. */
+/** A period whose size was set for its own day (a one-day change, an added or merged period) keeps that size. */
+export const SIZE_SET_FOR_DAY = `(sessions.exception_id is not null or exists (select 1 from schedule_exceptions e
+  where e.branch_id = sessions.branch_id and e.date = sessions.date and e.kind in ('capacity','keep') and e.start_time = sessions.start_time))`;
+
+export type SeatConflict = { date: string; startTime: string; booked: number; left: number };
+
+/** Upcoming periods whose bookings would no longer all have a place with these places. */
+export async function seatConflicts(cfg: OnlineSeats, tx: DbOrTx = db): Promise<SeatConflict[]> {
+  const c = seatCounts(cfg);
+  const rows = await tx.select({ id: schema.sessions.id, date: schema.sessions.date, startTime: schema.sessions.startTime, startsAt: schema.sessions.startsAt, capR: schema.sessions.capacityRegular, capU: schema.sessions.capacityUrgent, fixed: sql<boolean>`${sql.raw(SIZE_SET_FOR_DAY)}` })
+    .from(schema.sessions).innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .where(and(eq(schema.branches.isOnline, true), eq(schema.sessions.status, "open"), gte(schema.sessions.startsAt, new Date())));
+  const taken = await takenByCategory(tx, rows.map((r) => r.id));
+  const out: SeatConflict[] = [];
+  for (const r of rows) {
+    const t = taken.get(r.id); if (!t) continue;
+    const places = r.fixed ? placesFor(cfg, r.capR, r.capU) : placesFor(cfg, c.regular, c.urgent);
+    const booked = expand(t).length, left = Math.max(notFitting(places, t, r.startsAt), booked - places.length);
+    if (left > 0) out.push({ date: r.date, startTime: r.startTime, booked, left });
+  }
+  return out.sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
+}
+
+/** Save the places and keep every online period's size in step (a day whose size was changed by hand keeps it). */
 export async function saveOnlineSeats(cfg: OnlineSeats) {
-  const regular = NORMAL.reduce((n, c) => n + cfg.seats[c], 0), urgent = cfg.seats.urgent;
+  const c = seatCounts(cfg);
   await db.transaction(async (tx) => {
     await setSetting("onlineSeats", cfg, tx);
-    const online = await tx.select({ id: schema.branches.id }).from(schema.branches).where(eq(schema.branches.isOnline, true));
-    for (const b of online) {
-      await tx.update(schema.scheduleTemplates).set({ capacityRegular: regular, capacityUrgent: urgent }).where(eq(schema.scheduleTemplates.branchId, b.id));
-      await tx.update(schema.sessions).set({ capacityRegular: regular, capacityUrgent: urgent })
-        .where(and(eq(schema.sessions.branchId, b.id), eq(schema.sessions.status, "open"), gte(schema.sessions.startsAt, new Date())));
-    }
+    const online = (await tx.select({ id: schema.branches.id }).from(schema.branches).where(eq(schema.branches.isOnline, true))).map((b) => b.id);
+    if (!online.length) return;
+    await tx.update(schema.scheduleTemplates).set({ capacityRegular: c.regular, capacityUrgent: c.urgent }).where(inArray(schema.scheduleTemplates.branchId, online));
+    await tx.update(schema.sessions).set({ capacityRegular: c.regular, capacityUrgent: c.urgent })
+      .where(and(inArray(schema.sessions.branchId, online), eq(schema.sessions.status, "open"), sql`not ${sql.raw(SIZE_SET_FOR_DAY)}`, gte(schema.sessions.startsAt, new Date())));
   });
 }

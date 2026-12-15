@@ -199,7 +199,7 @@ export async function branchAvailability(branchId: string, now = new Date(), who
     let st = periodState(s, policy.closeBeforeMin, online || urgentOffered, now, releaseHours, null);
     if (seats && seatCfg && st !== "closed") {
       if (who) {
-        const o = seats.pickSeat(seatCfg, seats.ownCategories(who.residence, who.nationality), takenCats!.get(s.id) ?? {}, s.startsAt, now, s.capacityRegular + s.capacityUrgent);
+        const o = seats.pickSeat(seatCfg, seats.patientGroup(who.residence, who.nationality), takenCats!.get(s.id) ?? {}, s.startsAt, now, { regular: s.capacityRegular, urgent: s.capacityUrgent });
         st = !o ? "full" : o.visitType === "urgent" ? "urgent_only" : "available";
       } else st = s.takenRegular + s.takenUrgent < s.capacityRegular + s.capacityUrgent ? "available" : "full";
     }

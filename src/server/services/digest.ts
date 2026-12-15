@@ -2,6 +2,7 @@ import { FOLLOW_UP_SQL } from "./bookings";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { sendEmail } from "../providers/email";
+import { staffRecipients } from "../auth/core";
 import { env } from "../lib/env";
 import { fmtDate } from "../lib/time";
 import { csvCell } from "@/lib/csv";
@@ -10,9 +11,7 @@ const t12 = (t: string) => { const [h, m] = t.split(":").map(Number); return `${
 
 /** Morning email to the doctor (owner accounts): today's periods, how many are booked, first visits vs follow-ups. */
 export async function sendMorningDigest(date: string) {
-  const owners = await db.select({ email: schema.users.email }).from(schema.users)
-    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
-    .where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true), eq(schema.roles.isOwner, true)));
+  const owners = (await staffRecipients("morning_digest")).map((email) => ({ email }));
   if (!owners.length) return 0;
   const rows = (await db.execute(sql`
     select s.id, s.start_time, s.end_time, br.name_ar, br.is_online,
@@ -55,24 +54,26 @@ export async function sendMorningDigest(date: string) {
   const discText = disc.length
     ? `\n\nحجوزات بخصم أمس: ${disc.length} — إجمالي الخصم ${disc.reduce((n, d) => n + Number(d.price) - Number(d.amount_paid), 0)} جنيه\n${disc.map((d) => `• ${d.code} — ${d.full_name}: دفع ${d.amount_paid} من ${d.price}${d.by_name ? ` (سجّلها ${d.by_name})` : ""}`).join("\n")}`
     : "";
+  // courtesy visits recorded yesterday: no money, listed so the doctor knows who was let in free and by whom
+  const comps = (await db.execute(sql`select b.code, p.full_name, coalesce(b.internal_notes, '') as note, coalesce(u.name, '') as by_name
+    from audit_log a join bookings b on b.id::text = a.entity_id join patient_profiles p on p.id = b.patient_id left join users u on u.id = a.actor_id
+    where a.action = 'booking.complimentary' and (a.data->>'on')::boolean and b.complimentary
+      and (a.created_at at time zone 'Africa/Cairo')::date = (${date}::date - 1) order by a.created_at`)) as unknown as { code: string; full_name: string; note: string; by_name: string }[];
+  const compText = comps.length
+    ? `\n\nمجاملات سُجّلت أمس (بدون مقابل، غير محسوبة في الإيراد): ${comps.length}\n${comps.map((c) => `• ${c.code} — ${c.full_name}${c.by_name ? ` (سجّلها ${c.by_name})` : ""}${/^مجاملة: /.test(c.note) ? ` — ${c.note.split("\n")[0].slice(8)}` : ""}`).join("\n")}`
+    : "";
   const rets = (await db.execute(sql`select b.code, p.full_name, r.amount, r.method, coalesce(u.name, '') as by_name
     from refunds r join bookings b on b.id = r.booking_id join patient_profiles p on p.id = b.patient_id left join users u on u.id = r.approved_by
     where r.status = 'sent' and (r.sent_at at time zone 'Africa/Cairo')::date = (${date}::date - 1) order by r.sent_at`)) as unknown as { code: string; full_name: string; amount: number; method: string | null; by_name: string }[];
   const retText = rets.length
     ? `\n\nمبالغ أُرجعت للمرضى أمس: ${rets.length} — الإجمالي ${rets.reduce((n, r) => n + Number(r.amount), 0)} جنيه\n${rets.map((r) => `• ${r.code} — ${r.full_name}: ${r.amount} جنيه${r.method ? ` (${r.method})` : ""}${r.by_name ? ` — ${r.by_name}` : ""}`).join("\n")}`
     : "";
-  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}${retText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
+  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}${compText}${retText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
   for (const o of owners) await sendEmail({ to: o.email, subject: `ملخص اليوم: ${total} مريض`, text });
   return owners.length;
 }
 
 const csv = (rows: unknown[][]) => "\ufeff" + rows.map((r) => r.map(csvCell).join(",")).join("\n"); // csvCell also blocks spreadsheet formulas
-
-async function ownerEmails() {
-  return (await db.select({ email: schema.users.email }).from(schema.users)
-    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
-    .where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true), eq(schema.roles.isOwner, true)))).map((x) => x.email);
-}
 
 /** Weekly backup to the doctor: every booking and every patient as spreadsheet files (open in Excel). */
 /** Bookings + patients CSVs in one zip; AES-256 encrypted when BACKUP_ZIP_PASSWORD is set (never commit it). */
@@ -114,7 +115,7 @@ export async function backupZip(date: string) {
 }
 
 export async function sendWeeklyBackup(date: string) {
-  const to = await ownerEmails();
+  const to = await staffRecipients("weekly_backup");
   if (!to.length) return 0;
   // patient data never travels by email unprotected: without the backup password only a reminder is sent
   if (!process.env.BACKUP_ZIP_PASSWORD) {
@@ -138,13 +139,9 @@ export async function alertUnscheduledOnline(tomorrow: string) {
     join patient_profiles p on p.id = b.patient_id
     where br.is_online and b.status = 'confirmed' and b.appointment_time is null and s.date = ${tomorrow} and s.status = 'open'`)) as unknown as { code: string; full_name: string }[];
   if (!rows.length) return 0;
-  const { alertPermissions } = await import("../auth/core");
-  const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
   let n = 0;
-  for (const u of staff) {
-    const perms = await alertPermissions(u);
-    if (!perms.has("bookings.set_meeting_link")) continue;
-    await sendEmail({ to: u.email, subject: `تنبيه: ${rows.length} استشارة أونلاين غدًا بدون ساعة محددة`,
+  for (const email of await staffRecipients("online_no_time")) {
+    await sendEmail({ to: email, subject: `تنبيه: ${rows.length} استشارة أونلاين غدًا بدون ساعة محددة`,
       text: `هذه الاستشارات موعدها غدًا ولم تُحدَّد ساعتها بعد:\n${rows.map((r) => `• ${r.full_name} (${r.code})`).join("\n")}\n\nحدّدي الساعة من: ${env.appUrl()}/dashboard` });
     n++;
   }
@@ -159,14 +156,10 @@ export async function alertPhoneCalls(today: string) {
     where br.is_online and b.status = 'confirmed' and b.call_by_phone and s.date = ${today} and s.status in ('open', 'emergency')
     order by b.appointment_time nulls last`)) as unknown as { code: string; appointment_time: string | null; full_name: string; phone: string }[];
   if (!rows.length) return 0;
-  const { alertPermissions } = await import("../auth/core");
-  const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
   const text = `استشارات اليوم بمكالمة هاتفية (لا يوجد رابط فيديو، العيادة هي التي تتصل بالمريض):\n\n${rows.map((r) => `• ${r.appointment_time ? t12(r.appointment_time) : "بدون ساعة"} — ${r.full_name} — ${r.phone} (${r.code})`).join("\n")}\n\nالتفاصيل: ${env.appUrl()}/dashboard/bookings`;
   let n = 0;
-  for (const u of staff) {
-    const perms = await alertPermissions(u);
-    if (!perms.has("bookings.set_meeting_link") || !perms.has("patients.view_contact")) continue;
-    await sendEmail({ to: u.email, subject: `تنبيه: ${rows.length} مريض سنتصل به هاتفيًا اليوم`, text });
+  for (const email of await staffRecipients("phone_calls")) {
+    await sendEmail({ to: email, subject: `تنبيه: ${rows.length} مريض سنتصل به هاتفيًا اليوم`, text });
     n++;
   }
   return n;
@@ -186,7 +179,7 @@ export async function sendMonthlyReport(today: string) {
   const markKey = `monthly_report_${month}`;
   const [done] = await db.select().from(schema.settings).where(eq(schema.settings.key, markKey));
   if (done) return 0;
-  const to = await ownerEmails();
+  const to = await staffRecipients("monthly_report");
   if (!to.length) return 0;
   const from = `${month}-01`, until = today;
   const visits = (await db.execute(sql`
