@@ -171,14 +171,60 @@ async function guardAffected(sessionIds: string[]) {
   if (list.length) fail("affected_bookings", 409, { bookings: list.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, date: x.session.date, startTime: x.session.startTime })) });
 }
 
-export async function addTemplate(a: Actor, input: { branchId: string; weekday: number; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null }) {
+export async function addTemplate(a: Actor, given: { branchId: string; weekday: number; startTime: string; endTime: string; defaultMeetingLink?: string | null }) {
   need(a, "schedule.manage");
-  if (input.startTime >= input.endTime) fail("invalid_input");
+  if (given.startTime >= given.endTime) fail("invalid_input");
+  // the number of places is not part of the schedule: it comes from the clinic settings (beside the prices)
+  const places = await placesOfBranch(given.branchId);
+  const input = { ...given, capacityRegular: places.regular, capacityUrgent: places.urgent };
   const [t] = await db.insert(schema.scheduleTemplates).values(input).returning();
   await audit(a.id, "schedule.template_added", "template", t.id, input);
   const p = await getSetting("policy"); const today = cairoDate();
   forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [input.branchId]);
   return t;
+}
+
+/** Places in each period of a branch: online from its list of places; a clinic from its setting (else its periods as they are). */
+export async function placesOfBranch(branchId: string): Promise<{ regular: number; urgent: number }> {
+  const [b] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
+  if (b?.isOnline) return (await import("./online-seats")).seatCounts(await getSetting("onlineSeats"));
+  const saved = (await getSetting("branchPlaces"))[branchId];
+  if (saved) return saved;
+  const [t] = await db.select().from(schema.scheduleTemplates).where(and(eq(schema.scheduleTemplates.branchId, branchId), eq(schema.scheduleTemplates.active, true))).orderBy(asc(schema.scheduleTemplates.weekday), asc(schema.scheduleTemplates.startTime)).limit(1);
+  return t ? { regular: t.capacityRegular, urgent: t.capacityUrgent } : { regular: 13, urgent: 2 };
+}
+/**
+ * Set the places of every period of a clinic branch: its weekly periods and every upcoming period follow, except a day
+ * whose places were changed for that day only. Nobody booked loses a place; days now over the number are returned.
+ */
+export async function saveBranchPlaces(a: Actor, branchId: string, v: { regular: number; urgent: number }) {
+  need(a, "prices.manage");
+  const [b] = await db.select().from(schema.branches).where(eq(schema.branches.id, branchId));
+  if (!b) fail("not_found", 404);
+  if (b!.isOnline) fail("invalid_input"); // online places are a list of their own
+  if (v.regular + v.urgent < 1) fail("invalid_input");
+  const before = await placesOfBranch(branchId);
+  const { SIZE_SET_FOR_DAY } = await import("./online-seats");
+  const cap = { capacityRegular: v.regular, capacityUrgent: v.urgent };
+  const changed = await db.transaction(async (tx) => {
+    const cur = await getSetting("branchPlaces", tx);
+    await setSetting("branchPlaces", { ...cur, [branchId]: v }, tx);
+    await tx.update(schema.scheduleTemplates).set(cap).where(eq(schema.scheduleTemplates.branchId, branchId));
+    return tx.update(schema.sessions).set(cap).where(and(eq(schema.sessions.branchId, branchId), eq(schema.sessions.status, "open"), gte(schema.sessions.startsAt, new Date()), sql`not ${sql.raw(SIZE_SET_FOR_DAY)}`))
+      .returning({ id: schema.sessions.id, date: schema.sessions.date, startTime: schema.sessions.startTime });
+  });
+  forgetSessionsMemo();
+  await audit(a.id, "settings.branchPlaces_changed", "branch", branchId, { before, after: v });
+  const warnings: { date: string; startTime: string; booked: number; capacity: number }[] = [];
+  for (const s of changed) {
+    const r = await takenSeats(db, s.id, "regular"), u = await takenSeats(db, s.id, "urgent");
+    if (r > v.regular || u > v.urgent) warnings.push({ date: s.date, startTime: s.startTime, booked: r + u, capacity: v.regular + v.urgent });
+  }
+  if (v.regular > before.regular || v.urgent > before.urgent) {
+    const { notifyWaitlist } = await import("./waitlist");
+    for (const s of changed) await notifyWaitlist(s.id); // more places: tell whoever is waiting
+  }
+  return { warnings: warnings.sort((x, y) => (x.date + x.startTime).localeCompare(y.date + y.startTime)) };
 }
 
 /* Editing a weekly period (times, places, "effective from", booked dates kept or changed): see schedule-changes.ts */
@@ -348,7 +394,7 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   await db.update(schema.paymentMethods).set(input).where(eq(schema.paymentMethods.key, key));
   await audit(a.id, "payment_method.changed", "payment_method", key, input);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", monthlyReport: "roles.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage" };
 /** Settings only the Owner (the doctor) may change, whatever permissions others were given. */
 const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport"];
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {

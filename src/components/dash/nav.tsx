@@ -8,7 +8,6 @@ import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { signOutAction } from "@/app/actions/auth";
 import { L, cn } from "@/lib/l";
 import { ThemeToggle } from "@/components/theme";
-import { CLINIVLY_URL, CLINIVLY_NAME } from "@/lib/brand";
 
 export function DashNav({ items, groups, name, banner, children }: { items: { href: string; label: string; icon: string; group: string }[]; groups: Record<string, string>; name: string; banner?: React.ReactNode; children: React.ReactNode }) {
   const locale = useLocale(); const path = usePathname(); const router = useRouter();
@@ -64,8 +63,7 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
       </div>
       <div className="flex">
         <aside className={cn("sticky hidden w-64 shrink-0 overflow-y-auto border-e border-line bg-white lg:block", banner ? "top-[5.25rem] h-[calc(100dvh-5.25rem)]" : "top-14 h-[calc(100dvh-3.5rem)]")}>{list}</aside>
-        <main id="main" className="min-w-0 flex-1 px-3 py-5 sm:px-5"><div className="mx-auto max-w-5xl">{path !== "/dashboard" && <BackButton path={path} />}{children}</div>
-          <p className="mt-10 text-center text-[11px] text-muted" dir="ltr">Created by <a href={CLINIVLY_URL} target="_blank" rel="noopener" className="font-semibold hover:text-crimson">{CLINIVLY_NAME}</a></p></main>
+        <main id="main" className="min-w-0 flex-1 px-3 py-5 sm:px-5"><div className="mx-auto max-w-5xl">{path !== "/dashboard" && <BackButton path={path} />}{children}</div></main>
       </div>
     </>
   );

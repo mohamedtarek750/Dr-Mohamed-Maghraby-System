@@ -55,7 +55,7 @@ export async function startGatewayPayment(accountId: string, bookingId: string, 
     const { capacityNow } = await import("./bookings");
     const free = await db.transaction(async (tx) => {
       const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
-      if (b.seatCategory) return (await import("./online-seats")).categoryFree(tx as never, s, b.seatCategory, b.id);
+      if (b.seatCategory) return (await import("./online-seats")).categoryFree(tx as never, s, b.seatCategory, b.id, b.visitType);
       return (await takenSeats(tx as never, s.id, b.visitType, b.id)) < (await capacityNow(tx as never, s, b.visitType, b.id));
     });
     if (!free) fail("period_full");

@@ -47,7 +47,7 @@ describe("online consultations", () => {
     expect(onlineTier("EG", "SA")).toBe("egypt");
     expect(onlineTier("AE", "EG")).toBe("egyptianAbroad");
     expect(onlineTier("DE", "DE")).toBe("foreignAbroad");
-    await setSetting("onlineSeats", { ...DEFAULTS.onlineSeats, seats: { egyptian: 0, resident: 13, abroad: 0, foreign: 0, urgent: 2 } });
+    await setSetting("onlineSeats", { ...DEFAULTS.onlineSeats, places: [...Array.from({ length: 13 }, () => ({ accepts: ["egypt" as const], releaseHours: 0, releaseTo: [] })), ...Array.from({ length: 2 }, () => ({ accepts: ["urgent" as const], releaseHours: 0, releaseTo: [] }))] });
     const s = await makeSession("online", 240, [13, 2]);
     const p = await makePatient();
     await expect(hold(p, s.id, "regular", { residenceCountry: "DE", nationality: "DE" })).rejects.toThrow("passport_required"); // living outside Egypt needs a passport

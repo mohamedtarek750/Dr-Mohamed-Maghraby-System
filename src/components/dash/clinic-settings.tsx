@@ -3,8 +3,9 @@ import { useState } from "react";
 import { useLocale } from "next-intl";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, Tabs, SettingRow, useSave, useDirty, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
-import type { Policy, Contact, Transfer, Identity, OnlinePricing, OnlineRules, Tiers, OnlineSeats, SeatCat, ClinicRules, MonthlyReport } from "@/server/services/settings";
-import { L, money } from "@/lib/l";
+import type { Policy, Contact, Transfer, Identity, ClinicRules, MonthlyReport } from "@/server/services/settings";
+import { GROUPS, pickSeat, type OnlinePlace, type OnlineSeats, type SeatKind } from "@/lib/online-places";
+import { L, money, cn } from "@/lib/l";
 
 type Branch = { id: string; slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; landmarksAr: string; landmarksEn: string; mapUrl: string | null; isOnline: boolean; active: boolean; sort: number };
 type Price = { branchId: string; visitType: string; price: number; offered: boolean };
@@ -12,14 +13,14 @@ export type GatewayStatus = { live: boolean; mockAllowed: boolean; keys: { key: 
 type Method = { key: string; nameAr: string; nameEn: string; enabled: boolean; instant: boolean; channel: string; instructionsAr: string | null; instructionsEn: string | null; configured: boolean };
 
 export function ClinicSettings(p: {
-  branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity; onlinePricing: OnlinePricing; onlineRules: OnlineRules; onlineSeats: OnlineSeats; clinicRules: ClinicRules;
+  branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity; onlineSeats: OnlineSeats; branchPlaces: Record<string, { regular: number; urgent: number }>; clinicRules: ClinicRules;
   monthlyReport: MonthlyReport; openBookings: Record<string, number>; gatewayStatus: GatewayStatus;
   can: { branches: boolean; prices: boolean; methods: boolean; policies: boolean; contact: boolean; content: boolean; owner: boolean };
 }) {
   const locale = useLocale();
   const tabs = [
     p.can.owner && { key: "doctor", label: L(locale, "قرارات الطبيب", "Doctor's rules") },
-    p.can.prices && { key: "prices", label: L(locale, "الأسعار", "Prices") },
+    p.can.prices && { key: "prices", label: L(locale, "الأسعار والأماكن", "Prices and places") },
     p.can.branches && { key: "branches", label: L(locale, "الفروع", "Branches") },
     p.can.methods && { key: "methods", label: L(locale, "طرق الدفع", "Payment") },
     p.can.policies && { key: "policies", label: L(locale, "قواعد الحجز", "Booking rules") },
@@ -29,7 +30,7 @@ export function ClinicSettings(p: {
   return (
     <div className="space-y-4">
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
-      {tab === "prices" && <Prices branches={p.branches} prices={p.prices} online={p.onlinePricing} rules={p.onlineRules} seats={p.onlineSeats} />}
+      {tab === "prices" && <Prices branches={p.branches} prices={p.prices} seats={p.onlineSeats} places={p.branchPlaces} />}
       {tab === "doctor" && <DoctorRules rules={p.clinicRules} report={p.monthlyReport} branches={p.branches} open={p.openBookings} />}
       {tab === "branches" && <Branches branches={p.branches} />}
       {tab === "methods" && <Methods methods={p.methods} transfer={p.transfer} status={p.gatewayStatus} />}
@@ -39,118 +40,197 @@ export function ClinicSettings(p: {
   );
 }
 
-/* ---------------- Prices ---------------- */
-function Prices({ branches, prices, online, rules, seats }: { branches: Branch[]; prices: Price[]; online: OnlinePricing; rules: OnlineRules; seats: OnlineSeats }) {
-  const [rulesOpen, setRulesOpen] = useState(false);
+/* ---------------- Prices and places ---------------- */
+const KINDS: [SeatKind, string, string][] = [
+  ["egypt", "مقيم داخل مصر (أي جنسية)", "Living in Egypt (any nationality)"],
+  ["egyptianAbroad", "مصري مقيم خارج مصر", "Egyptian living abroad"],
+  ["foreignAbroad", "غير مصري مقيم خارج مصر", "Non-Egyptian living abroad"],
+  ["urgent", "مستعجل (من امتلأت أماكن فئته)", "Urgent (their own group is full)"],
+];
+const kindName = (k: SeatKind, locale: string) => { const x = KINDS.find(([key]) => key === k)!; return L(locale, x[1], x[2]); };
+const kindList = (ks: SeatKind[], locale: string) => KINDS.filter(([k]) => ks.includes(k)).map(([k]) => kindName(k, locale)).join(L(locale, "، ", ", "));
+function placeLine(p: OnlinePlace, locale: string) {
+  const open = p.releaseHours > 0 && p.releaseTo.length
+    ? L(locale, ` · إن لم يُحجز يُفتح قبل الموعد بـ ${p.releaseHours} ساعة لـ: ${kindList(p.releaseTo, "ar")}`, ` · if nobody books it, opens ${p.releaseHours} h before to: ${kindList(p.releaseTo, "en")}`)
+    : "";
+  return kindList(p.accepts, locale) + open;
+}
+type BranchPlaces = Record<string, { regular: number; urgent: number }>;
+
+function Prices({ branches, prices, seats, places }: { branches: Branch[]; prices: Price[]; seats: OnlineSeats; places: BranchPlaces }) {
   const [seatsOpen, setSeatsOpen] = useState(false);
-  const [tierEdit, setTierEdit] = useState<keyof OnlinePricing | null>(null);
+  const [placesEdit, setPlacesEdit] = useState<Branch | null>(null);
   const locale = useLocale();
   const [edit, setEdit] = useState<{ b: Branch; vt: string } | null>(null);
   const get = (b: string, vt: string) => prices.find((x) => x.branchId === b && x.visitType === vt);
   return (
     <section className="card p-4 sm:p-5">
-      <h2 className="text-lg font-bold">{L(locale, "أسعار الكشف", "Visit prices")}</h2>
-      <p className="mb-2 text-sm text-muted">{L(locale, "السعر الجديد يُطبق على الحجوزات الجديدة فقط. الحجوزات القديمة تبقى بسعرها.", "A new price applies to new bookings only.")}</p>
+      <h2 className="text-lg font-bold">{L(locale, "الأسعار وعدد الأماكن", "Prices and places")}</h2>
+      <p className="mb-2 text-sm text-muted">{L(locale, "السعر الجديد يُطبق على الحجوزات الجديدة فقط. عدد الأماكن يُحدَّد هنا، وصفحة «المواعيد» للأيام والأوقات فقط.", "A new price applies to new bookings only. The number of places is set here; the Schedule page is for days and times only.")}</p>
       {branches.filter((b) => b.active && b.isOnline).map((b) => (
-        <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4">
-          <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
-          <p className="text-xs text-muted">{L(locale, "أماكن كل فترة أونلاين مقسّمة على فئات، ولكل فئة سعرها. المريض يُعرض عليه تلقائيًا أول مكان متاح لفئته.", "Every online period's places are split into groups, each with its own price. The patient is offered the first free place of their group automatically.")}</p>
-          {SEATS.map(([k, ar, en]) => <SettingRow key={k} label={L(locale, ar, en)} value={<>{L(locale, `${seats.seats[k]} مكان`, `${seats.seats[k]} places`)} · {money(seats.prices[k], locale)}</>} onEdit={() => setSeatsOpen(true)} />)}
-          <SettingRow label={L(locale, "الأماكن التي لم تُحجز", "Places nobody booked")} value={<span className="text-sm font-normal">{seats.releaseHours
-            ? L(locale, `تُفتح قبل الموعد بـ ${seats.releaseHours} ساعة لـ: ${[seats.releaseTo.urgent && "المستعجل", seats.releaseTo.abroad && "المقيمين خارج مصر", seats.releaseTo.foreign && "غير المصريين"].filter(Boolean).join("، ") || "لا أحد"}`,
-                `open ${seats.releaseHours} h before to: ${[seats.releaseTo.urgent && "urgent", seats.releaseTo.abroad && "patients abroad", seats.releaseTo.foreign && "non-Egyptians"].filter(Boolean).join(", ") || "nobody"}`)
-            : L(locale, "لا تُفتح لفئات أخرى", "never open to other groups")}</span>} onEdit={() => setSeatsOpen(true)} />
-          <div className="border-b border-line py-3"><p className="text-sm text-muted">{L(locale, "الطوارئ", "Emergencies")}</p><p className="text-sm">{L(locale, "تُتفق بالهاتف خارج النظام، وتسجلها يارا من «حجز يدوي» في أي يوم ووقت بالمبلغ المتفق عليه.", "Agreed by phone outside the system; recorded by staff from Manual booking at any day and time with the agreed amount.")}</p></div>
+        <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+            <p className="font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSeatsOpen(true)}>{L(locale, "تعديل الأماكن والأسعار", "Edit places and prices")}</button>
+          </div>
+          <p className="text-xs text-muted">{L(locale, "كل يوم أونلاين فيه نفس الأماكن. لكل مكان من يحق له حجزه، والمريض يدفع سعر فئته أيًّا كان المكان.", "Every online day has the same places. Each place says who may book it; a patient pays their own group's price whichever place they get.")}</p>
+          <SettingRow label={L(locale, "عدد الأماكن في اليوم", "Places per day")} value={seats.places.length} />
+          {seats.places.map((p, i) => <SettingRow key={i} label={L(locale, `المكان ${i + 1}`, `Place ${i + 1}`)} value={<span className="text-sm">{placeLine(p, locale)}</span>} />)}
+          <p className="pt-3 text-sm font-bold">{L(locale, "سعر كل فئة", "Price of each group")}</p>
+          {KINDS.map(([k]) => <SettingRow key={k} label={kindName(k, locale)} value={money(seats.prices[k], locale)} />)}
+          <div className="py-3"><p className="text-sm text-muted">{L(locale, "الطوارئ", "Emergencies")}</p><p className="text-sm">{L(locale, "تُتفق بالهاتف خارج النظام، وتسجلها يارا من «حجز يدوي» في أي يوم ووقت بالمبلغ المتفق عليه.", "Agreed by phone outside the system; recorded by staff from Manual booking at any day and time with the agreed amount.")}</p></div>
         </div>
       ))}
       {seatsOpen && <SeatsSheet seats={seats} onClose={() => setSeatsOpen(false)} />}
-      {rulesOpen && <RulesSheet rules={rules} onClose={() => setRulesOpen(false)} />}
-      {tierEdit && <TierSheet online={online} k={tierEdit} onClose={() => setTierEdit(null)} />}
-      {branches.filter((b) => b.active && !b.isOnline).map((b) => (
-        <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4">
-          <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
-          {(b.isOnline ? ["regular"] : ["regular", "urgent"]).map((vt) => {
-            const x = get(b.id, vt);
-            return <SettingRow key={vt} label={vt === "emergency" ? L(locale, "طوارئ (بالهاتف وتسجلها موظفة الحجز)", "Emergency (by phone, recorded by staff)") : vt === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : b.isOnline ? L(locale, "الاستشارة", "Consultation") : L(locale, "كشف عادي", "Regular visit")}
-              value={x?.offered === false ? <span className="text-muted">{L(locale, "غير متاح", "Not offered")}</span> : money(x?.price ?? 0, locale)} onEdit={() => setEdit({ b, vt })} />;
-          })}
-        </div>
-      ))}
+      {branches.filter((b) => b.active && !b.isOnline).map((b) => {
+        const pl = places[b.id] ?? { regular: 0, urgent: 0 }, urgentOffered = get(b.id, "urgent")?.offered !== false;
+        return (
+          <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4">
+            <p className="pt-3 font-bold">{locale === "en" ? b.nameEn : b.nameAr}</p>
+            {["regular", "urgent"].map((vt) => {
+              const x = get(b.id, vt);
+              return <SettingRow key={vt} label={vt === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")}
+                value={x?.offered === false ? <span className="text-muted">{L(locale, "غير متاح", "Not offered")}</span> : money(x?.price ?? 0, locale)} onEdit={() => setEdit({ b, vt })} />;
+            })}
+            <SettingRow label={L(locale, "عدد الأماكن في كل فترة", "Places in each period")}
+              value={urgentOffered ? L(locale, `${pl.regular} عادي + ${pl.urgent} مستعجل`, `${pl.regular} regular + ${pl.urgent} urgent`) : L(locale, `${pl.regular} كشف`, `${pl.regular} visits`)} onEdit={() => setPlacesEdit(b)} />
+          </div>
+        );
+      })}
       {edit && <PriceSheet b={edit.b} vt={edit.vt} cur={get(edit.b.id, edit.vt)} onClose={() => setEdit(null)} />}
+      {placesEdit && <BranchPlacesSheet b={placesEdit} cur={places[placesEdit.id] ?? { regular: 13, urgent: 2 }} urgentOffered={get(placesEdit.id, "urgent")?.offered !== false} onClose={() => setPlacesEdit(null)} />}
     </section>
   );
 }
-const SEATS: [SeatCat, string, string][] = [
-  ["egyptian", "مصري مقيم في مصر", "Egyptian living in Egypt"], ["resident", "أي مقيم في مصر (أي جنسية)", "Anyone living in Egypt (any nationality)"],
-  ["abroad", "مقيم خارج مصر (أي جنسية)", "Living outside Egypt (any nationality)"], ["foreign", "غير مصري (في أي مكان)", "Non-Egyptian (anywhere)"],
-  ["urgent", "مستعجل (حين تمتلئ أماكن فئة المريض)", "Urgent (when the patient's group is full)"],
-];
-function SeatsSheet({ seats, onClose }: { seats: OnlineSeats; onClose: () => void }) {
-  const locale = useLocale(); const { v, setV, dirty } = useDirty(seats); const { save, pending, view } = useSave();
-  const total = SEATS.reduce((n, [k]) => n + v.seats[k], 0);
-  const num = (x: string, max: number) => Math.max(0, Math.min(max, Math.round(Number(x) || 0)));
+
+const dayLabel = (d: string, locale: string) => new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(d + "T12:00:00Z"));
+type PlaceWarn = { date: string; startTime: string; booked: number; capacity: number };
+
+/** Places in every period of a clinic branch. */
+function BranchPlacesSheet({ b, cur, urgentOffered, onClose }: { b: Branch; cur: { regular: number; urgent: number }; urgentOffered: boolean; onClose: () => void }) {
+  const locale = useLocale(); const { v, setV, dirty } = useDirty(cur); const { save, pending, view } = useSave();
+  const [warnings, setWarnings] = useState<PlaceWarn[] | null>(null);
   return (
-    <Sheet open title={L(locale, "أماكن الأونلاين وأسعارها", "Online places and prices")} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveOnlineSeatsAction(v), onClose)} />}>
-      <p className="text-sm text-muted">{L(locale, "حدد عدد الأماكن لكل فئة في كل فترة أونلاين وسعرها. ضع صفرًا لفئة لا تريدها. مجموع الأماكن هو سعة الفترة.", "Set the places of each group in every online period and its price. Put 0 for a group you do not want. The total is the period's size.")}</p>
-      {SEATS.map(([k, ar, en]) => (
-        <div key={k} className="grid grid-cols-[1fr_5rem_7rem] items-end gap-2 border-b border-line py-2">
-          <span className="text-sm font-semibold">{L(locale, ar, en)}</span>
-          <label className="block"><span className="text-xs text-muted">{L(locale, "الأماكن", "Places")}</span>
-            <input type="number" inputMode="numeric" min={0} max={100} className="input mt-1" value={v.seats[k]} onChange={(e) => setV({ ...v, seats: { ...v.seats, [k]: num(e.target.value, 100) } })} /></label>
-          <label className="block"><span className="text-xs text-muted">{L(locale, "السعر", "Price")}</span>
-            <input type="number" inputMode="numeric" min={0} step={100} className="input mt-1" value={v.prices[k]} onChange={(e) => setV({ ...v, prices: { ...v.prices, [k]: num(e.target.value, 1_000_000) } })} /></label>
+    <Sheet open title={`${L(locale, "عدد الأماكن في كل فترة", "Places in each period")} — ${locale === "en" ? b.nameEn : b.nameAr}`} onClose={onClose} dirty={dirty && !warnings}
+      footer={warnings ? <button type="button" className="btn btn-primary w-full" onClick={onClose}>{L(locale, "تم", "Done")}</button>
+        : <SaveBar pending={pending} disabled={v.regular + v.urgent < 1} onCancel={onClose} onSave={() => save(() => S.saveBranchPlacesAction(b.id, v.regular, v.urgent), (d) => { const w = (d as { warnings?: PlaceWarn[] } | undefined)?.warnings ?? []; if (w.length) setWarnings(w); else onClose(); })} />}>
+      {!warnings && <>
+        <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.regular} onChange={(x) => setV({ ...v, regular: x })} />
+        {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.urgent} onChange={(x) => setV({ ...v, urgent: x })} />}
+        <p className="text-sm text-muted">{L(locale, "يُطبق على كل فترات هذا الفرع القادمة. اليوم الذي غيّرت عدده من «الاستثناءات» يبقى كما هو، ومن حجز لا يفقد مكانه.", "Applies to every upcoming period of this branch. A day whose number you changed under Exceptions stays as it is, and nobody booked loses a place.")}</p>
+        {view}
+      </>}
+      {warnings && (
+        <div className="rounded-2xl border border-warn/30 bg-warn-soft p-4 text-sm text-warn">
+          <p className="font-bold">{L(locale, "تم الحفظ. تنبيه: المحجوز أكثر من العدد الجديد في هذه الأيام", "Saved. Note: more bookings than the new number on these dates")}</p>
+          <ul className="mt-2 list-disc space-y-1 ps-5">{warnings.map((w) => <li key={w.date + w.startTime}>{dayLabel(w.date, locale)} · {fmt12(w.startTime, locale)}: {L(locale, `${w.booked} محجوز و${w.capacity} مكان`, `${w.booked} booked, ${w.capacity} places`)}</li>)}</ul>
+          <p className="mt-2">{L(locale, "كل المحجوزين باقون في أماكنهم، ولن يُقبل حجز جديد في هذه الفترات حتى يقل العدد.", "Everyone booked keeps their place; no new bookings are taken in these periods until the number drops.")}</p>
         </div>
-      ))}
-      <p className="mt-2 text-sm font-semibold">{L(locale, `مجموع أماكن الفترة: ${total}`, `Places per period: ${total}`)}</p>
-      <label className="mt-4 block"><span className="label">{L(locale, "الأماكن التي لم يحجزها أحد تُفتح لفئات أخرى قبل الموعد بـ (ساعات)", "Places nobody booked open to other groups this many hours before (hours)")}</span>
-        <input type="number" inputMode="numeric" min={0} max={720} className="input mt-1" value={v.releaseHours} onChange={(e) => setV({ ...v, releaseHours: num(e.target.value, 720) })} /></label>
-      <p className="text-xs text-muted">{L(locale, "صفر = لا تُفتح أبدًا.", "0 = never.")}</p>
-      <p className="mt-2 font-semibold">{L(locale, "تُفتح لـ", "They open to")}</p>
-      <Toggle label={L(locale, "الحجز المستعجل (بسعر المستعجل)", "Urgent bookings (at the urgent price)")} checked={v.releaseTo.urgent} onChange={(o) => setV({ ...v, releaseTo: { ...v.releaseTo, urgent: o } })} />
-      <Toggle label={L(locale, "المقيمين خارج مصر (بسعر فئتهم)", "Patients abroad (at their group's price)")} checked={v.releaseTo.abroad} onChange={(o) => setV({ ...v, releaseTo: { ...v.releaseTo, abroad: o } })} />
-      <Toggle label={L(locale, "غير المصريين (بسعر فئتهم)", "Non-Egyptians (at their group's price)")} checked={v.releaseTo.foreign} onChange={(o) => setV({ ...v, releaseTo: { ...v.releaseTo, foreign: o } })} />
-      <p className="mt-2 text-xs text-muted">{L(locale, "تغيير عدد الأماكن يطبق على كل الفترات الأونلاين القادمة. الحجوزات الموجودة لا تتأثر.", "Changing the places applies to every upcoming online period. Existing bookings are not affected.")}</p>
-      {view}
-    </Sheet>
-  );
-}
-const TIERS: [keyof Tiers, string, string][] = [["egypt", "مقيم داخل مصر", "Living in Egypt"], ["egyptianAbroad", "مصري مقيم خارج مصر", "Egyptian abroad"], ["foreignAbroad", "غير مصري مقيم خارج مصر", "Non-Egyptian abroad"]];
-function rulesSummary(r: OnlineRules, locale: string) {
-  const all = (t: Tiers) => Object.values(t).every(Boolean);
-  return all(r.regularTiers) && all(r.urgentTiers) ? L(locale, "الجميع يحق له المكان العادي والمستعجل", "Everyone can take regular and urgent places") : L(locale, "بعض الفئات مقيدة", "Some groups are restricted");
-}
-function RulesSheet({ rules, onClose }: { rules: OnlineRules; onClose: () => void }) {
-  const locale = useLocale(); const { v, setV, dirty } = useDirty(rules); const { save, pending, view } = useSave();
-  return (
-    <Sheet open title={L(locale, "قواعد الاستشارة الأونلاين", "Online consultation rules")} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveOnlineRulesAction(v), onClose)} />}>
-      <p className="text-sm text-muted">{L(locale, "عدد الأماكن العادية والمستعجلة في كل يوم يتحدد من صفحة «المواعيد». المقيم في مصر يحجز المكان العادي بالسعر العادي؛ وإذا امتلأ يحجز المكان المستعجل بالسعر المستعجل. المقيم خارج مصر يحجز المكان المشترك، وسعره حسب قرب الموعد.", "The number of regular and urgent places per day is set on the Schedule page. Patients in Egypt take the regular place at the regular price; when it is full they take the urgent place at the urgent price. Patients abroad take the shared place, priced by how soon the appointment is.")}</p>
-      <p className="mt-2 font-semibold">{L(locale, "من يحق له المكان العادي؟", "Who can take the regular place?")}</p>
-      {TIERS.map(([k, ar, en]) => <Toggle key={k} label={L(locale, ar, en)} checked={v.regularTiers[k]} onChange={(o) => setV({ ...v, regularTiers: { ...v.regularTiers, [k]: o } })} />)}
-      <p className="text-xs text-muted">{L(locale, "من لا يحق له المكان العادي يُعرض عليه المكان المستعجل مباشرة.", "Anyone not allowed the regular place is offered the urgent place directly.")}</p>
-      <p className="mt-2 font-semibold">{L(locale, "من يحق له المكان المستعجل؟", "Who can take the urgent place?")}</p>
-      {TIERS.map(([k, ar, en]) => <Toggle key={k} label={L(locale, ar, en)} checked={v.urgentTiers[k]} onChange={(o) => setV({ ...v, urgentTiers: { ...v.urgentTiers, [k]: o } })} />)}
-      <p className="mt-4 font-semibold">{L(locale, "المقيمون خارج مصر", "Patients living abroad")}</p>
-      <label className="mt-2 block"><span className="label">{L(locale, "يُفتح لهم مكان المقيمين في مصر إذا بقي فارغًا قبل الموعد بـ (ساعات)", "The Egypt place opens to them if still free this many hours before (hours)")}</span>
-        <input type="number" inputMode="numeric" min={0} max={720} className="input mt-1" value={v.abroadRegularOpenHours} onChange={(e) => setV({ ...v, abroadRegularOpenHours: Math.max(0, Math.min(720, Math.round(Number(e.target.value) || 0))) })} /></label>
-      <p className="text-xs text-muted">{L(locale, "يحجزون المكان المشترك أولًا. صفر = لا يُفتح لهم أبدًا.", "They take the shared place first. 0 = never.")}</p>
-      <label className="mt-3 block"><span className="label">{L(locale, "سعر الموعد القريب يُطبَّق إذا كان الموعد خلال (أيام من يوم الحجز)", "The near-date price applies when the appointment is within (days of booking)")}</span>
-        <input type="number" inputMode="numeric" min={0} max={60} className="input mt-1" value={v.abroadSoonPriceDays} onChange={(e) => setV({ ...v, abroadSoonPriceDays: Math.max(0, Math.min(60, Math.round(Number(e.target.value) || 0))) })} /></label>
-      <p className="text-xs text-muted">{L(locale, "أبعد من ذلك يدفعون السعر العادي لفئتهم. صفر = لا يوجد سعر قريب.", "Further away they pay their group's normal price. 0 = no near-date price.")}</p>
-      {view}
+      )}
     </Sheet>
   );
 }
 
-function TierSheet({ online, k, onClose }: { online: OnlinePricing; k: keyof OnlinePricing; onClose: () => void }) {
-  const locale = useLocale(); const { v, setV, dirty } = useDirty(online[k]); const { save, pending, view } = useSave();
+const num = (x: string, max: number) => Math.max(0, Math.min(max, Math.round(Number(x) || 0)));
+const NEW_PLACE: OnlinePlace = { accepts: ["egypt", "egyptianAbroad", "foreignAbroad"], releaseHours: 0, releaseTo: [] };
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return <button type="button" aria-pressed={on} onClick={onClick} className={cn("rounded-full border px-3 py-2 text-sm font-semibold", on ? "border-crimson bg-blush text-crimson" : "border-line text-ink-soft")}>{on ? "✓ " : ""}{children}</button>;
+}
+type Conflict = { date: string; startTime: string; booked: number; left: number };
+
+/** Online places in three steps: how many and the prices → who may take each place → check and save. */
+function SeatsSheet({ seats, onClose }: { seats: OnlineSeats; onClose: () => void }) {
+  const locale = useLocale(); const { v, setV, dirty } = useDirty(seats); const { save, pending, view } = useSave();
+  const [step, setStep] = useState(1);
+  const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
+  const setCount = (n: number) => setV({ ...v, places: n > v.places.length ? [...v.places, ...Array.from({ length: n - v.places.length }, () => ({ ...NEW_PLACE }))] : v.places.slice(0, n) });
+  const setPlace = (i: number, p: OnlinePlace) => { setConflicts(null); setV({ ...v, places: v.places.map((x, j) => (j === i ? p : x)) }); };
+  const toggle = (list: SeatKind[], k: SeatKind) => (list.includes(k) ? list.filter((x) => x !== k) : [...list, k]);
+  const empty = v.places.some((p) => !p.accepts.length);
+  const submit = (force: boolean) => save(() => S.saveOnlineSeatsAction(v, force), (d) => {
+    const c = (d as { conflicts?: Conflict[] } | undefined)?.conflicts ?? [];
+    if (c.length) setConflicts(c); else onClose();
+  }, undefined);
+  // what the first patient of each group is offered on a day nobody booked yet: long before, and after empty places open
+  const now = new Date(), far = new Date(now.getTime() + 60 * 86_400_000), near = new Date(now.getTime() + 3_600_000);
+  const offer = (g: SeatKind, at: Date) => {
+    const o = pickSeat(v, g, {}, at, now);
+    return !o ? L(locale, "لا يجد مكانًا", "no place") : o.visitType === "urgent" ? L(locale, `مستعجل بـ ${money(o.price, "ar")}`, `urgent at ${money(o.price, "en")}`) : L(locale, `عادي بـ ${money(o.price, "ar")}`, `regular at ${money(o.price, "en")}`);
+  };
+  const anyRelease = v.places.some((p) => p.releaseHours > 0 && p.releaseTo.length);
+  const takesUrgent = v.places.some((p) => p.accepts.includes("urgent"));
+  const noPlace = GROUPS.filter((g) => !v.places.some((p) => p.accepts.includes(g)));
+  const back = <button type="button" className="btn btn-secondary" onClick={() => { setConflicts(null); setStep(step - 1); }}>{L(locale, "رجوع", "Back")}</button>;
+  const footer = step === 1 ? <div className="flex gap-2"><button type="button" className="btn btn-primary flex-1" onClick={() => setStep(2)}>{L(locale, "التالي: من يأخذ كل مكان", "Next: who takes each place")}</button><button type="button" className="btn btn-secondary" onClick={onClose}>{L(locale, "إلغاء", "Cancel")}</button></div>
+    : step === 2 ? <div className="flex gap-2"><button type="button" className="btn btn-primary flex-1" disabled={empty} onClick={() => setStep(3)}>{L(locale, "التالي: مراجعة", "Next: review")}</button>{back}</div>
+    : <div className="flex gap-2"><button type="button" className="btn btn-primary flex-1" disabled={pending || empty} onClick={() => submit(!!conflicts)}>
+        {pending && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+        {conflicts ? L(locale, "احفظ على أي حال", "Save anyway") : L(locale, "حفظ", "Save")}</button>{back}</div>;
   return (
-    <Sheet open title={L(locale, "سعر الاستشارة الأونلاين", "Online consultation price")} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveOnlinePricingAction({ ...online, [k]: v }), onClose)} />}>
-      <label className="block"><span className="label">{L(locale, "السعر بالجنيه", "Price in EGP")}</span>
-        <input type="number" inputMode="numeric" min={0} step={100} className="input mt-1 text-2xl font-bold" value={v} onChange={(e) => setV(Math.max(0, Number(e.target.value) || 0))} /></label>
-      {view}
+    <Sheet open title={`${L(locale, "أماكن الأونلاين وأسعارها", "Online places and prices")} · ${L(locale, `خطوة ${step} من 3`, `step ${step} of 3`)}`} onClose={onClose} dirty={dirty} footer={footer}>
+      {step === 1 && <>
+        <Stepper label={L(locale, "عدد أماكن الأونلاين في اليوم", "Online places per day")} value={v.places.length} min={1} max={20} onChange={setCount} />
+        <p className="text-xs text-muted">{L(locale, "العدد يُكتب هنا مرة واحدة، ثم تحدد في الخطوة التالية من يحق له كل مكان، فلا يمكن أن يزيد المجموع عنه.", "The number is written once here; in the next step you say who may take each place, so the total can never exceed it.")}</p>
+        <p className="mt-4 font-semibold">{L(locale, "سعر كل فئة", "Price of each group")}</p>
+        {KINDS.map(([k]) => (
+          <label key={k} className="grid grid-cols-[1fr_8rem] items-center gap-2 border-b border-line py-2">
+            <span className="text-sm font-semibold">{kindName(k, locale)}</span>
+            <input type="number" inputMode="numeric" min={0} step={100} className="input" aria-label={kindName(k, locale)} value={v.prices[k]} onChange={(e) => setV({ ...v, prices: { ...v.prices, [k]: num(e.target.value, 1_000_000) } })} />
+          </label>
+        ))}
+        <p className="text-xs text-muted">{L(locale, "المريض يدفع سعر فئته أيًّا كان المكان الذي يأخذه. والمستعجل لا يقل أبدًا عن سعر فئة المريض.", "A patient pays their own group's price whichever place they get. An urgent booking never costs less than the patient's own group.")}</p>
+      </>}
+      {step === 2 && <>
+        <p className="text-sm text-muted">{L(locale, "اختر لكل مكان من يحق له حجزه (يمكن اختيار أكثر من فئة). ثم اختر، إن أردت، لمن يُفتح المكان إذا لم يحجزه أحد وقبل الموعد بكم ساعة.", "For each place choose who may book it (more than one group is fine). Then, if you like, choose who it opens to when nobody booked it, and how many hours before.")}</p>
+        {v.places.map((p, i) => {
+          const others = KINDS.filter(([k]) => !p.accepts.includes(k));
+          return (
+            <div key={i} className="mt-3 rounded-2xl border border-line p-3">
+              <p className="font-bold">{L(locale, `المكان ${i + 1}`, `Place ${i + 1}`)}</p>
+              <p className="mt-2 text-sm text-muted">{L(locale, "من يحق له حجزه؟", "Who may book it?")}</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {KINDS.map(([k]) => <Chip key={k} on={p.accepts.includes(k)} onClick={() => { const accepts = toggle(p.accepts, k); setPlace(i, { ...p, accepts, releaseTo: p.releaseTo.filter((x) => !accepts.includes(x)) }); }}>{kindName(k, locale)} · {money(v.prices[k], locale)}</Chip>)}
+              </div>
+              {!p.accepts.length && <p className="mt-1 text-sm font-semibold text-err">{L(locale, "اختر فئة واحدة على الأقل.", "Choose at least one group.")}</p>}
+              {others.length > 0 && <>
+                <Toggle label={L(locale, "إن لم يحجزه أحد يُفتح لغيرهم", "If nobody books it, open it to others")} checked={p.releaseHours > 0} onChange={(o) => setPlace(i, { ...p, releaseHours: o ? 48 : 0, releaseTo: o ? p.releaseTo : [] })} />
+                {p.releaseHours > 0 && <>
+                  <label className="mt-1 block"><span className="text-sm text-muted">{L(locale, "قبل الموعد بكم ساعة؟", "How many hours before?")}</span>
+                    <input type="number" inputMode="numeric" min={1} max={720} className="input mt-1" value={p.releaseHours} onChange={(e) => setPlace(i, { ...p, releaseHours: Math.max(1, num(e.target.value, 720)) })} /></label>
+                  <p className="mt-2 text-sm text-muted">{L(locale, "يُفتح لـ", "Opens to")}</p>
+                  <div className="mt-1 flex flex-wrap gap-2">{others.map(([k]) => <Chip key={k} on={p.releaseTo.includes(k)} onClick={() => setPlace(i, { ...p, releaseTo: toggle(p.releaseTo, k) })}>{kindName(k, locale)}</Chip>)}</div>
+                  {v.places.length > 1 && <button type="button" className="btn btn-ghost btn-sm mt-2 text-crimson" onClick={() => setV({ ...v, places: v.places.map((x) => ({ ...x, releaseHours: p.releaseHours, releaseTo: p.releaseTo.filter((k) => !x.accepts.includes(k)) })) })}>{L(locale, "طبّق قاعدة الفتح هذه على كل الأماكن", "Use this opening rule for every place")}</button>}
+                </>}
+              </>}
+            </div>
+          );
+        })}
+      </>}
+      {step === 3 && <>
+        <p className="font-semibold">{L(locale, `${v.places.length} أماكن في كل يوم أونلاين`, `${v.places.length} places on every online day`)}</p>
+        <ul className="mt-1 space-y-1 text-sm">{v.places.map((p, i) => <li key={i} className="rounded-xl bg-paper px-3 py-2"><b>{L(locale, `المكان ${i + 1}: `, `Place ${i + 1}: `)}</b>{placeLine(p, locale)}</li>)}</ul>
+        <p className="mt-4 font-semibold">{L(locale, "جرّب كمريض: أول من يحجز في يوم فارغ", "Try it as a patient: the first to book on an empty day")}</p>
+        <div className="mt-1 overflow-x-auto"><table className="table w-full text-sm">
+          <thead><tr><th>{L(locale, "الفئة", "Group")}</th><th>{L(locale, "قبل الموعد بمدة", "Well before")}</th>{anyRelease && <th>{L(locale, "بعد فتح الأماكن الفارغة", "After empty places open")}</th>}</tr></thead>
+          <tbody>{GROUPS.map((g) => <tr key={g}><td>{kindName(g, locale)}</td><td>{offer(g, far)}</td>{anyRelease && <td>{offer(g, near)}</td>}</tr>)}</tbody>
+        </table></div>
+        {noPlace.length > 0 && (
+          <div className="mt-3 rounded-2xl border border-warn/30 bg-warn-soft p-3 text-sm text-warn">
+            {noPlace.map((g) => <p key={g}>{takesUrgent
+              ? L(locale, `لا يوجد مكان مخصص لـ «${kindName(g, "ar")}»: سيُعرض عليهم الحجز المستعجل فقط.`, `No place is set for “${kindName(g, "en")}”: they will be offered urgent bookings only.`)
+              : L(locale, `لا يوجد مكان لـ «${kindName(g, "ar")}»: لن يستطيعوا الحجز إلا إذا فُتح لهم مكان فارغ.`, `No place for “${kindName(g, "en")}”: they cannot book unless an empty place opens to them.`)}</p>)}
+          </div>
+        )}
+        {conflicts && (
+          <div className="mt-3 rounded-2xl border border-warn/30 bg-warn-soft p-3 text-sm text-warn">
+            <p className="font-bold">{L(locale, "لم يُحفظ بعد: في هذه الأيام حجوزات لا يكفيها التقسيم الجديد", "Not saved yet: these days have bookings the new places do not cover")}</p>
+            <ul className="mt-2 list-disc space-y-1 ps-5">{conflicts.map((c) => <li key={c.date + c.startTime}>{dayLabel(c.date, locale)}: {L(locale, `${c.booked} محجوز، منهم ${c.left} بلا مكان في التقسيم الجديد`, `${c.booked} booked, ${c.left} without a place in the new split`)}</li>)}</ul>
+            <p className="mt-2">{L(locale, "لو حفظت على أي حال: كل من حجز يبقى في موعده، ولا يُقبل حجز جديد في تلك الأيام حتى يقل العدد.", "If you save anyway: everyone booked keeps their appointment, and no new booking is taken on those days until the number drops.")}</p>
+          </div>
+        )}
+        <p className="mt-3 text-xs text-muted">{L(locale, "يُطبق على كل أيام الأونلاين القادمة. اليوم الذي غيّرت عدد أماكنه من «الاستثناءات» يبقى بعدده.", "Applies to every upcoming online day. A day whose number of places you changed under Exceptions keeps its number.")}</p>
+        {view}
+      </>}
     </Sheet>
   );
 }

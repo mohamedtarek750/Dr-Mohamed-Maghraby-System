@@ -121,10 +121,10 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
         needsResidence = !!brow?.isOnline && !bk.residenceCountry; // a clinic patient moving online: ask where they live
         if (brow?.isOnline) {
           // online: the place and price follow the patient's group, period by period
-          const { onlineOffer, ownCategories } = await import("@/server/services/online-seats");
+          const { onlineOffer, patientGroup, urgentPrice } = await import("@/server/services/online-seats");
           const cfg = await getSetting("onlineSeats");
-          const own = ownCategories(res, nat);
-          prices.regular = cfg.prices[own[0]]; prices.urgent = Math.max(cfg.prices.urgent, ...own.map((c) => cfg.prices[c]));
+          const group = patientGroup(res, nat);
+          prices.regular = cfg.prices[group]; prices.urgent = urgentPrice(cfg, group);
           offers = new Map();
           for (const x of list) offers.set(x.id, (await onlineOffer(db, x, res, nat, bk.id))?.visitType ?? null);
         }
@@ -362,8 +362,9 @@ export async function mergePatientsAction(keepId: string, dropId: string) {
 /* ---------- schedule ---------- */
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-export async function addTemplateAction(input: { branchId: string; weekday: number; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
-  return act(async () => { const a = await staff("schedule.manage"); await A.addTemplate(a, z.object({ branchId: uuid, weekday: z.number().int().min(0).max(6), startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0).max(500), capacityUrgent: z.number().int().min(0).max(500) }).parse(input)); });
+/** A new weekly period: its day and times only (the number of places comes from the clinic settings). */
+export async function addTemplateAction(input: { branchId: string; weekday: number; startTime: string; endTime: string }) {
+  return act(async () => { const a = await staff("schedule.manage"); await A.addTemplate(a, z.object({ branchId: uuid, weekday: z.number().int().min(0).max(6), startTime: HHMM, endTime: HHMM }).parse(input)); });
 }
 export async function updateTemplateAction(id: string, input: { startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number; defaultMeetingLink?: string | null; active: boolean }, opts: { effectiveFrom?: string; bookedDates?: "apply" | "keep" } = {}) {
   return act(async () => { const a = await staff("schedule.manage"); return A.updateTemplate(a, uuid.parse(id), z.object({ startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0), capacityUrgent: z.number().int().min(0), defaultMeetingLink: z.string().url().nullable().optional().or(z.literal("").transform(() => null)), active: z.boolean() }).parse(input), { effectiveFrom: opts.effectiveFrom ? DATE.parse(opts.effectiveFrom) : undefined, bookedDates: opts.bookedDates ? z.enum(["apply", "keep"]).parse(opts.bookedDates) : undefined }); });
@@ -410,7 +411,7 @@ export async function markInformedAction(noticeId: string) {
   return act(async () => { const a = await staff("bookings.set_call_status"); await SC.markInformed(a, uuid.parse(noticeId)); });
 }
 export async function extraPeriodAction(input: { branchId: string; date: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
-  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.addExtraPeriod(a, { ...input, branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), startTime: HHMM.parse(input.startTime), endTime: HHMM.parse(input.endTime) }); });
+  return act(async () => { const a = await staff("schedule.manage_exceptions"); await A.addExtraPeriod(a, { ...input, capacityRegular: z.number().int().min(0).max(500).parse(input.capacityRegular), capacityUrgent: z.number().int().min(0).max(500).parse(input.capacityUrgent), branchId: uuid.parse(input.branchId), date: DATE.parse(input.date), startTime: HHMM.parse(input.startTime), endTime: HHMM.parse(input.endTime) }); });
 }
 export async function mergePeriodsAction(input: { branchId: string; date: string; sessionIds: string[]; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
   return act(async () => {
@@ -471,17 +472,37 @@ export async function saveClinicRulesAction(v: typeof DEFAULTS.clinicRules) {
 export async function saveMonthlyReportAction(v: typeof DEFAULTS.monthlyReport) {
   return act(async () => { const a = await staff(); await A.saveSetting(a, "monthlyReport", z.object({ enabled: z.boolean() }).parse(v)); });
 }
-export async function saveOnlineSeatsAction(v: typeof DEFAULTS.onlineSeats) {
+/**
+ * Online places: how many, who may take each one, when an empty one opens to others, and the price of each group.
+ * Unless `force`, nothing is saved while upcoming days hold more bookings than the new places take: the days come back.
+ */
+export async function saveOnlineSeatsAction(v: typeof DEFAULTS.onlineSeats, force = false) {
   return act(async () => {
     const a = await staff("prices.manage");
-    const n = z.number().int().min(0).max(100), money = z.number().int().min(0).max(1_000_000);
-    const cats = (t: z.ZodTypeAny) => z.object({ egyptian: t, resident: t, abroad: t, foreign: t, urgent: t });
-    const d = z.object({ seats: cats(n), prices: cats(money), releaseHours: z.number().int().min(0).max(24 * 30),
-      releaseTo: z.object({ urgent: z.boolean(), abroad: z.boolean(), foreign: z.boolean() }) }).parse(v) as typeof DEFAULTS.onlineSeats;
-    if (Object.values(d.seats).reduce((x, y) => x + y, 0) < 1) fail("invalid_input");
+    const money = z.number().int().min(0).max(1_000_000), kind = z.enum(["egypt", "egyptianAbroad", "foreignAbroad", "urgent"]);
+    const d = z.object({
+      places: z.array(z.object({ accepts: z.array(kind).min(1).max(4), releaseHours: z.number().int().min(0).max(24 * 30), releaseTo: z.array(kind).max(4) })).min(1).max(50),
+      prices: z.object({ egypt: money, egyptianAbroad: money, foreignAbroad: money, urgent: money }),
+    }).parse(v);
+    // tidy: no doubles, nothing opened to a kind the place already takes, no hours without anybody to open to
+    const cfg = { prices: d.prices, places: d.places.map((p) => {
+      const accepts = [...new Set(p.accepts)], releaseTo = [...new Set(p.releaseTo)].filter((k) => !accepts.includes(k));
+      return { accepts, releaseTo: p.releaseHours ? releaseTo : [], releaseHours: releaseTo.length ? p.releaseHours : 0 };
+    }) };
+    const seats = await import("@/server/services/online-seats");
+    if (!force) { const conflicts = await seats.seatConflicts(cfg); if (conflicts.length) return { conflicts }; }
     const before = await getSetting("onlineSeats");
-    await (await import("@/server/services/online-seats")).saveOnlineSeats(d);
-    await audit(a.id, "settings.onlineSeats_changed", "settings", "onlineSeats", { before, after: d });
+    await seats.saveOnlineSeats(cfg);
+    await audit(a.id, "settings.onlineSeats_changed", "settings", "onlineSeats", { before, after: cfg });
+    return { conflicts: [] };
+  });
+}
+/** Places in every period of a clinic branch (set beside its prices, never in the schedule). */
+export async function saveBranchPlacesAction(branchId: string, regular: number, urgent: number) {
+  return act(async () => {
+    const a = await staff("prices.manage");
+    const n = z.number().int().min(0).max(500);
+    return A.saveBranchPlaces(a, uuid.parse(branchId), { regular: n.parse(regular), urgent: n.parse(urgent) });
   });
 }
 export async function saveOnlinePricingAction(v: typeof DEFAULTS.onlinePricing) {

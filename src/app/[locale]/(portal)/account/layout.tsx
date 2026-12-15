@@ -9,7 +9,6 @@ import { LocaleSwitch } from "@/components/site-client";
 import { TestBanner } from "@/components/site-chrome";
 import { PortalNav, type PortalItem } from "@/components/portal";
 import { THEME_INIT, ThemeScope, ThemeToggle } from "@/components/theme";
-import { MadeBy } from "@/components/made-by";
 
 export const metadata = { robots: { index: false, follow: false } };
 
@@ -53,7 +52,6 @@ export default async function AccountLayout({ children, params }: { children: Re
         )}
         {children}
       </main>
-      <MadeBy className="pb-24 sm:pb-4" />
     </div>
   );
 }

@@ -10,8 +10,8 @@ export function insideWindow(at: Date, open: string, close: string) {
   const t = cairoTime(at);
   return open <= close ? t >= open && t <= close : t >= open || t <= close;
 }
-import { getSetting, type OnlineRules, type SeatCat } from "./settings";
-import { onlineOffer, categoryFree, ownCategories } from "./online-seats";
+import { getSetting, type OnlineRules } from "./settings";
+import { onlineOffer, categoryFree, patientGroup, urgentPrice } from "./online-seats";
 import { takenSeats, effectiveCapacity, closedForRest } from "./schedule";
 import { notifyBooking } from "./notify";
 
@@ -52,40 +52,13 @@ export function daysUntil(date: string, now = new Date()) {
 export function abroadSoon(rules: OnlineRules, tier: OnlineTier, date: string | null | undefined, now = new Date()) {
   return tier !== "egypt" && !!date && rules.abroadSoonPriceDays > 0 && daysUntil(date, now) <= rules.abroadSoonPriceDays;
 }
-/**
- * The online places a group may take in a period right now, in the order they are offered.
- * Patients in Egypt: the regular place, then (when it is full) the urgent one.
- * Patients abroad: the shared (urgent) place; near the day, also the place kept for Egypt if nobody took it.
- */
-export function onlinePlaces(rules: OnlineRules, tier: OnlineTier, startsAt: Date, now = new Date()): ("regular" | "urgent")[] {
-  if (rules.regularTiers[tier]) return rules.urgentTiers[tier] ? ["regular", "urgent"] : ["regular"];
-  const out: ("regular" | "urgent")[] = rules.urgentTiers[tier] ? ["urgent"] : [];
-  const h = rules.abroadRegularOpenHours ?? 0;
-  if (tier !== "egypt" && h > 0 && startsAt.getTime() - h * 3_600_000 <= now.getTime()) out.push("regular");
-  return out;
-}
-/** Online: the place asked for must be one this group may take now (and, unless `anyOrder`, the first one still free). */
-async function assertOnlinePlace(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, residence: string | null | undefined, nationality: string | null | undefined, opts: { anyOrder?: boolean; excludeBookingId?: string } = {}) {
-  const rules = await getSetting("onlineRules", tx);
-  const places = onlinePlaces(rules, onlineTier(residence, nationality), s.startsAt);
-  if (!places.includes(vt as "regular")) fail(vt === "urgent" ? "online_urgent_not_for_you" : "online_regular_not_for_you");
-  if (opts.anyOrder) return;
-  for (const p of places) {
-    if (p === vt) break;
-    if ((await takenSeats(tx, s.id, p, opts.excludeBookingId)) < (await capacityNow(tx, s, p, opts.excludeBookingId))) fail(vt === "urgent" ? "urgent_only_when_full" : "online_shared_place_first");
-  }
-}
 export async function onlineOrBranchPrice(tx: Tx | typeof db, branchId: string, visitType: string, residence?: string | null, nationality?: string | null, sessionDate?: string | null) {
   const [br] = await tx.select().from(schema.branches).where(eq(schema.branches.id, branchId));
   const base = await priceFor(tx, branchId, visitType); // also enforces "offered"
   if (!br?.isOnline) return base;
-  const p = await getSetting("onlinePricing", tx as Tx);
-  const rules = await getSetting("onlineRules", tx as Tx);
-  const tier = onlineTier(residence, nationality);
-  // patients abroad: one price whichever place they take, higher when the appointment is soon
-  if (tier !== "egypt") return abroadSoon(rules, tier, sessionDate) ? p[tier === "egyptianAbroad" ? "urgentEgyptianAbroad" : "urgentForeignAbroad"] : p[tier];
-  if (visitType === "urgent" && !rules.regularTiers[tier]) return p[tier];
-  return visitType === "urgent" ? p.urgentEgypt : p.egypt;
+  // online: the price belongs to the patient's group; an urgent booking never costs less than that
+  const cfg = await getSetting("onlineSeats", tx as Tx), group = patientGroup(residence, nationality);
+  return visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group];
 }
 
 export async function priceFor(tx: Tx | typeof db, branchId: string, visitType: string) {
@@ -111,7 +84,7 @@ export async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect
 /** Throws `period_full` unless a seat is free (or overbooking is allowed). */
 /** A place kept for a booking is still free (online: in its own group). */
 async function seatStillFree(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, category: string | null, excludeBookingId: string) {
-  if (category) return categoryFree(tx, s, category, excludeBookingId);
+  if (category) return categoryFree(tx, s, category, excludeBookingId, vt);
   return (await takenSeats(tx, s.id, vt, excludeBookingId)) < (await capacityNow(tx, s, vt, excludeBookingId));
 }
 
@@ -392,7 +365,7 @@ export async function reviveBooking(actorId: string, bookingId: string) {
     const expired = b.status === "expired" || ((b.status === "awaiting_transfer" || b.status === "pending_payment") && !holdActive(b));
     if (!expired) fail("invalid_status");
     const s = await lockSession(tx, b.sessionId);
-    if (b.seatCategory) { if (!(await categoryFree(tx, s, b.seatCategory, b.id))) fail("period_full", 409, { visitType: b.visitType }); }
+    if (b.seatCategory) { if (!(await categoryFree(tx, s, b.seatCategory, b.id, b.visitType))) fail("period_full", 409, { visitType: b.visitType }); }
     else await assertSeat(tx, s, b.visitType, { excludeBookingId: b.id });
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
     const exp = expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt > new Date() ? closesAt : s.startsAt);
@@ -437,8 +410,9 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
       else {
         if (!actor.perms.has("bookings.overbook")) fail("period_full", 409, { visitType: input.visitType });
         const cfg = await getSetting("onlineSeats", tx);
-        seatCategory = input.visitType === "urgent" ? "urgent" : ownCategories(input.residenceCountry, input.nationality)[0];
-        price = cfg.prices[seatCategory as SeatCat]; full = true;
+        const group = patientGroup(input.residenceCountry, input.nationality);
+        seatCategory = input.visitType === "urgent" ? "urgent" : group;
+        price = input.visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group]; full = true;
       }
     } else {
       price = emergency ? (input.payment?.amount ?? 0) : await priceFor(tx, s.branchId, input.visitType);
@@ -533,8 +507,9 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       else {
         if (actor.isPatient || !actor.perms.has("bookings.overbook")) fail("period_full", 409, { visitType: target.visitType });
         const cfg = await getSetting("onlineSeats", tx);
-        targetCategory = target.visitType === "urgent" ? "urgent" : ownCategories(residence, nationality)[0];
-        targetPrice = cfg.prices[targetCategory as SeatCat]; overbooked = true;
+        const group = patientGroup(residence, nationality);
+        targetCategory = target.visitType === "urgent" ? "urgent" : group;
+        targetPrice = target.visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group]; overbooked = true;
       }
     } else {
       targetPrice = await priceFor(tx, tgt.branchId, target.visitType);

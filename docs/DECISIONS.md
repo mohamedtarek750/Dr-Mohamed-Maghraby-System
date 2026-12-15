@@ -95,3 +95,33 @@ Paymob's HMAC covers `order.id` but not `merchant_order_id` (our payment id). At
 `order.id` differs is rejected (`payment.order_mismatch` in the audit log). Older payments without an `order:` reference
 are unaffected. The reconcile job asks Paymob only about Paymob payments, so leftover test-mode payments are not sent to it.
 The clinic settings Payment tab shows a readiness box (mode, which keys are set, the two callback addresses to paste).
+
+### Online places listed one by one; price per group (December 2026)
+
+`onlineSeats` is now `{ places: [{ accepts, releaseHours, releaseTo }], prices }` (`src/lib/online-places.ts`).
+The number of online places per day is the length of the list, so it is written once and the groups can never add up
+to more. Kinds: `egypt` (lives in Egypt, any nationality), `egyptianAbroad`, `foreignAbroad`, `urgent`. The price belongs
+to the patient's group, never to the place; an urgent booking costs `max(urgent, own group)`.
+A booking stores only its kind (`seat_category`). A new booking is accepted when every booking of the period plus the
+new one can each be given a place of their own (bipartite matching), so the order of the places does not matter and a
+released place is used only while it is really free. Each place has its own opening rule.
+Settings saved in the earlier shape (a count per group) are read as the same places (`normalizeSeats`); bookings with the
+earlier category names map to the new kinds. Saving lists upcoming days whose bookings no longer fit and asks before saving.
+
+### Places are set beside prices, not in the schedule (December 2026)
+
+Clinic settings → Prices and places holds the online places and, for each clinic branch, the regular and urgent places
+of every period (`branchPlaces`). Saving updates the weekly periods and every upcoming period, except a day whose size
+was set for that day only (a `capacity`/`keep` exception or an added/merged period). New weekly periods take the
+branch's numbers. The schedule page shows days and times only; one-day changes stay under Exceptions.
+
+### One address for the site; staff address (December 2026)
+
+In production, a page opened on any address other than `APP_URL`'s host moves there with its path (old `*.vercel.app`
+links in e-mails already sent keep working). `STAFF_HOST` is the staff address: its front page opens the dashboard and
+dashboard links opened elsewhere move to it. API routes and static files answer on every address (payment callbacks).
+The "Created by Clinivly" credit shows only on the public pages' footer, not in booking, patient or staff areas.
+
+### Revenue chart removed (December 2026)
+
+A revenue-over-time chart was built and removed at the owner's request: one rest week a month makes the line misleading.

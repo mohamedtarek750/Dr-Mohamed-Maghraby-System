@@ -18,15 +18,15 @@ const ONLINE_START = "20:30", ONLINE_END = "22:30";
 const dayName = (d: number, locale: string) => DAYS[d][locale === "en" ? 1 : 0];
 const dateLabel = (d: string, locale: string) => new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(d + "T12:00:00Z"));
 
-export function ScheduleManager({ branchId, isOnline, urgentOffered, templates, exceptions, canManage, canExceptions, part }: {
-  branchId: string; isOnline: boolean; urgentOffered: boolean; templates: Tpl[]; exceptions: Exc[]; canManage: boolean; canExceptions: boolean; part?: "fixed" | "exceptions";
+export function ScheduleManager({ branchId, isOnline, urgentOffered, places, templates, exceptions, canManage, canExceptions, part }: {
+  branchId: string; isOnline: boolean; urgentOffered: boolean; places: { regular: number; urgent: number }; templates: Tpl[]; exceptions: Exc[]; canManage: boolean; canExceptions: boolean; part?: "fixed" | "exceptions";
 }) {
   const locale = useLocale();
   const active = templates.filter((t) => t.active);
   return (
     <div className="space-y-4">
       {part !== "exceptions" && canManage && (isOnline ? <OnlineDays branchId={branchId} templates={active} /> : <WeeklyClinic branchId={branchId} templates={active} urgentOffered={urgentOffered} />)}
-      {part !== "fixed" && canExceptions && <SpecialDays branchId={branchId} isOnline={isOnline} urgentOffered={urgentOffered} exceptions={exceptions} canManage={canManage} />}
+      {part !== "fixed" && canExceptions && <SpecialDays branchId={branchId} isOnline={isOnline} urgentOffered={urgentOffered} places={places} exceptions={exceptions} canManage={canManage} />}
       {part !== "fixed" && !canManage && !canExceptions && <p className="text-muted">{L(locale, "ليست لديك صلاحية تعديل المواعيد.", "You cannot change the schedule.")}</p>}
     </div>
   );
@@ -40,7 +40,7 @@ function WeeklyClinic({ branchId, templates, urgentOffered }: { branchId: string
   return (
     <section className="card p-4 sm:p-5">
       <h2 className="text-lg font-bold">{L(locale, "مواعيد كل أسبوع", "Every week")}</h2>
-      <p className="mb-3 text-sm text-muted">{L(locale, "هذه المواعيد تتكرر كل أسبوع تلقائيًا. «تعديل» هنا يغيّر كل الأسابيع القادمة. لتغيير يوم واحد فقط استخدم «الاستثناءات» بالأسفل.", "These repeat every week automatically. “Edit” here changes every coming week. To change one day only, use “Exceptions” below.")}</p>
+      <p className="mb-3 text-sm text-muted">{L(locale, "هذه المواعيد تتكرر كل أسبوع تلقائيًا. «تعديل» هنا يغيّر كل الأسابيع القادمة. لتغيير يوم واحد فقط استخدم «الاستثناءات» بالأسفل. عدد الأماكن في كل فترة يُحدَّد من «إعدادات العيادة» ← «الأسعار والأماكن».", "These repeat every week automatically. “Edit” here changes every coming week. To change one day only, use “Exceptions” below. The number of places in each period is set in Clinic settings → Prices and places.")}</p>
       {del.view}
       <div className="divide-y divide-line">
         {ORDER.map((d) => {
@@ -57,7 +57,6 @@ function WeeklyClinic({ branchId, templates, urgentOffered }: { branchId: string
                   <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-paper p-3">
                     <div>
                       <p className="text-lg font-bold">{fmt12(t.startTime, locale)} – {fmt12(t.endTime, locale)}</p>
-                      <p className="text-sm text-ink-soft">{L(locale, `${t.capacityRegular} كشف عادي`, `${t.capacityRegular} regular`)}{urgentOffered && L(locale, ` + ${t.capacityUrgent} مستعجل`, ` + ${t.capacityUrgent} urgent`)}</p>
                       {(t.validFrom || t.validTo) && <p className="text-xs text-warn">{t.validFrom && L(locale, `ابتداءً من ${dateLabel(t.validFrom, locale)}`, `From ${dateLabel(t.validFrom, locale)}`)}{t.validFrom && t.validTo && " · "}{t.validTo && L(locale, `حتى ${dateLabel(t.validTo, locale)}`, `Until ${dateLabel(t.validTo, locale)}`)}</p>}
                     </div>
                     <div className="flex gap-2">
@@ -74,7 +73,7 @@ function WeeklyClinic({ branchId, templates, urgentOffered }: { branchId: string
           );
         })}
       </div>
-      {edit && <PeriodSheet branchId={branchId} weekday={edit.weekday} tpl={edit.tpl} urgentOffered={urgentOffered} onClose={() => setEdit(null)} />}
+      {edit && <PeriodSheet branchId={branchId} weekday={edit.weekday} tpl={edit.tpl} onClose={() => setEdit(null)} />}
     </section>
   );
 }
@@ -83,9 +82,9 @@ type Choice = { effectiveFrom: string; count: number; dates: { date: string; sta
 type Warn = { date: string; startTime: string; booked: number; capacity: number };
 const cairoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
 
-function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branchId: string; weekday: number; tpl?: Tpl; urgentOffered: boolean; onClose: () => void }) {
+function PeriodSheet({ branchId, weekday, tpl, onClose }: { branchId: string; weekday: number; tpl?: Tpl; onClose: () => void }) {
   const locale = useLocale();
-  const init = { startTime: tpl?.startTime ?? "13:00", endTime: tpl?.endTime ?? "15:00", capacityRegular: tpl?.capacityRegular ?? 13, capacityUrgent: tpl?.capacityUrgent ?? (urgentOffered ? 2 : 0) };
+  const init = { startTime: tpl?.startTime ?? "13:00", endTime: tpl?.endTime ?? "15:00" };
   const { v, setV, dirty } = useDirty(init);
   const router = useRouter(); const toast = useToast();
   const [pending, start] = useTransition();
@@ -99,7 +98,7 @@ function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branc
   const bad = v.endTime <= v.startTime;
   const submit = (bookedDates?: "apply" | "keep") => start(async () => {
     setError(null); setBlocked(null);
-    const r = tpl ? await S.updateTemplateAction(tpl.id, { ...v, active: true }, { effectiveFrom: from, bookedDates }) : await S.addTemplateAction({ branchId, weekday, ...v });
+    const r = tpl ? await S.updateTemplateAction(tpl.id, { ...v, capacityRegular: tpl.capacityRegular, capacityUrgent: tpl.capacityUrgent, active: true }, { effectiveFrom: from, bookedDates }) : await S.addTemplateAction({ branchId, weekday, ...v });
     if (r.ok) {
       const d = (r.data ?? {}) as { moved?: number; kept?: number; warnings?: Warn[] };
       toast(d.moved ? L(locale, `تم الحفظ، ونُقل ${d.moved} مريض مع الفترة ووصلهم بريد بالموعد الجديد`, `Saved; ${d.moved} patients moved with the period and were emailed`)
@@ -133,8 +132,6 @@ function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branc
           <TimeSelect label={L(locale, "تنتهي الساعة", "Ends at")} value={v.endTime} onChange={(x) => setV({ ...v, endTime: x })} />
         </div>
         {bad && <p className="text-sm font-semibold text-err">{L(locale, "وقت النهاية يجب أن يكون بعد وقت البداية.", "The end time must be after the start time.")}</p>}
-        <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.capacityRegular} onChange={(x) => setV({ ...v, capacityRegular: x })} />
-        {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.capacityUrgent} onChange={(x) => setV({ ...v, capacityUrgent: x })} />}
         {tpl && <p className="rounded-xl bg-warn-soft p-3 text-sm font-semibold text-warn">{L(locale, `هذا التعديل يغيّر فترة كل ${dayName(weekday, locale)} من التاريخ الذي تختاره. لتغيير يوم واحد فقط أغلق هذه النافذة واختر «تغيير وقت فترة ليوم واحد» من الاستثناءات.`, `This changes the period on every ${dayName(weekday, locale)} from the date you pick. For one day only, close this and choose “Change a period's time for one day” under Exceptions.`)}</p>}
         {tpl && (
           <div>
@@ -168,13 +165,10 @@ function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branc
   );
 }
 
-/* ---------- online consultation: days on/off + places per day ---------- */
+/* ---------- online consultation: days on/off ---------- */
 function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[] }) {
   const locale = useLocale();
   const { save, pending, view } = useSave();
-  const cap = { r: templates[0]?.capacityRegular ?? 1, u: templates[0]?.capacityUrgent ?? 1 };
-  const [capOpen, setCapOpen] = useState(false);
-  const capState = useDirty(cap);
   return (
     <section className="card space-y-3 p-4 sm:p-5">
       <div>
@@ -188,32 +182,18 @@ function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[
           return (
             <Toggle key={d} label={dayName(d, locale)} checked={!!t} disabled={pending}
               onChange={(on) => save(() => on
-                ? S.addTemplateAction({ branchId, weekday: d, startTime: ONLINE_START, endTime: ONLINE_END, capacityRegular: cap.r, capacityUrgent: cap.u })
+                ? S.addTemplateAction({ branchId, weekday: d, startTime: ONLINE_START, endTime: ONLINE_END })
                 : S.deleteTemplateAction(t!.id), undefined, on ? L(locale, `تم تفعيل ${dayName(d, locale)}`, `${dayName(d, locale)} turned on`) : L(locale, `تم إيقاف ${dayName(d, locale)}`, `${dayName(d, locale)} turned off`))} />
           );
         })}
       </div>
-      <div className="flex items-center justify-between gap-2 rounded-2xl bg-paper p-3">
-        <span><span className="block text-sm text-muted">{L(locale, "الاستشارات في اليوم", "Consultations per day")}</span><b className="text-lg">{L(locale, `${cap.r} عادي + ${cap.u} مستعجل`, `${cap.r} regular + ${cap.u} urgent`)}</b></span>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { capState.reset(cap); setCapOpen(true); }}>{L(locale, "تعديل", "Edit")}</button>
-      </div>
-      {capOpen && (
-        <Sheet open title={L(locale, "عدد الاستشارات في اليوم", "Consultations per day")} onClose={() => setCapOpen(false)} dirty={capState.dirty}
-          footer={<SaveBar pending={pending} onCancel={() => setCapOpen(false)} onSave={() => save(async () => {
-            for (const t of templates) { const r = await S.updateTemplateAction(t.id, { startTime: t.startTime, endTime: t.endTime, capacityRegular: capState.v.r, capacityUrgent: capState.v.u, active: true }); if (!r.ok) return r; }
-            return { ok: true as const };
-          }, () => setCapOpen(false))} />}>
-          <Stepper label={L(locale, "استشارة عادية في اليوم", "Regular per day")} value={capState.v.r} onChange={(x) => capState.setV({ ...capState.v, r: x })} min={0} />
-          <Stepper label={L(locale, "استشارة مستعجلة في اليوم", "Urgent per day")} value={capState.v.u} onChange={(x) => capState.setV({ ...capState.v, u: x })} min={0} />
-          <p className="text-sm text-muted">{L(locale, "أسعار المستعجل ومن يحق له كل مكان تجدها في «إعدادات العيادة» ← الأسعار.", "Urgent prices and who may take each place are in Clinic settings → Prices.")}</p>
-        </Sheet>
-      )}
+      <p className="rounded-2xl bg-paper p-3 text-sm text-ink-soft">{L(locale, "عدد الأماكن في اليوم ومن يحق له كل مكان وسعره: من «إعدادات العيادة» ← «الأسعار والأماكن».", "The number of places per day, who may take each one and its price: Clinic settings → Prices and places.")}</p>
     </section>
   );
 }
 
 /* ---------- days different from usual ---------- */
-function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage }: { branchId: string; isOnline: boolean; urgentOffered: boolean; exceptions: Exc[]; canManage: boolean }) {
+function SpecialDays({ branchId, isOnline, urgentOffered, places, exceptions, canManage }: { branchId: string; isOnline: boolean; urgentOffered: boolean; places: { regular: number; urgent: number }; exceptions: Exc[]; canManage: boolean }) {
   const locale = useLocale();
   const [open, setOpen] = useState<"close" | "extra" | "capacity" | "merge" | "time" | null>(null);
   const rm = useSave();
@@ -259,7 +239,7 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
         </div>
       )}
       {open === "close" && <CloseDaySheet branchId={branchId} onClose={() => setOpen(null)} />}
-      {open === "extra" && <ExtraSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
+      {open === "extra" && <ExtraSheet branchId={branchId} urgentOffered={urgentOffered} places={places} onClose={() => setOpen(null)} />}
       {open === "time" && <DayTimeSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
       {open === "merge" && <MergeSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
       {open === "capacity" && <CapacitySheet branchId={branchId} isOnline={isOnline} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
@@ -285,9 +265,9 @@ function CloseDaySheet({ branchId, onClose }: { branchId: string; onClose: () =>
   );
 }
 
-function ExtraSheet({ branchId, urgentOffered, onClose }: { branchId: string; urgentOffered: boolean; onClose: () => void }) {
+function ExtraSheet({ branchId, urgentOffered, places, onClose }: { branchId: string; urgentOffered: boolean; places: { regular: number; urgent: number }; onClose: () => void }) {
   const locale = useLocale();
-  const { v, setV, dirty } = useDirty({ date: "", startTime: "13:00", endTime: "15:00", capacityRegular: 13, capacityUrgent: urgentOffered ? 2 : 0 });
+  const { v, setV, dirty } = useDirty({ date: "", startTime: "13:00", endTime: "15:00", capacityRegular: places.regular, capacityUrgent: urgentOffered ? places.urgent : 0 });
   const { save, pending, view } = useSave();
   const bad = !v.date || v.endTime <= v.startTime;
   return (
