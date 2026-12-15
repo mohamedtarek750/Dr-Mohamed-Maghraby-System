@@ -304,7 +304,7 @@ export const paymentMethods = pgTable("payment_methods", {
 export const payments = pgTable("payments", {
   id: id(),
   bookingId: uuid("booking_id").notNull().references(() => bookings.id),
-  purpose: text("purpose").notNull().default("booking"), // booking | difference
+  purpose: text("purpose").notNull().default("booking"), // booking | difference | balance (the rest of a confirmed booking's price)
   provider: text("provider").notNull(), // mock | paymob | manual
   channel: text("channel").notNull(), // gateway | manual
   method: text("method").notNull(),

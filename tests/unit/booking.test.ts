@@ -30,17 +30,18 @@ async function paidBooking(hours = 72, price = 2000) {
 }
 
 describe("capacity", () => {
-  it("twenty card payments for the last regular seat at once: exactly one gets it, the others are refunded", async () => {
+  it("twenty card payments for the last regular seat at once: exactly one can start paying, nobody pays for nothing", async () => {
     const s = await makeSession("mohandessin", 72, [13, 2]);
     await fill(s.id, "regular", 12);
     const patients = await Promise.all(Array.from({ length: 20 }, () => makePatient()));
-    // starting a card payment holds nothing, so all twenty can start
-    const holds = await Promise.all(patients.map(({ user, patient }) =>
+    // a card/wallet checkout keeps the place while the patient pays: only the first one gets to the payment page
+    const tries = await Promise.allSettled(patients.map(({ user, patient }) =>
       createPatientHold({ accountId: user.id, patientId: patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })));
-    expect(await takenSeats(db as never, s.id, "regular")).toBe(12);
-    const outcomes = await Promise.all(holds.map((b) => db.transaction((tx) => confirmPaidBooking(tx as never, b.id, b.price, null, null))));
-    expect(outcomes.filter((o) => o === "confirmed").length).toBe(1);
-    expect(outcomes.filter((o) => o === "needs_resolution").length).toBe(19);
+    const holds = tries.filter((t) => t.status === "fulfilled").map((t) => (t as PromiseFulfilledResult<Awaited<ReturnType<typeof createPatientHold>>>).value);
+    expect(holds.length).toBe(1);
+    expect(tries.filter((t) => t.status === "rejected" && String((t as PromiseRejectedResult).reason?.message ?? (t as PromiseRejectedResult).reason).includes("period_full")).length).toBe(19);
+    expect(await takenSeats(db as never, s.id, "regular")).toBe(13);
+    expect(await db.transaction((tx) => confirmPaidBooking(tx as never, holds[0].id, holds[0].price, null, null))).toBe("confirmed");
     expect(await takenSeats(db as never, s.id, "regular")).toBe(13);
   });
 
@@ -54,16 +55,63 @@ describe("capacity", () => {
     expect(periodState(await get(), 60, true)).toBe("full");
   });
 
-  it("a card payment in progress holds no place; the place goes to whoever pays first", async () => {
+  it("a card payment in progress keeps the place until its hold ends; then the place is free again", async () => {
     const s = await makeSession("mohandessin", 72, [1, 0]);
     const a = await makePatient();
     const b = await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
     const c = await makePatient();
+    // the last place is kept for the first patient while they pay
+    await expect(createPatientHold({ accountId: c.user.id, patientId: c.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })).rejects.toThrow("period_full");
+    // the first patient's hold ends without payment: the place opens again
+    await db.update(schema.bookings).set({ holdExpiresAt: new Date(Date.now() - 1000) }).where(eq(schema.bookings.id, b.id));
     const d = await createPatientHold({ accountId: c.user.id, patientId: c.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
     expect(await db.transaction((tx) => confirmPaidBooking(tx as never, d.id, d.price, null, null))).toBe("confirmed");
+    // the first patient pays late: no place is left, so the money is set aside for a refund
     expect(await db.transaction((tx) => confirmPaidBooking(tx as never, b.id, b.price, null, null))).toBe("needs_resolution");
-    const e = await makePatient();
-    await expect(createPatientHold({ accountId: e.user.id, patientId: e.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS })).rejects.toThrow("period_full");
+  });
+
+  it("a gateway payment that lands after the period started is never confirmed by itself", async () => {
+    const s = await makeSession("mohandessin", 72, [5, 0]);
+    const a = await makePatient();
+    const h = await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    const pay = await startGatewayPayment(a.user.id, h.id, "paymob_card");
+    // the callback was lost; the daily check finds the payment after the period already took place
+    await db.update(schema.sessions).set({ startsAt: new Date(Date.now() - 3600_000), endsAt: new Date(Date.now() - 600_000) }).where(eq(schema.sessions.id, s.id));
+    expect(await processGatewayResult({ paymentId: pay.paymentId, txnId: "t-late", amountCents: h.price * 100, currency: "EGP", success: true, pending: false, raw: {} })).toBe("needs_resolution");
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, h.id));
+    expect(after.status).toBe("needs_resolution");
+    const refunds = await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, h.id));
+    expect(refunds.map((r) => r.reason)).toContain("paid_after_period_started");
+  });
+
+  it("the rest of a confirmed booking's price can be paid online", async () => {
+    const { user, booking } = await paidBooking();
+    // the team moved the booking to a dearer period: 500 is still owed
+    await db.update(schema.bookings).set({ price: booking.price + 500 }).where(eq(schema.bookings.id, booking.id));
+    const pay = await startGatewayPayment(user.id, booking.id, "paymob_card");
+    const [row] = await db.select().from(schema.payments).where(eq(schema.payments.id, pay.paymentId));
+    expect(row.purpose).toBe("balance");
+    expect(row.amount).toBe(500);
+    expect(await processGatewayResult({ paymentId: pay.paymentId, txnId: "t-bal", amountCents: 50000, currency: "EGP", success: true, pending: false, raw: {} })).toBe("already_confirmed");
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, booking.id));
+    expect(after.status).toBe("confirmed");
+    expect(after.amountPaid).toBe(after.price);
+    expect(await db.select().from(schema.refunds).where(eq(schema.refunds.bookingId, booking.id))).toHaveLength(0);
+    // nothing is owed any more: no further payment can be started
+    await expect(startGatewayPayment(user.id, booking.id, "paymob_card")).rejects.toThrow("hold_expired");
+  });
+
+  it("test payments can never be completed once the site runs on the real gateway", async () => {
+    const s = await makeSession("mohandessin", 72, [5, 0]);
+    const a = await makePatient();
+    const h = await createPatientHold({ accountId: a.user.id, patientId: a.patient.id, sessionId: s.id, visitType: "regular", holdKind: "online", isFollowUp: false, consents: CONSENTS });
+    const { paymentId } = await startGatewayPayment(a.user.id, h.id, "paymob_card");
+    process.env.PAYMENT_PROVIDER = "paymob";
+    try {
+      await expect(mockCheckoutOutcome(a.user.id, paymentId, "succeed")).rejects.toThrow("not_found");
+    } finally { process.env.PAYMENT_PROVIDER = "mock"; }
+    const [after] = await db.select().from(schema.bookings).where(eq(schema.bookings.id, h.id));
+    expect(after.status).toBe("pending_payment");
   });
 
   it("manual-transfer hold counts only inside contact hours", () => {
