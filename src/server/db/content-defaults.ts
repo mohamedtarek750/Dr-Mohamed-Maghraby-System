@@ -77,7 +77,7 @@ Choose the clinic nearest to you or the online consultation, pick a day and peri
 - لا نبيع بياناتك ولا نشاركها مع أي جهة إعلانية.
 
 ## أين تُحفظ بياناتك
-تُحفظ بياناتك وملفاتك على خوادم مزوّد استضافة سحابية في مدينة فرانكفورت بألمانيا. يحمل المزوّد شهادات أمان دولية معتمدة، وتُشفَّر البيانات أثناء تخزينها وأثناء نقلها. لا تُفتح الملفات إلا عبر روابط مؤقتة بعد التحقق من الصلاحية، وكل فتح لملف مريض أو مستند يُسجَّل في سجل العمليات.
+تُحفظ بياناتك على خوادم مزوّد استضافة سحابية في مدينة فرانكفورت بألمانيا، وتُحفظ ملفاتك (الروشتات والتحاليل والأشعة والإيصالات) في مخزن ملفات خاص غير عام لدى مزوّد سحابي داخل الاتحاد الأوروبي. يحمل المزوّدان شهادات أمان دولية معتمدة، وتُشفَّر البيانات والملفات أثناء تخزينها وأثناء نقلها. لا تُفتح الملفات إلا عبر روابط مؤقتة بعد التحقق من الصلاحية، وكل فتح لملف مريض أو مستند يُسجَّل في سجل العمليات.
 
 ## موافقتك
 البيانات الصحية بيانات شخصية حساسة وفق قانون حماية البيانات الشخصية المصري رقم 151 لسنة 2020. ولأن الخوادم خارج مصر، نطلب عند إنشاء الحساب موافقتك الصريحة على معالجة بياناتك الصحية وعلى نقلها وتخزينها خارج مصر، ونسجل وقت موافقتك ونسخة السياسة التي وافقت عليها.
@@ -102,7 +102,7 @@ The clinic is responsible for your data and controls it. The company that provid
 - We do not sell your data or share it with advertisers.
 
 ## Where your data is kept
-Your data and files are kept on the servers of a cloud hosting provider in Frankfurt, Germany. The provider holds recognised international security certifications, and data is encrypted at rest and in transit. Files open only through short-lived links after your access is checked, and every time a patient file or document is opened it is recorded in the audit log.
+Your data is kept on the servers of a cloud hosting provider in Frankfurt, Germany, and your files (prescriptions, tests, scans and receipts) in a private, non-public file store with a cloud provider inside the European Union. Both providers hold recognised international security certifications, and data and files are encrypted at rest and in transit. Files open only through short-lived links after your access is checked, and every time a patient file or document is opened it is recorded in the audit log.
 
 ## Your consent
 Health data is sensitive personal data under Egypt's Personal Data Protection Law (Law 151 of 2020). Because the servers are outside Egypt, when you create an account we ask for your explicit consent to the processing of your health data and to its transfer and storage outside Egypt, and we record when you gave it and which policy version you accepted.
