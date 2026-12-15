@@ -814,6 +814,7 @@ export async function markSeen(actor: { id: string; perms: Set<string> }, bookin
     if (seen === !!b.seenAt) return; // already so (two screens, double tap)
     await tx.update(schema.bookings).set(seen ? { seenAt: new Date(), seenBy: actor.id, noShowAt: null } : { seenAt: null, seenBy: null }).where(eq(schema.bookings.id, b.id));
     await logEvent(tx, b.id, seen ? "seen" : "seen_undone", b.status, b.status, actor.id, {});
+    await audit(actor.id, seen ? "booking.completed" : "booking.completed_undone", "booking", b.id, {}, tx);
   });
 }
 

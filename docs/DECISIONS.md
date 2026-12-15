@@ -147,3 +147,27 @@ counts as a visit. It is chosen in the payment step of a staff booking (permissi
 manager), or made from an unpaid booking on its page; it can go back to the listed price. A booking with money on it
 must have the money returned first. The doctor's morning summary lists yesterday's courtesy visits with who recorded
 them, and the revenue page lists the period's courtesy visits under the totals.
+
+### One activity log that names who did what (December 2026)
+
+`audit()` already recorded prices, periods, exceptions, settings, staff and money actions with the actor. The log page
+now shows each entry in plain words with the actor's name, e-mail and job, and what changed (from → to), with filters by
+person, kind of action and date. Page views and sign-ins are recorded too and shown on request. Added entries for
+finishing a visit, the confirmation call result and deleting a weekly period. The manager role sees the log.
+Rows are never edited or deleted, and no screen offers to.
+
+### Deleting staff; a doctor who is not the owner (December 2026)
+
+The owner can take a deactivated staff member off the list. The row is kept (`users.removed_at`) with sign-in wiped,
+because the activity log, payments and bookings point at it; inviting the same address again brings the same record
+back. A second doctor gets the `doctor` role: patients, medical files and finishing visits, with no money, settings or
+staff powers; "owner" stays the one role with everything. A salary typed while adding a staff member becomes a row in
+the salaries list. Sessions and pay per doctor are left for when a second doctor actually joins.
+
+### Each person chooses their automatic e-mails (December 2026)
+
+`src/server/lib/staff-emails.ts` lists the seven automatic e-mails and who may receive each. Reports (morning summary,
+monthly report, weekly backup) are for owners and on by default; day-to-day alerts go to staff whose permissions cover
+the work and are on by default, and an owner may switch them on for themselves. Choices are per person
+(`users.email_prefs`), set on "My account". Sign-in codes and security notices are not optional.
+

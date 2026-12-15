@@ -171,6 +171,7 @@ export async function setCallStatusAction(bookingId: string, status: string, not
     const st = z.enum(["not_called", "confirmed", "no_answer", "reschedule", "wont_come"]).parse(status);
     await db.update(schema.bookings).set({ callStatus: st, callNote: note?.slice(0, 500) ?? null }).where(eq(schema.bookings.id, uuid.parse(bookingId)));
     await db.insert(schema.bookingEvents).values({ bookingId, type: "call_status", data: { status: st, note }, actorId: a.id });
+    await audit(a.id, "booking.call_status", "booking", bookingId, { status: st });
   });
 }
 export async function receiptReceivedAction(bookingId: string, reference?: string) {
@@ -543,8 +544,36 @@ export async function saveContentAction(key: string, ar: string, en: string) {
 }
 
 /* ---------- users & roles ---------- */
-export async function inviteStaffAction(input: { email: string; name: string; roleId: string }) {
-  return act(async () => { const a = await staff("users.manage"); const r = await A.inviteStaff(a, { email: z.string().email().parse(input.email), name: z.string().min(1).max(100).parse(input.name), roleId: uuid.parse(input.roleId) }); return { link: r.link }; });
+/** The owner takes a deactivated staff member off the list; their past actions stay in the log under their name. */
+export async function removeStaffAction(userId: string) {
+  return act(async () => { const a = await staff("users.manage"); await A.removeStaff(a, uuid.parse(userId)); });
+}
+/** Each staff member switches their own automatic e-mails on or off (only the kinds their permissions cover). */
+export async function setEmailPrefAction(kind: string, on: boolean) {
+  return act(async () => {
+    const a = await staff();
+    const { emailChoices } = await import("@/server/lib/staff-emails");
+    const [role] = a.user.roleId ? await db.select({ isOwner: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, a.user.roleId)) : [];
+    const k = z.string().max(40).parse(kind);
+    if (!emailChoices(a.user.emailPrefs, !!role?.isOwner, (p) => a.perms.has(p)).some((c) => c.key === k)) fail("forbidden", 403);
+    await db.update(schema.users).set({ emailPrefs: { ...a.user.emailPrefs, [k]: z.boolean().parse(on) } }).where(eq(schema.users.id, a.id));
+    await audit(a.id, "account.email_choice", "user", a.id, { kind: k, on });
+  });
+}
+export async function inviteStaffAction(input: { email: string; name: string; roleId: string; salary?: number | null }) {
+  return act(async () => {
+    const a = await staff("users.manage");
+    const name = z.string().min(1).max(100).parse(input.name);
+    const salary = z.number().int().min(0).max(10_000_000).nullish().parse(input.salary) ?? 0;
+    if (salary > 0 && !a.perms.has("expenses.manage")) fail("forbidden", 403);
+    const r = await A.inviteStaff(a, { email: z.string().email().parse(input.email), name, roleId: uuid.parse(input.roleId) });
+    // a salary typed while adding the person goes straight to the salaries list, from this month
+    if (salary > 0) {
+      const [role] = await db.select({ nameAr: schema.roles.nameAr }).from(schema.roles).where(eq(schema.roles.id, r.user.roleId!));
+      await B2.saveEmployee(a, null, { name, title: role?.nameAr ?? "", monthlySalary: salary, startMonth: cairoDate().slice(0, 7), endMonth: null });
+    }
+    return { link: r.link };
+  });
 }
 export async function updateStaffAction(userId: string, input: { name?: string; email?: string; roleId?: string; active?: boolean }) {
   return act(async () => { const a = await staff("users.manage"); return A.updateStaff(a, uuid.parse(userId), input); });

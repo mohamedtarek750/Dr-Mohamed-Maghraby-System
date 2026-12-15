@@ -59,6 +59,10 @@ export const users = pgTable("users", {
   deletionRequestedAt: ts("deletion_requested_at"),
   inviteTokenHash: text("invite_token_hash"),
   inviteExpiresAt: ts("invite_expires_at"),
+  /** staff taken off the staff list by the owner; the row stays so the activity log keeps their name and e-mail */
+  removedAt: ts("removed_at"),
+  /** automatic e-mails this staff member switched on or off themselves (kind → on); missing = the default */
+  emailPrefs: jsonb("email_prefs").$type<Record<string, boolean>>().notNull().default({}),
   createdAt: createdAt(),
 });
 

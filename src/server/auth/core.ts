@@ -49,11 +49,19 @@ export async function destroyOtherSessions(userId: string, keepSid: string | nul
 }
 
 /* ------------ permissions ------------ */
-/** Staff who get operational alert emails: never owner accounts (the doctor gets only the morning summary). */
-export async function alertPermissions(user: Pick<User, "id" | "kind" | "roleId">): Promise<Set<Permission>> {
-  if (user.kind !== "staff" || !user.roleId) return new Set();
-  const [role] = await db.select({ isOwner: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, user.roleId));
-  return role?.isOwner ? new Set() : permissionsOf(user);
+/** Active staff who receive one kind of automatic e-mail: allowed by their permissions and not switched off by them. */
+export async function staffRecipients(kind: import("../lib/staff-emails").StaffEmailKind): Promise<string[]> {
+  const { wantsEmail } = await import("../lib/staff-emails");
+  const { and, isNull } = await import("drizzle-orm");
+  const staff = await db.select({ u: schema.users, isOwner: schema.roles.isOwner }).from(schema.users)
+    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
+    .where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true), isNull(schema.users.removedAt)));
+  const to: string[] = [];
+  for (const { u, isOwner } of staff) {
+    const perms = await permissionsOf(u);
+    if (wantsEmail(kind, u.emailPrefs, isOwner, (p) => perms.has(p as Permission))) to.push(u.email);
+  }
+  return to;
 }
 
 /** Short per-server cache of a staff member's permissions (saves 3 queries on every page). */

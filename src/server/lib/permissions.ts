@@ -74,10 +74,19 @@ export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwn
     key: "booking_staff", nameAr: "المديرة", nameEn: "Manager", isOwner: false,
     perms: [
       "bookings.view", "bookings.view_occupancy", "bookings.create_manual", "bookings.confirm_transfer",
-      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link", "bookings.set_call_status", "bookings.complimentary",
+      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link", "bookings.set_call_status", "bookings.complimentary", "audit.view",
       "patients.view", "patients.view_contact", "patients.create", "patients.edit", "documents.upload",
       "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view", "schedule.manage", "schedule.manage_exceptions",
       "expenses.manage", "patients.followup", "forms.fill",
+    ],
+  },
+  {
+    // a second doctor: sees patients and their medical files and finishes visits; no money, settings or staff
+    key: "doctor", nameAr: "دكتور / دكتورة", nameEn: "Doctor", isOwner: false,
+    perms: [
+      "bookings.view", "bookings.view_occupancy", "bookings.edit_notes", "visits.mark_seen",
+      "patients.view", "patients.view_contact", "patients.edit", "patients.followup",
+      "documents.view", "documents.upload", "forms.view", "forms.fill", "schedule.view",
     ],
   },
   {

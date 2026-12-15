@@ -10,7 +10,7 @@ type Perm = { area: string; key: string; ar: string; en: string };
 type Role = { id: string; nameAr: string; nameEn: string; isOwner: boolean; isSystem: boolean; perms: string[] };
 type U = { id: string; name: string; email: string; roleId: string | null; active: boolean; totp: boolean; mustChange: boolean; overrides: { permission: string; granted: boolean }[] };
 
-export function UsersManager({ users, roles, assignable, perms, areas, canUsers, canRoles }: { users: U[]; roles: Role[]; assignable: string[]; perms: Perm[]; areas: Record<string, [string, string]>; canUsers: boolean; canRoles: boolean }) {
+export function UsersManager({ users, roles, assignable, perms, areas, canUsers, canRoles, meOwner = false, meId = "", canSalary = false }: { users: U[]; roles: Role[]; assignable: string[]; perms: Perm[]; areas: Record<string, [string, string]>; canUsers: boolean; canRoles: boolean; meOwner?: boolean; meId?: string; canSalary?: boolean }) {
   const locale = useLocale();
   const tabs = [{ key: "staff", label: L(locale, "الموظفون", "Staff") }, ...(canRoles ? [{ key: "roles", label: L(locale, "صلاحيات كل وظيفة", "Role permissions") }] : [])];
   const [tab, setTab] = useState("staff");
@@ -39,8 +39,8 @@ export function UsersManager({ users, roles, assignable, perms, areas, canUsers,
         </section>
       )}
       {tab === "roles" && canRoles && <RolePerms roles={roles} perms={perms} areas={areas} />}
-      {open === "new" && <InviteSheet roles={mayGive} onClose={() => setOpen(null)} />}
-      {open && open !== "new" && <UserSheet u={open} roles={roles} mayGive={mayGive} perms={perms} areas={areas} canRoles={canRoles} onClose={() => setOpen(null)} />}
+      {open === "new" && <InviteSheet roles={mayGive} canSalary={canSalary} onClose={() => setOpen(null)} />}
+      {open && open !== "new" && <UserSheet u={open} roles={roles} mayGive={mayGive} perms={perms} areas={areas} canRoles={canRoles} canRemove={meOwner && open.id !== meId} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -72,9 +72,9 @@ function sureAboutOwner(locale: string, roles: Role[], roleId: string, was?: str
   return confirm(L(locale, "ستمنح هذا الشخص وظيفة المالك بكل الصلاحيات. هل أنت متأكد؟", "You are about to give this person the owner role with every permission. Are you sure?"));
 }
 
-function InviteSheet({ roles, onClose }: { roles: Role[]; onClose: () => void }) {
+function InviteSheet({ roles, canSalary, onClose }: { roles: Role[]; canSalary: boolean; onClose: () => void }) {
   const locale = useLocale();
-  const { v, setV, dirty } = useDirty({ name: "", email: "", roleId: roles.length === 1 ? roles[0].id : "" });
+  const { v, setV, dirty } = useDirty({ name: "", email: "", roleId: roles.length === 1 ? roles[0].id : "", salary: "" });
   const { save, pending, view } = useSave();
   const [link, setLink] = useState<string | null>(null);
   if (link !== null) return (
@@ -85,16 +85,22 @@ function InviteSheet({ roles, onClose }: { roles: Role[]; onClose: () => void })
   );
   return (
     <Sheet open title={L(locale, "موظف جديد", "New staff member")} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} disabled={!v.name || !v.email || !v.roleId} saveLabel={L(locale, "إرسال الدعوة", "Send invitation")} onCancel={onClose} onSave={() => sureAboutOwner(locale, roles, v.roleId) && save(() => S.inviteStaffAction(v), (d) => setLink((d as { link: string | null }).link ?? ""), L(locale, "تم إرسال الدعوة", "Invitation sent"))} />}>
+      footer={<SaveBar pending={pending} disabled={!v.name || !v.email || !v.roleId} saveLabel={L(locale, "إرسال الدعوة", "Send invitation")} onCancel={onClose} onSave={() => sureAboutOwner(locale, roles, v.roleId) && save(() => S.inviteStaffAction({ name: v.name, email: v.email, roleId: v.roleId, salary: canSalary && v.salary ? Number(v.salary) : null }), (d) => setLink((d as { link: string | null }).link ?? ""), L(locale, "تم إرسال الدعوة", "Invitation sent"))} />}>
       <label className="block"><span className="label">{L(locale, "الاسم", "Name")}</span><input className="input mt-1" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></label>
       <label className="block"><span className="label">{L(locale, "البريد الإلكتروني", "Email")}</span><input type="email" className="input mt-1" dir="ltr" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></label>
       <RolePicker roles={roles} value={v.roleId} onChange={(x) => setV({ ...v, roleId: x })} />
+      {canSalary && (
+        <label className="block"><span className="label">{L(locale, "المرتب الشهري (اختياري)", "Monthly salary (optional)")}</span>
+          <input type="number" inputMode="numeric" min={0} className="input mt-1" dir="ltr" value={v.salary} onChange={(e) => setV({ ...v, salary: e.target.value })} />
+          <span className="mt-1 block text-xs text-muted">{L(locale, "إن كتبته أُضيف إلى المرتبات في صفحة «المصاريف» من هذا الشهر، ويمكن تعديله هناك.", "If filled, it is added to salaries on the Expenses page from this month; you can change it there.")}</span>
+        </label>
+      )}
       {view}
     </Sheet>
   );
 }
 
-function UserSheet({ u, roles, mayGive, perms, areas, canRoles, onClose }: { u: U; roles: Role[]; mayGive: Role[]; perms: Perm[]; areas: Record<string, [string, string]>; canRoles: boolean; onClose: () => void }) {
+function UserSheet({ u, roles, mayGive, perms, areas, canRoles, canRemove, onClose }: { u: U; roles: Role[]; mayGive: Role[]; perms: Perm[]; areas: Record<string, [string, string]>; canRoles: boolean; canRemove: boolean; onClose: () => void }) {
   const locale = useLocale();
   const { v, setV, dirty } = useDirty({ name: u.name, email: u.email, roleId: u.roleId ?? "" });
   const { save, pending, view } = useSave();
@@ -120,6 +126,13 @@ function UserSheet({ u, roles, mayGive, perms, areas, canRoles, onClose }: { u: 
           onClick={() => (!u.active || confirm(L(locale, "إيقاف هذا الموظف؟ لن يستطيع الدخول للوحة التحكم.", "Deactivate? They will not be able to sign in."))) && act.save(() => S.updateStaffAction(u.id, { active: !u.active }), onClose)}>
           {u.active ? L(locale, "إيقاف الموظف", "Deactivate") : L(locale, "إعادة تفعيل الموظف", "Reactivate")}
         </button>
+        {canRemove && !u.active && (
+          <button type="button" className="btn btn-ghost w-full text-err" disabled={act.pending}
+            onClick={() => confirm(L(locale, "حذف هذا الموظف من القائمة نهائيًا؟ لن يستطيع الدخول، وتبقى أعماله السابقة مسجَّلة باسمه في سجل العمليات.", "Delete this staff member from the list for good? They cannot sign in, and their past actions stay in the activity log under their name.")) && act.save(() => S.removeStaffAction(u.id), onClose)}>
+            {L(locale, "حذف الموظف من القائمة", "Delete from the staff list")}
+          </button>
+        )}
+        {canRemove && u.active && <p className="text-center text-xs text-muted">{L(locale, "للحذف من القائمة: أوقف الموظف أولًا.", "To delete from the list: deactivate first.")}</p>}
       </div>
     </Sheet>
   );

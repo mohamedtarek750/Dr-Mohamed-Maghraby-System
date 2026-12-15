@@ -52,9 +52,14 @@ export async function inviteStaff(a: Actor, input: { email: string; name: string
   await guardRoleAssign(a, input.roleId);
   const email = normalizeEmail(input.email);
   const [exists] = await db.select().from(schema.users).where(eq(schema.users.email, email));
-  if (exists) fail("email_taken");
+  if (exists && !(exists.kind === "staff" && exists.removedAt)) fail("email_taken");
   const token = randomToken();
-  const [u] = await db.insert(schema.users).values({ kind: "staff", email, name: input.name, roleId: input.roleId, inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) }).returning();
+  const invite = { name: input.name, roleId: input.roleId, inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) };
+  // someone removed earlier comes back as a new invitation on the same record, so their old actions stay under their name
+  const [u] = exists
+    ? await db.update(schema.users).set({ ...invite, active: true, removedAt: null, passwordHash: null, mustChangePassword: false, emailPrefs: {} }).where(eq(schema.users.id, exists.id)).returning()
+    : await db.insert(schema.users).values({ kind: "staff", email, ...invite }).returning();
+  if (exists) await db.delete(schema.userPermissionOverrides).where(eq(schema.userPermissionOverrides.userId, exists.id));
   const link = await sendInvite(email, token);
   await audit(a.id, "user.invited", "user", u.id, { email, roleId: input.roleId });
   return { user: u, link: env.showCodesOnScreen() ? link : null };
@@ -65,9 +70,27 @@ async function sendInvite(email: string, token: string) {
   return link;
 }
 
+/**
+ * Takes a deactivated staff member off the staff list (owner only). Their sign-in is wiped and the record is kept,
+ * hidden, so the activity log and the money records keep showing who did what.
+ */
+export async function removeStaff(a: Actor, userId: string) {
+  need(a, "users.manage");
+  if (!(await isOwner(a.id))) fail("forbidden", 403);
+  if (userId === a.id) fail("invalid_input");
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff"), isNull(schema.users.removedAt)));
+  if (!u) fail("not_found", 404);
+  if (u!.active) fail("deactivate_first", 409);
+  await db.update(schema.users).set({ removedAt: new Date(), passwordHash: null, initialPasswordHash: null, inviteTokenHash: null, inviteExpiresAt: null, totpSecret: null, totpEnabled: false, emailOtp2fa: false, backupCodes: [] })
+    .where(eq(schema.users.id, userId));
+  await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
+  await db.delete(schema.userPermissionOverrides).where(eq(schema.userPermissionOverrides.userId, userId));
+  await audit(a.id, "user.removed", "user", userId, { email: u!.email, name: u!.name });
+}
+
 export async function updateStaff(a: Actor, userId: string, input: { name?: string; email?: string; roleId?: string; active?: boolean }) {
   need(a, "users.manage");
-  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff")));
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff"), isNull(schema.users.removedAt)));
   if (!u) fail("not_found", 404);
   await guardTargetUser(a, userId);
   if (input.roleId != null && input.roleId !== u!.roleId) {
@@ -234,17 +257,12 @@ import { updateTemplate } from "./schedule-changes";
 /** Email to booking & confirmation staff listing the patients whose time changed. */
 export async function notifyStaffScheduleMove(bookingIds: string[], from: string, to: string) {
   if (!bookingIds.length) return;
-  const { permissionsOf } = await import("../auth/core");
   const rows = await db.select({ code: schema.bookings.code, name: schema.patientProfiles.fullName, phone: schema.patientProfiles.phone, date: schema.sessions.date })
     .from(schema.bookings).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId)).where(inArray(schema.bookings.id, bookingIds));
-  const staff = await db.select().from(schema.users).where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true)));
   const lines = [`تم تغيير موعد فترة من ${from} إلى ${to}، ونُقل ${rows.length} مريض تلقائيًا:`, "", ...rows.map((r) => `- ${r.date} · ${r.name} · ${r.phone} · ${r.code}`), "", "وصل لكل مريض بريد بالموعد الجديد. يُفضّل التواصل معهم على واتساب للتأكيد.", `${env.appUrl()}/dashboard/calls`];
-  const { alertPermissions } = await import("../auth/core");
-  for (const u of staff) {
-    const p = await alertPermissions(u);
-    if (p.has("bookings.confirm_transfer") || p.has("bookings.set_call_status")) await sendEmail({ to: u.email, subject: `تنبيه: تغيير موعد ${rows.length} مريض`, text: lines.join("\n") });
-  }
+  const { staffRecipients } = await import("../auth/core");
+  for (const email of await staffRecipients("schedule_move")) await sendEmail({ to: email, subject: `تنبيه: تغيير موعد ${rows.length} مريض`, text: lines.join("\n") });
 }
 
 export async function deleteTemplate(a: Actor, id: string) {
@@ -254,6 +272,7 @@ export async function deleteTemplate(a: Actor, id: string) {
   await updateTemplate(a, id, { ...t!, active: false }, { bookedDates: "apply" }); // refused with the list while bookings remain
   const [any] = await db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.templateId, id)).limit(1);
   if (!any) await db.delete(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
+  await audit(a.id, "schedule.template_deleted", "branch", t!.branchId, { weekday: t!.weekday, startTime: t!.startTime, endTime: t!.endTime });
 }
 
 /**
