@@ -41,17 +41,13 @@ export async function setFirstPasswordAction(input: { password: string }) {
 
 /* ---------- bookings ---------- */
 const TransferInput = z.object({ method: z.enum(["instapay", "vodafone_cash", "international_transfer"]), reference: z.string().max(120).optional(),
-  receiptFileId: z.string().uuid().nullable().optional(), amount: z.number().int().positive().max(1_000_000).optional() });
-export async function confirmTransferAction(bookingId: string, input: { method: string; reference?: string; receiptFileId?: string | null; amount?: number }) {
+  receiptFileId: z.string().uuid().nullable().optional(), amount: z.number().int().positive().max(1_000_000).optional(), acceptDifferent: z.boolean().optional() });
+export async function confirmTransferAction(bookingId: string, input: { method: string; reference?: string; receiptFileId?: string | null; amount?: number; acceptDifferent?: boolean }) {
   return act(async () => {
     const a = await staff("bookings.confirm_transfer");
     const d = TransferInput.parse(input);
-    // a different amount than the booking's remaining price needs the "change amount" permission
-    if (d.amount != null && !a.perms.has("payments.override_amount")) {
-      const [b] = await db.select({ price: schema.bookings.price, paid: schema.bookings.amountPaid }).from(schema.bookings).where(eq(schema.bookings.id, uuid.parse(bookingId)));
-      if (!b || d.amount !== b.price - b.paid) fail("forbidden_override_amount", 403);
-    }
-    return B.confirmTransfer(a.id, uuid.parse(bookingId), d);
+    // a different amount than the booking's remaining price needs the "change amount" permission (checked on the locked booking)
+    return B.confirmTransfer(a.id, uuid.parse(bookingId), d, { mayOverride: a.perms.has("payments.override_amount") });
   });
 }
 export async function rejectTransferAction(bookingId: string, reason?: string) {
@@ -103,10 +99,12 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
     const a = await staff(["bookings.create_manual", "bookings.reschedule", "schedule.view"]);
     z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(date);
     await ensureSessions(date, date, [uuid.parse(branchId)]);
-    const { restDay } = await import("@/server/services/schedule");
+    const { restDay, restOpeners } = await import("@/server/services/schedule");
     const resting = await restDay(date);
-    // rest week: only a one-off period added for that day can take bookings
-    const list = (await sessionsWithCounts({ from: date, to: date, branchId })).filter((x) => ((includeEnded && x.date === cairoDate()) || new Date(x.endsAt) > new Date()) && (!resting || !!x.exceptionId));
+    // rest week: only a one-off period added for that day can take bookings (not a merge or one-day time change of the usual periods)
+    const all = await sessionsWithCounts({ from: date, to: date, branchId });
+    const openers = resting ? await restOpeners(db, all.map((x) => x.exceptionId)) : new Set<string>();
+    const list = all.filter((x) => ((includeEnded && x.date === cairoDate()) || new Date(x.endsAt) > new Date()) && (!resting || (!!x.exceptionId && openers.has(x.exceptionId))));
     const [pr] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "regular")));
     const [pu] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
     const [pe] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "emergency")));

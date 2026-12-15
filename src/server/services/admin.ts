@@ -7,7 +7,7 @@ import { normalizeEmail, permissionsOf, rolePermissions } from "../auth/core";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { ALL_PERMISSIONS, FOLLOWS, type Permission } from "../lib/permissions";
-import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, takenSeats } from "./schedule";
+import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, lockSessions, takenSeats } from "./schedule";
 import { cairoDate, cairoToUtc, addDays } from "../lib/time";
 import { getSetting, setSetting, type SettingKey, DEFAULTS } from "./settings";
 import { notifyBooking } from "./notify";
@@ -286,10 +286,18 @@ export async function deleteTemplate(a: Actor, id: string) {
  */
 export async function closeDate(a: Actor, input: { branchId: string; date: string; reason?: string }) {
   need(a, "schedule.manage_exceptions");
-  const sessions = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
+  let sessions = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
   const affected = await affectedBookings(sessions.map((s) => s.id));
   if (affected.length) fail("affected_bookings", 409, { count: affected.length, bookings: affected.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, phone: x.patient.phone, date: x.session.date, startTime: x.session.startTime, endTime: x.session.endTime, branchId: x.session.branchId, status: x.booking.status })) });
   await db.transaction(async (tx) => {
+    // lock the day's periods and look again: a booking or hold taken while this was being checked stops the close
+    // (every booking locks its period first, and after this commits a new one finds the day closed)
+    await lockSessions(tx, sessions.map((s) => s.id));
+    const now = await tx.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, input.branchId), eq(schema.sessions.date, input.date), eq(schema.sessions.status, "open")));
+    await lockSessions(tx, now.map((s) => s.id)); // a period added to that day meanwhile is locked and closed too
+    sessions = now;
+    const late = await affectedBookings(sessions.map((s) => s.id), tx);
+    if (late.length) fail("affected_bookings", 409, { count: late.length, bookings: late.map((x) => ({ id: x.booking.id, code: x.booking.code, name: x.patient.fullName, phone: x.patient.phone, date: x.session.date, startTime: x.session.startTime, endTime: x.session.endTime, branchId: x.session.branchId, status: x.booking.status })) });
     await tx.insert(schema.scheduleExceptions).values({ branchId: input.branchId, date: input.date, kind: "closed", reason: input.reason });
     for (const s of sessions) {
       const [has] = await tx.select({ id: schema.bookings.id }).from(schema.bookings).where(sql`${schema.bookings.sessionId} = ${s.id} or ${schema.bookings.pendingSessionId} = ${s.id}`).limit(1);

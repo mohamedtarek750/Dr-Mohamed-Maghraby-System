@@ -16,15 +16,36 @@ export async function restDay(date: string, tx: DbOrTx = db, cycle?: RestCycle) 
 }
 
 /**
+ * A one-off period the clinic added for one date is the only thing that opens a rest day. A merge of usual periods or a
+ * one-day time change of a usual period is stored the same way, but it only rearranges the usual periods of that date:
+ * if the date is (or later becomes) a rest day it stays closed like the usual periods themselves. A merge or time change
+ * made from one-off periods keeps opening the day ("merged_extra" / "day_change_extra").
+ */
+export function opensRestDay(e: { kind: string; reason: string | null }) {
+  return e.kind === "extra" && e.reason !== "merged" && e.reason !== "day_change";
+}
+
+/** Which of these one-off periods open a rest day (see opensRestDay). */
+export async function restOpeners(tx: DbOrTx, exceptionIds: (string | null)[]) {
+  const ids = [...new Set(exceptionIds.filter((x): x is string => !!x))];
+  if (!ids.length) return new Set<string>();
+  const rows = await tx.select({ id: schema.scheduleExceptions.id, kind: schema.scheduleExceptions.kind, reason: schema.scheduleExceptions.reason })
+    .from(schema.scheduleExceptions).where(inArray(schema.scheduleExceptions.id, ids));
+  return new Set(rows.filter(opensRestDay).map((r) => r.id));
+}
+
+/**
  * New bookings are refused in a session that falls on a rest day, unless it is a one-off period the clinic added
  * for that day (the only way in). Emergencies follow the same rule: allowed only if the branch has a one-off period that day.
  */
 export async function closedForRest(tx: DbOrTx, s: { branchId: string; date: string; exceptionId: string | null }) {
   if (!(await restDay(s.date, tx))) return false;
-  if (s.exceptionId) return false;
-  const [extra] = await tx.select({ id: schema.scheduleExceptions.id }).from(schema.scheduleExceptions)
-    .where(and(eq(schema.scheduleExceptions.branchId, s.branchId), eq(schema.scheduleExceptions.date, s.date), eq(schema.scheduleExceptions.kind, "extra"))).limit(1);
-  return !extra;
+  const extras = await tx.select({ id: schema.scheduleExceptions.id, kind: schema.scheduleExceptions.kind, reason: schema.scheduleExceptions.reason })
+    .from(schema.scheduleExceptions)
+    .where(and(eq(schema.scheduleExceptions.branchId, s.branchId), eq(schema.scheduleExceptions.date, s.date), eq(schema.scheduleExceptions.kind, "extra")));
+  // a period made by a merge or a one-day time change of the usual periods does not open a rest day
+  if (s.exceptionId) return !extras.some((e) => e.id === s.exceptionId && opensRestDay(e));
+  return !extras.some(opensRestDay);
 }
 
 /** A stable id for a period shown on a rest day, shaped like every other period id. */
@@ -99,7 +120,8 @@ export async function ensureSessions(from: string, to: string, branchIds?: strin
           capacityRegular: e.capacityRegular ?? 0, capacityUrgent: e.capacityUrgent ?? 0, templateId: e.templateId, exceptionId: null,
         });
       }
-      for (const e of exs.filter((e) => e.kind === "extra" && e.startTime && e.endTime)) {
+      // on a rest day only a one-off period opens it (not a merge or one-day time change of the usual periods)
+      for (const e of exs.filter((e) => e.kind === "extra" && e.startTime && e.endTime && (!resting || opensRestDay(e)))) {
         values.push({
           branchId: b.id, date: d, startTime: e.startTime!, endTime: e.endTime!,
           startsAt: cairoToUtc(d, e.startTime!), endsAt: cairoToUtc(d, e.endTime!),
@@ -188,7 +210,9 @@ export async function branchAvailability(branchId: string, now = new Date(), who
   const releaseHours = online ? 0 : policy.urgentReleaseHours;
   const cycle = await getSetting("restCycle");
   // on a rest day only a one-off period added for that day is real; anything else there is never offered
-  const list = (await sessionsWithCounts({ from, to, branchId })).filter((s) => s.exceptionId || !isRestDay(cycle, s.date));
+  const all = await sessionsWithCounts({ from, to, branchId });
+  const openers = await restOpeners(db, all.map((s) => s.exceptionId));
+  const list = all.filter((s) => (s.exceptionId && openers.has(s.exceptionId)) || !isRestDay(cycle, s.date));
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
   // online: what this patient can actually book (their group, the places open to it now, the places left)
@@ -226,15 +250,32 @@ export async function branchAvailability(branchId: string, now = new Date(), who
 /* ---------------- Schedule management with affected-booking checks ---------------- */
 const ACTIVE = ["confirmed", "pending_payment", "awaiting_transfer"] as const;
 
-export async function affectedBookings(sessionIds: string[]) {
+export async function affectedBookings(sessionIds: string[], tx: DbOrTx = db) {
   if (!sessionIds.length) return [];
-  return db.select({ booking: schema.bookings, patient: schema.patientProfiles, session: schema.sessions })
+  return tx.select({ booking: schema.bookings, patient: schema.patientProfiles, session: schema.sessions })
     .from(schema.bookings)
     .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
     .where(and(inArray(schema.bookings.sessionId, sessionIds), sql`(${schema.bookings.status} = 'confirmed' or (${schema.bookings.status} in ('pending_payment','awaiting_transfer') and ${schema.bookings.holdExpiresAt} > now()))`));
 }
 void ACTIVE;
+
+/**
+ * Lock these periods (in a fixed order) for the rest of the transaction. Every booking, hold and move locks its period
+ * first, so a schedule change that locks the periods it touches and then reads their bookings cannot miss one that
+ * lands at the same moment.
+ */
+export async function lockSessions(tx: DbOrTx, sessionIds: string[]) {
+  const ids = [...new Set(sessionIds)].sort();
+  if (!ids.length) return;
+  await tx.execute(sql`select id from sessions where id in (${sql.join(ids.map((x) => sql`${x}`), sql`, `)}) order by id for update`);
+}
+
+/** The second list has a booking the first did not (one booked or moved in meanwhile). One that left is fine. */
+export function hasNewBookings(before: { booking: { id: string } }[], after: { booking: { id: string } }[]) {
+  const known = new Set(before.map((r) => r.booking.id));
+  return after.some((r) => !known.has(r.booking.id));
+}
 
 export async function futureSessionsOfTemplate(templateId: string) {
   return db.select().from(schema.sessions).where(and(eq(schema.sessions.templateId, templateId), gte(schema.sessions.startsAt, new Date()), eq(schema.sessions.status, "open")));

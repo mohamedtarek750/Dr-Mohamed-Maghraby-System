@@ -206,3 +206,27 @@ the link to the account goes. Refused for the only person left and while a booki
 - **Test payments only in test mode.** `mockCheckoutOutcome` and `/api/webhooks/mock` refuse unless
   `PAYMENT_PROVIDER=mock` (and, on the live site, `ALLOW_MOCK_PAYMENTS=true`), so a test payment left from the trial can
   never be completed after the switch to Paymob.
+
+### Six edge cases in the booking logic (December 2026)
+
+- **Only a one-off period opens a rest day.** A one-day time change or a merge of the usual periods is stored as an
+  `extra` exception (`day_change`, `merged`) but no longer opens a rest day (`opensRestDay`, `restOpeners`): it closes
+  with the usual periods, is left out of the patient and staff lists, and its bookings are listed when a rest cycle
+  would cover its date. A time change or merge made from one-off periods keeps opening the day (`day_change_extra`,
+  `merged_extra`). Rows already saved as `merged`/`day_change` count as made from usual periods.
+- **No "a place opened" email while staff clear a period.** A move or cancel made for a schedule change
+  (`scheduleChange`, the "Move"/"Cancel, full refund" list shown when a change is refused) does not tell the waitlist,
+  and the waitlist is never told about a period on a rest day. If staff clear a day and then do not close it, the
+  waitlist is not told for those places.
+- **Confirming a transfer before the receipt deadline is not a missed window.** Staff confirming the money while the
+  window is still open records the receipt time, so the transfer is never counted as a strike.
+- **Manual transfer is offered only when the whole receipt window fits** before booking closes
+  (`transfer_too_late`); card and wallet stay available. A window is therefore never cut short.
+- **Schedule changes lock the periods they touch.** Closing a day, joining periods, changing a period for one day,
+  editing a weekly period and saving the rest cycle lock those periods and read their bookings again in the same
+  transaction. A booking that lands meanwhile stops the change (`affected_bookings`, or `bookings_changed`: staff
+  save again) instead of being left in a closed period.
+- **A transfer amount that differs from what is owed is flagged.** The "change amount" permission is checked on the
+  locked booking, the staff member sees the difference and confirms it once more (`transfer_amount_differs`), the
+  team gets an alert, and money above the price opens a refund request (`transfer_more_than_price`). Less than owed
+  confirms the booking with the rest still owed (payable online).

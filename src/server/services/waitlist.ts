@@ -5,7 +5,7 @@ import { rateLimit } from "../lib/audit";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { fmtDate } from "../lib/time";
-import { effectiveCapacity, takenSeats } from "./schedule";
+import { closedForRest, effectiveCapacity, takenSeats } from "./schedule";
 
 /** A patient asks to be told when a place frees up in a full period. */
 export async function joinWaitlist(sessionId: string, emailRaw: string, userId: string | null, ip: string, who?: { residence: string; nationality: string }) {
@@ -24,6 +24,8 @@ export async function notifyWaitlist(sessionId: string) {
   try {
     const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
     if (!s || s.status !== "open" || s.startsAt <= new Date()) return 0;
+    // a period nobody can book (a rest day) has no place to offer, whatever was freed in it
+    if (await closedForRest(db, s)) return 0;
     const { releaseHoursFor } = await import("./bookings");
     const takenU = await takenSeats(db, s.id, "urgent");
     const takenR = await takenSeats(db, s.id, "regular");

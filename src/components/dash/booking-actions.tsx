@@ -43,6 +43,8 @@ export function TransferActions({ bookingId, patientId, active, amount, receipts
   const { run, pending, view } = useRun();
   // patients' own transfers: the reference and the amount received are typed by staff from the banking app
   const need = online;
+  // the amount typed differs from what is owed: shown before confirming, and confirmed once more on the button
+  const differs = !!got && Number(got) !== amount;
   return (
     <div className="space-y-2">
       {!active && (
@@ -62,13 +64,23 @@ export function TransferActions({ bookingId, patientId, active, amount, receipts
         <input className="input" inputMode="numeric" placeholder={need ? L(locale, "المبلغ المستلم (مطلوب)", "Amount received (required)") : L(locale, `المبلغ المستلم (${amount})`, `Amount received (${amount})`)} value={got} onChange={(e) => setGot(e.target.value.replace(/[^0-9]/g, ""))} dir="ltr" aria-label={L(locale, "المبلغ المستلم", "Amount received")} />
         <input type="file" accept="image/*,application/pdf" className="input py-2 text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label={L(locale, "صورة الإيصال", "Receipt image")} />
       </div>
+      {differs && (
+        <p className="rounded-xl border border-err/30 bg-err-soft p-2 text-xs font-semibold text-err">
+          {Number(got) > amount
+            ? L(locale, `المبلغ المستلم ${got} جنيه أكبر من المطلوب ${amount} جنيه. عند التأكيد يُفتح طلب رد ${Number(got) - amount} جنيه للمريض، ويصل تنبيه للفريق.`, `Amount received ${got} EGP is more than the ${amount} EGP owed. Confirming opens a refund request for ${Number(got) - amount} EGP and alerts the team.`)
+            : L(locale, `المبلغ المستلم ${got} جنيه أقل من المطلوب ${amount} جنيه. عند التأكيد يتأكد الحجز ويبقى على المريض ${amount - Number(got)} جنيه، ويصل تنبيه للفريق.`, `Amount received ${got} EGP is less than the ${amount} EGP owed. Confirming confirms the booking with ${amount - Number(got)} EGP still owed and alerts the team.`)}
+        </p>
+      )}
       {view}
       <div className="flex flex-wrap gap-2">
-        <button className="btn btn-primary btn-sm" onClick={() => run(async () => {
-          let receiptFileId: string | null = null;
-          if (file) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("bookingId", bookingId); fd.set("docType", "receipt"); const up = await sendUpload(fd, staffUploadAction); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
-          return confirmTransferAction(bookingId, { method, reference: ref.trim() || undefined, receiptFileId, amount: got ? Number(got) : undefined });
-        })} disabled={pending || (need && (ref.trim().length < 4 || !got))}>{L(locale, "تأكيد استلام التحويل", "Confirm transfer received")}</button>
+        <button className="btn btn-primary btn-sm" onClick={() => {
+          if (differs && !confirm(L(locale, `المبلغ المستلم (${got}) يختلف عن المطلوب (${amount}). تأكيد التحويل بهذا المبلغ؟`, `The amount received (${got}) differs from the amount owed (${amount}). Confirm the transfer with this amount?`))) return;
+          run(async () => {
+            let receiptFileId: string | null = null;
+            if (file) { const fd = new FormData(); fd.set("file", file); fd.set("patientId", patientId); fd.set("bookingId", bookingId); fd.set("docType", "receipt"); const up = await sendUpload(fd, staffUploadAction); if (!up.ok) return up; receiptFileId = (up.data as { fileId: string }).fileId; }
+            return confirmTransferAction(bookingId, { method, reference: ref.trim() || undefined, receiptFileId, amount: got ? Number(got) : undefined, acceptDifferent: differs });
+          });
+        }} disabled={pending || (need && (ref.trim().length < 4 || !got))}>{L(locale, "تأكيد استلام التحويل", "Confirm transfer received")}</button>
         {active && !underReview && <ActionButton action={() => receiptReceivedAction(bookingId, ref.trim() || undefined)}>{L(locale, "وصلني الإيصال على واتساب (ثبّت المكان)", "Got the receipt on WhatsApp (keep the place)")}</ActionButton>}
         <ActionButton action={() => rejectTransferAction(bookingId)} confirmText={L(locale, "رفض التحويل وتحرير المكان؟", "Reject and release the seat?")}>{L(locale, "رفض", "Reject")}</ActionButton>
       </div>
