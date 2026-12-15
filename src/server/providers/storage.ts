@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db, schema } from "../db";
 import { randomToken } from "../lib/crypto";
 
@@ -67,7 +67,7 @@ class R2Storage implements StorageProvider {
     return `${process.env.R2_ACCOUNT_ID}${jur ? `.${jur}` : ""}.r2.cloudflarestorage.com`;
   }
   /** One signed request to the bucket (path style: /bucket/key). */
-  private async send(method: "PUT" | "GET" | "HEAD" | "DELETE", key: string, body?: Buffer, contentType?: string) {
+  private async send(method: "PUT" | "GET" | "DELETE", key: string, body?: Buffer, contentType?: string) {
     const host = this.host();
     const path = `/${encodeURIComponent(process.env.R2_BUCKET!)}/${encodeKey(key)}`;
     const now = new Date();
@@ -98,13 +98,6 @@ class R2Storage implements StorageProvider {
     if (!res.ok) throw new Error(`r2_get_${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   }
-  /** Size of a stored object, or null when it is not there (used to check a copy before the database copy is dropped). */
-  async size(key: string) {
-    const res = await this.send("HEAD", key);
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`r2_head_${res.status}`);
-    return Number(res.headers.get("content-length") ?? -1);
-  }
   async remove(file: typeof schema.files.$inferSelect) {
     if (!file.blobPathname) return;
     const res = await this.send("DELETE", file.blobPathname);
@@ -120,30 +113,4 @@ export function storage(): StorageProvider {
 }
 export function storageFor(kind: string): StorageProvider {
   return kind === "r2" ? new R2Storage() : kind === "blob" ? new BlobStorage() : new DbStorage();
-}
-
-/**
- * Files saved in the database before R2 was set up move there a batch at a time (run by the daily job): each one is
- * copied, the copy's size is checked, and only then is the database copy dropped. Nothing happens until R2 is set up.
- */
-export async function moveDbFilesToR2(limit = 200) {
-  if (!r2Configured() || process.env.STORAGE_PROVIDER === "db") return { moved: 0, failed: 0 };
-  const r2 = new R2Storage();
-  const rows = await db.select({ id: schema.files.id, mime: schema.files.mime, size: schema.files.size }).from(schema.files)
-    .where(and(eq(schema.files.storage, "db"), isNotNull(schema.files.data))).limit(limit);
-  let moved = 0, failed = 0;
-  for (const r of rows) {
-    try {
-      const [row] = await db.select({ data: schema.files.data }).from(schema.files).where(eq(schema.files.id, r.id));
-      const data = row?.data as Buffer | null;
-      if (!data) continue;
-      const put = await r2.put(data, r.mime);
-      if ((await r2.size(put.blobPathname!)) !== data.length) { failed++; continue; }
-      const [done] = await db.update(schema.files).set({ storage: "r2", blobPathname: put.blobPathname, data: null })
-        .where(and(eq(schema.files.id, r.id), eq(schema.files.storage, "db"))).returning({ id: schema.files.id });
-      if (!done) await r2.remove({ blobPathname: put.blobPathname } as typeof schema.files.$inferSelect).catch(() => {});
-      else moved++;
-    } catch (e) { console.error("move file to r2 failed", (e as Error)?.message); failed++; }
-  }
-  return { moved, failed };
 }

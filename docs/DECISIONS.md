@@ -264,6 +264,5 @@ Uploaded files (prescriptions, tests, scans, receipts, passports) go to a privat
 in the EU jurisdiction). The database keeps only the metadata and the object key (`files.storage = 'r2'`,
 `files.blob_pathname`). Requests to R2 are signed on the server (AWS Signature V4, Node's own crypto, no new package);
 the bucket is never public. Files are still read on the server after the permission check and served from
-`/api/files/[id]` with a five-minute signed token, so no bucket address ever reaches a browser. Files already stored in
-Postgres move to R2 200 a day in the daily job (copy, check the size, then drop the database copy). The database stays
-on Neon. The privacy text's defaults now say where files are kept; the live page is edited from the dashboard.
+`/api/files/[id]` with a five-minute signed token, so no bucket address ever reaches a browser. Files saved before
+are not moved (they were test data): they stay in Postgres and still open. The database stays on Neon. The privacy text's defaults now say where files are kept; the live page is edited from the dashboard.

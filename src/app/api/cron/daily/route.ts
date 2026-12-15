@@ -54,11 +54,9 @@ export async function GET(req: Request) {
   const reconciled = await safe("reconcile", async () => (await import("@/server/services/payments")).reconcileGatewayPayments(), null);
   const emailsRetried = await safe("email retry", async () => (await import("@/server/providers/email")).retryFailedEmails(), 0);
   const filesRemoved = await safe("orphan files", async () => (await import("@/server/services/documents")).cleanupOrphanFiles(), 0);
-  // files kept in the database from before R2 was set up move there a batch a day (nothing happens until it is set up)
-  const filesMoved = await safe("files to r2", async () => (await import("@/server/providers/storage")).moveDbFilesToR2(200), null);
   // weekly backup every Saturday (Cairo)
   const saturday = new Date(`${today}T12:00:00Z`).getUTCDay() === 6;
   const backups = saturday ? await safe("backup", () => D.sendWeeklyBackup(today), 0) : 0;
   const monthly = await safe("monthly report", () => D.sendMonthlyReport(today), 0);
-  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, monthly, reconciled, emailsRetried, filesRemoved, filesMoved, failed });
+  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, monthly, reconciled, emailsRetried, filesRemoved, failed });
 }
