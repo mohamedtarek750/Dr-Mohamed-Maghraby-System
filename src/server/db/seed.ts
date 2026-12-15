@@ -256,6 +256,27 @@ export async function seed() {
       await db.insert(schema.settings).values({ key: "migration_legal_v9", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
+  // disclaimer v13 (one time): the site now carries awareness content (questions answered by the doctor), so the
+  // "booking only" sentence gives way to the awareness wording. Only that sentence is replaced, so edits made in
+  // the dashboard to the rest of the text stay.
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_disclaimer_v13"));
+    if (!mark) {
+      const [b] = await db.select().from(schema.contentBlocks).where(eq(schema.contentBlocks.key, "legal.disclaimer"));
+      const oldAr = "هذا الموقع للحجز فقط ولا يقدم أي نصيحة أو تشخيص طبي، ولا يغني عن الكشف.";
+      const oldEn = "This site is for booking only. It gives no medical advice or diagnosis and does not replace a consultation.";
+      const firstPart = (t: string, heading: string) => t.split("\n\n## ")[0].replace(`${heading}\n`, "");
+      if (b && (b.ar.includes(oldAr) || b.en.includes(oldEn))) {
+        const d = CONTENT_DEFAULTS["legal.disclaimer"];
+        await db.update(schema.contentBlocks).set({
+          ar: b.ar.replace(oldAr, firstPart(d.ar, "## إخلاء المسؤولية الطبية")),
+          en: b.en.replace(oldEn, firstPart(d.en, "## Medical disclaimer")),
+          version: sql`${schema.contentBlocks.version} + 1`, updatedAt: new Date(),
+        }).where(eq(schema.contentBlocks.key, "legal.disclaimer"));
+      }
+      await db.insert(schema.settings).values({ key: "migration_disclaimer_v13", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
   // visit forms (one time): booking staff can fill the form with patients who have no account
   {
     const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_visit_forms"));

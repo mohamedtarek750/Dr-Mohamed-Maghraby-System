@@ -46,3 +46,51 @@ export function breadcrumbs(items: { name: string; path: string }[], locale: str
     itemListElement: items.map((it, i) => ({ "@type": "ListItem", position: i + 1, name: it.name, item: `${base}${it.path === "/" ? "" : it.path}` })),
   };
 }
+
+type QuestionLd = {
+  slug: string; reviewedAt: string | null;
+  video: { id: string; title: string; publishedAt: string | null; durationSec: number | null };
+  ar: { question: string; shortAnswer: string; body: string }; en: { question: string; shortAnswer: string; body: string };
+};
+
+/** A question page: the page itself, the doctor's video it is built on, and its place in the site. */
+export function questionJsonLd(q: QuestionLd, locale: string, labels: { home: string; hub: string }, yt: { watch: string; embed: string; thumb: string; duration: string | null; transcript: string }) {
+  const root = env.appUrl();
+  const base = root + (locale === "en" ? "/en" : "");
+  const t = locale === "en" ? q.en : q.ar;
+  const url = `${base}/questions/${q.slug}`;
+  const doctor = { "@id": `${root}/#physician` };
+  const video = {
+    "@type": "VideoObject", "@id": `${url}#video`,
+    name: q.video.title, description: q.ar.shortAnswer, inLanguage: "ar",
+    thumbnailUrl: yt.thumb, url: yt.watch, embedUrl: yt.embed,
+    ...(q.video.publishedAt ? { uploadDate: q.video.publishedAt } : {}),
+    ...(yt.duration ? { duration: yt.duration } : {}),
+    ...(yt.transcript ? { transcript: yt.transcript } : {}),
+  };
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "MedicalWebPage", "@id": `${url}#page`, url, name: t.question, headline: t.question, description: t.shortAnswer,
+        inLanguage: locale === "en" ? "en" : "ar", isPartOf: { "@id": `${root}/#website` },
+        author: doctor, reviewedBy: doctor, ...(q.reviewedAt ? { lastReviewed: q.reviewedAt, dateModified: q.reviewedAt } : {}),
+        medicalAudience: { "@type": "MedicalAudience", audienceType: "Patient" },
+        video: { "@id": `${url}#video` },
+      },
+      video,
+      { ...breadcrumbs([{ name: labels.home, path: "/" }, { name: labels.hub, path: "/questions" }, { name: t.question, path: `/questions/${q.slug}` }], locale), "@context": undefined },
+    ],
+  };
+}
+
+/** The questions hub: a collection page with the list of question pages. */
+export function questionsHubJsonLd(items: { slug: string; question: string }[], locale: string, title: string, description: string) {
+  const root = env.appUrl();
+  const base = root + (locale === "en" ? "/en" : "");
+  return {
+    "@context": "https://schema.org", "@type": "CollectionPage", "@id": `${base}/questions#page`, url: `${base}/questions`, name: title, description,
+    inLanguage: locale === "en" ? "en" : "ar", isPartOf: { "@id": `${root}/#website` },
+    mainEntity: { "@type": "ItemList", numberOfItems: items.length, itemListElement: items.map((it, i) => ({ "@type": "ListItem", position: i + 1, name: it.question, url: `${base}/questions/${it.slug}` })) },
+  };
+}

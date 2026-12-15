@@ -10,6 +10,7 @@ import { EmergencyNote } from "@/components/emergency-note";
 import { JsonLd, pageMeta } from "@/lib/seo";
 import { clinicJsonLd } from "@/lib/jsonld";
 import { L } from "@/lib/l";
+import { listQuestions } from "@/lib/questions";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -28,6 +29,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
   const content = await getContent(["home.hero"]);
   const en = locale === "en";
   const hero = content["home.hero"];
+  const questions = listQuestions(false).slice(0, 6); // published only, newest first
   const glance = c.branches.map((b) => `${en ? b.nameEn : b.nameAr}: ${daysText(b, locale)}.`);
   return (
     <>
@@ -78,6 +80,24 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
         <p className="mt-4 text-sm text-muted">{L(locale, "في العيادات: الدخول بأسبقية الحضور داخل الفترة المحجوزة.", "At the clinics: entry is in order of arrival within the booked period.")}</p>
         <div className="mt-6"><EmergencyNote locale={locale} number={c.contact.emergency} /></div>
       </section>
+
+      {questions.length > 0 && (
+        <section className="mx-auto max-w-6xl px-4 py-12" aria-labelledby="qa">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h2 id="qa" className="text-2xl font-bold">{L(locale, "أسئلة وإجابات", "Questions & answers")}</h2>
+            <Link href="/questions" className="text-sm font-semibold text-crimson">{L(locale, "كل الأسئلة", "All questions")}</Link>
+          </div>
+          <p className="mt-2 text-ink-soft">{L(locale, "أسئلة يجيب عنها الدكتور بالفيديو، ومع كل إجابة نصها المكتوب.", "Questions the doctor answers on video, each with its written text.")}</p>
+          <Stagger className="mt-5 grid gap-4 md:grid-cols-3">
+            {questions.map((q) => (
+              <Link key={q.slug} href={`/questions/${q.slug}`} className="card block p-5 hover:border-crimson">
+                <span className="font-semibold text-ink">{en ? q.en.question : q.ar.question}</span>
+                <span className="mt-2 line-clamp-3 block text-sm leading-relaxed text-ink-soft">{en ? q.en.shortAnswer : q.ar.shortAnswer}</span>
+              </Link>
+            ))}
+          </Stagger>
+        </section>
+      )}
     </>
   );
 }

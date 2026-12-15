@@ -516,7 +516,6 @@ function ResidenceStep({ branchId, sessionId, patientId, visitType, setVisitType
   const ready = !!value.country && !!value.nationality && (!needPassport || !!value.passportDocId) && value.price != null;
   return (
     <div className="space-y-4">
-      <p className="text-ink-soft">{L(locale, "سعر الاستشارة الأونلاين يتحدد حسب مكان إقامتك وجنسيتك.", "The online consultation price depends on where you live and your nationality.")}</p>
       <Field label={L(locale, "أين تقيم الآن؟", "Where do you live now?")}>
         {(id) => (
           <select id={id} className="input text-lg" value={value.country} onChange={(x) => onChange({ ...value, country: x.target.value, price: null })}>
