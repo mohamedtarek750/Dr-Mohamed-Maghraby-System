@@ -196,6 +196,25 @@ describe("webhook", () => {
     const bad = { paymentId: second.paymentId, txnId: "x1", amountCents: 100, currency: "EGP", success: true, pending: false, raw: {} };
     expect(await processGatewayResult(bad)).toBe("rejected_amount");
   });
+  it("a signed Paymob callback is only accepted for the Paymob order made for that payment", async () => {
+    const { PaymobPaymentProvider, paymobHmac } = await import("@/server/providers/payment");
+    const a = await pending();
+    const b2 = await pending();
+    await db.update(schema.payments).set({ providerRef: "order:700" }).where(eq(schema.payments.id, a.paymentId));
+    await db.update(schema.payments).set({ providerRef: "order:800" }).where(eq(schema.payments.id, b2.paymentId));
+    const obj = (ref: string) => ({ id: 992, amount_cents: 200000, created_at: "2026-11-27T10:00:00", currency: "EGP", error_occured: false, has_parent_transaction: false,
+      integration_id: 1, is_3d_secure: true, is_auth: false, is_capture: false, is_refunded: false, is_standalone_payment: true, is_voided: false,
+      order: { id: 700, merchant_order_id: ref }, owner: 1, pending: false, source_data: { pan: "2346", sub_type: "MasterCard", type: "card" }, success: true });
+    // the payment for order 700, re-sent with another booking's reference: same signature, must not confirm that other booking
+    const forged = obj(b2.paymentId);
+    const p = new PaymobPaymentProvider();
+    const parsedForged = p.parseWebhook({ type: "TRANSACTION", obj: forged }, new URLSearchParams({ hmac: paymobHmac(forged, "hmac-test") }));
+    expect(parsedForged?.orderId).toBe("700");
+    expect(await processGatewayResult(parsedForged!)).toBe("rejected_unknown");
+    const real = obj(a.paymentId);
+    const parsed = p.parseWebhook({ type: "TRANSACTION", obj: real }, new URLSearchParams({ hmac: paymobHmac(real, "hmac-test") }));
+    expect(await processGatewayResult(parsed!)).toBe("confirmed");
+  });
   it("a success after the hold expired: confirm if a seat is free, else needs resolution", async () => {
     const a = await pending();
     await db.update(schema.bookings).set({ holdExpiresAt: new Date(Date.now() - 1000) }).where(eq(schema.bookings.id, a.b.id));

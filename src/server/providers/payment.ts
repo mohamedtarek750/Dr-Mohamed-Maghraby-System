@@ -21,6 +21,8 @@ export type GatewayResult = {
   success: boolean;
   pending: boolean;
   method?: string;
+  /** The gateway's own order number (signed by Paymob's HMAC); must match the order made for this payment. */
+  orderId?: string;
   raw: unknown;
 };
 
@@ -72,6 +74,11 @@ export function paymobHmac(obj: Record<string, unknown>, secret: string) {
   return createHmac("sha512", secret).update(s).digest("hex");
 }
 
+const orderIdOf = (o: Record<string, unknown>) => {
+  const v = typeof o.order === "object" && o.order ? (o.order as Record<string, unknown>).id : o.order;
+  return v === undefined || v === null || v === "" ? undefined : String(v);
+};
+
 export class PaymobPaymentProvider implements PaymentProvider {
   name = "paymob" as const;
   private secret = () => process.env.PAYMOB_SECRET_KEY || "";
@@ -96,9 +103,10 @@ export class PaymobPaymentProvider implements PaymentProvider {
       }),
     });
     if (!res.ok) throw new Error(`paymob_intention_${res.status}`);
-    const j = (await res.json()) as { client_secret: string; id: string };
+    const j = (await res.json()) as { client_secret: string; id: string; intention_order_id?: number | string };
     const url = `${PAYMOB_BASE}/unifiedcheckout/?publicKey=${encodeURIComponent(process.env.PAYMOB_PUBLIC_KEY || "")}&clientSecret=${encodeURIComponent(j.client_secret)}`;
-    return { redirectUrl: url, providerRef: j.id };
+    // keep Paymob's order number: the callback's signature covers it (it does not cover our own reference)
+    return { redirectUrl: url, providerRef: j.intention_order_id != null ? `order:${j.intention_order_id}` : String(j.id) };
   }
   async inquire(paymentId: string): Promise<GatewayResult | null> {
     const apiKey = process.env.PAYMOB_API_KEY;
@@ -113,7 +121,7 @@ export class PaymobPaymentProvider implements PaymentProvider {
     if (!res.ok) throw new Error(`paymob_inquiry_${res.status}`);
     const o = (await res.json()) as Record<string, unknown>;
     if (!o?.id) return null;
-    return { paymentId, txnId: String(o.id), amountCents: Number(o.amount_cents), currency: String(o.currency),
+    return { paymentId, txnId: String(o.id), amountCents: Number(o.amount_cents), currency: String(o.currency), orderId: orderIdOf(o),
       success: o.success === true || o.success === "true", pending: o.pending === true || o.pending === "true", method: String(pick(o, "source_data.type") || ""), raw: o };
   }
   parseWebhook(body: unknown, query: URLSearchParams): GatewayResult | null {
@@ -135,6 +143,7 @@ export class PaymobPaymentProvider implements PaymentProvider {
       success: o.success === true || o.success === "true",
       pending: o.pending === true || o.pending === "true",
       method: String(pick(o, "source_data.type") || ""),
+      orderId: orderIdOf(o),
       raw: o,
     };
   }

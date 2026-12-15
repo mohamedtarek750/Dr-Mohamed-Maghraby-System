@@ -87,3 +87,11 @@ Choices made during the build where the specification left room, or where a libr
 | Item | Current behaviour | Waiting for |
 | --- | --- | --- |
 | Paymob go-live | Payments run in test mode (`PAYMENT_PROVIDER=mock`, `ALLOW_MOCK_PAYMENTS=true`) | A guided setup session with the owner: API key, `PAYMOB_HMAC_SECRET` (callbacks are refused without it), integration IDs, then a low-value live test per `docs/PAYMOB_SETUP.md`. Refunds stay manual (no gateway refund calls). |
+
+### Paymob callbacks tied to their order (December 2026)
+
+Paymob's HMAC covers `order.id` but not `merchant_order_id` (our payment id). At checkout the Intention API's
+`intention_order_id` is stored as `payments.provider_ref = "order:<id>"`; a callback (or inquiry result) whose
+`order.id` differs is rejected (`payment.order_mismatch` in the audit log). Older payments without an `order:` reference
+are unaffected. The reconcile job asks Paymob only about Paymob payments, so leftover test-mode payments are not sent to it.
+The clinic settings Payment tab shows a readiness box (mode, which keys are set, the two callback addresses to paste).

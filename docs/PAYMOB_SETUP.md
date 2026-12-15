@@ -11,6 +11,7 @@ In the Paymob merchant dashboard (Settings / Developers → API keys):
 | Secret key | `PAYMOB_SECRET_KEY` |
 | Public key | `PAYMOB_PUBLIC_KEY` |
 | HMAC secret | `PAYMOB_HMAC_SECRET` |
+| API key (used to ask Paymob about payments whose callback never arrived) | `PAYMOB_API_KEY` |
 
 ## 2. Enter one integration ID per payment method
 
@@ -35,7 +36,7 @@ For **every** integration, set:
 - **Transaction processed callback:** `https://<your-site>/api/webhooks/paymob`
 - **Transaction response callback (redirect):** `https://<your-site>/pay/return`
 
-`<your-site>` is the value of `APP_URL` (the Vercel URL now, the custom domain later). Bookings are confirmed **only** by the server-to-server callback after its HMAC signature, amount and currency are checked; the redirect is informational.
+`<your-site>` is the value of `APP_URL` (the Vercel URL now, the custom domain later). Both addresses are shown with a Copy button in Dashboard → Clinic settings → Payment → Online payment, next to a readiness box that ticks each key once it is set (values are never shown). Bookings are confirmed **only** by the server-to-server callback after its HMAC signature, amount and currency are checked, and after its Paymob order number matches the order created for that payment (Paymob's HMAC does not cover our own reference, so a signed callback for one booking cannot be re-sent for another). The redirect is informational.
 
 ## 4. Switch the provider
 
