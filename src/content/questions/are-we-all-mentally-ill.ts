@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "are-we-all-mentally-ill",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "النص الآلي ينقطع قبل أن يكمل الدكتور الأعراض الرئيسية للفصام، فاكتُفي بالضلالات.",
   video: { id: "SkNAj4J-ovU", title: "هل فعلاً كلنا مرضى نفسيين؟ (الرد الطبي)", publishedAt: "2026-04-09", durationSec: 93 },
   ar: {

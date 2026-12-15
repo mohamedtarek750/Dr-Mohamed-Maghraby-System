@@ -60,12 +60,12 @@ export function questionJsonLd(q: QuestionLd, locale: string, labels: { home: st
   const t = locale === "en" ? q.en : q.ar;
   const url = `${base}/questions/${q.slug}`;
   const doctor = { "@id": `${root}/#physician` };
-  const video = {
+  // a video is described only with its real upload date and length; without them the page stands on its own
+  const video = !q.video.publishedAt || !yt.duration ? null : {
     "@type": "VideoObject", "@id": `${url}#video`,
     name: q.video.title, description: q.ar.shortAnswer, inLanguage: "ar",
     thumbnailUrl: yt.thumb, url: yt.watch, embedUrl: yt.embed,
-    ...(q.video.publishedAt ? { uploadDate: q.video.publishedAt } : {}),
-    ...(yt.duration ? { duration: yt.duration } : {}),
+    uploadDate: q.video.publishedAt, duration: yt.duration,
     ...(yt.transcript ? { transcript: yt.transcript } : {}),
   };
   return {
@@ -76,9 +76,9 @@ export function questionJsonLd(q: QuestionLd, locale: string, labels: { home: st
         inLanguage: locale === "en" ? "en" : "ar", isPartOf: { "@id": `${root}/#website` },
         author: doctor, reviewedBy: doctor, ...(q.reviewedAt ? { lastReviewed: q.reviewedAt, dateModified: q.reviewedAt } : {}),
         medicalAudience: { "@type": "MedicalAudience", audienceType: "Patient" },
-        video: { "@id": `${url}#video` },
+        ...(video ? { video: { "@id": `${url}#video` } } : {}),
       },
-      video,
+      ...(video ? [video] : []),
       { ...breadcrumbs([{ name: labels.home, path: "/" }, { name: labels.hub, path: "/questions" }, { name: t.question, path: `/questions/${q.slug}` }], locale), "@context": undefined },
     ],
   };

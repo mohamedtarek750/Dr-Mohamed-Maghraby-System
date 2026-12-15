@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "psychiatrist-vs-therapist",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "I-ze6R_7X1E", title: "تعبانة من ضغط البيت ومسؤوليات الجواز؟.. تبدئي مع سيرابست ولا دكتور نفسي؟", publishedAt: "2026-05-17", durationSec: 95 },
   ar: {
     question: "ما الفرق بين الطبيب النفسي والمعالج النفسي؟",

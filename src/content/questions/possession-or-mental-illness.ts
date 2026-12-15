@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "possession-or-mental-illness",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "9BtN6MTia7Y", title: "ملبوس ولا مريض؟.. ليه الدواء بيعالج اللي الرقية مابتعالجوش؟", publishedAt: "2026-05-16", durationSec: 82 },
   ar: {
     question: "مسّ أم مرض نفسي؟",

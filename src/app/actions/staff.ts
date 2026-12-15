@@ -544,6 +544,9 @@ export async function saveOnlineCutoffAction(time: string) {
 export async function saveIdentityAction(v: typeof DEFAULTS.identity) {
   return act(async () => { const a = await staff("content.manage"); await A.saveSetting(a, "identity", z.object({ nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), doctorAr: z.string().min(2).max(80), doctorEn: z.string().min(2).max(80), facebook: SAFE_URL, facebook2: SAFE_URL.or(z.literal("")), instagram: SAFE_URL.or(z.literal("")), youtube: SAFE_URL.or(z.literal("")), tiktok: SAFE_URL.or(z.literal("")) }).parse(v)); });
 }
+export async function setQuestionHiddenAction(slug: string, hidden: boolean) {
+  return act(async () => { const a = await staff("content.manage"); await A.setQuestionHidden(a, z.string().regex(/^[a-z0-9-]{1,80}$/).parse(slug), z.boolean().parse(hidden)); });
+}
 export async function saveContentAction(key: string, ar: string, en: string) {
   return act(async () => { const a = await staff("content.manage"); await A.saveContent(a, z.string().regex(/^[a-z.]+$/).parse(key), z.string().max(50000).parse(ar), z.string().max(50000).parse(en)); });
 }

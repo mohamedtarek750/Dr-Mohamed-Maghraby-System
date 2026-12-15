@@ -124,6 +124,8 @@ export const DEFAULTS = {
   } as OnlineSeats,
   branchPlaces: {} as BranchPlaces,
   monthlyReport: { enabled: true } as MonthlyReport,
+  /** Question pages the clinic took off the site from the dashboard (by address). The texts live in src/content/questions. */
+  questions: { hidden: [] as string[] },
   onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: false, foreignAbroad: false }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "", abroadRegularOpenHours: 48, abroadSoonPriceDays: 7 } as OnlineRules,
 };
 type Defaults = typeof DEFAULTS;

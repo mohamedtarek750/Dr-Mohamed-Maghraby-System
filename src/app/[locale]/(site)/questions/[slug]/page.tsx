@@ -8,12 +8,14 @@ import { JsonLd, pageMeta, Prose } from "@/lib/seo";
 import { questionJsonLd } from "@/lib/jsonld";
 import { clockDuration, findQuestion, isLive, isoDuration, longDate, plainText, relatedQuestions, youtubeEmbedUrl, youtubeThumbUrl, youtubeWatchUrl } from "@/lib/questions";
 import { L } from "@/lib/l";
+import { shownQuestions } from "@/server/web/questions";
 
 type P = { params: Promise<{ locale: string; slug: string }> };
 
 export async function generateMetadata({ params }: P) {
   const { locale, slug } = await params;
-  const q = findQuestion(slug);
+  const all = await shownQuestions();
+  const q = findQuestion(slug, undefined, all);
   if (!q) return {};
   const t = locale === "en" ? q.en : q.ar;
   return pageMeta(locale, `/questions/${q.slug}`, `${t.question} – ${L(locale, "د. محمد مغربي", "Dr. Mohamed Maghraby")}`, t.shortAnswer, { noindex: !isLive(q) });
@@ -22,12 +24,13 @@ export async function generateMetadata({ params }: P) {
 export default async function QuestionPage({ params }: P) {
   const { locale, slug } = await params;
   setRequestLocale(locale);
-  const q = findQuestion(slug);
+  const all = await shownQuestions();
+  const q = findQuestion(slug, undefined, all);
   if (!q) notFound();
   const en = locale === "en";
   const t = en ? q.en : q.ar;
   const c = await getClinic();
-  const related = relatedQuestions(q);
+  const related = relatedQuestions(q, 3, undefined, all);
   const watch = youtubeWatchUrl(q.video.id);
   return (
     <article className="mx-auto max-w-3xl px-4 py-12">

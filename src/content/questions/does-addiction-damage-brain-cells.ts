@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "does-addiction-damage-brain-cells",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "eQKRyrWgkrg", title: "هل الإدمان بيموت خلايا المخ فعلاً؟.. وليه هو السبب الأول للجرائم؟", publishedAt: "2026-05-06", durationSec: 58 },
   ar: {
     question: "هل الإدمان يدمّر خلايا المخ؟",

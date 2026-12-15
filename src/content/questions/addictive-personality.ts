@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "addictive-personality",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "GHGtzsXbEiY", title: "الإدمان مش مواد كيميائية بس.. هل أنت (شخصية إدمانية)؟", publishedAt: "2026-04-21", durationSec: 69 },
   ar: {
     question: "ما هي الشخصية الإدمانية؟",

@@ -2,6 +2,7 @@ import { env } from "@/server/lib/env";
 import { loadClinic } from "@/server/services/clinic";
 import { WEEKDAYS } from "@/server/services/clinic";
 import { listQuestions } from "@/lib/questions";
+import { shownQuestions } from "@/server/web/questions";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const base = env.appUrl();
   const c = await loadClinic();
-  const questions = listQuestions(false); // published only
+  const questions = listQuestions(false, await shownQuestions()); // published only
   const lines = [
     `# ${c.identity.nameEn}`,
     "",

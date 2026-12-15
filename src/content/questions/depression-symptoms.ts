@@ -3,10 +3,10 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "depression-symptoms",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
   sensitive: true,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "sV0CoqDMzG4", title: "ازاي ممكن تعيش مكتئب سنين من غير ما تعرف؟", publishedAt: "2026-04-24", durationSec: 111 },
   ar: {
     question: "ما أعراض الاكتئاب؟",

@@ -31,6 +31,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
     { group: "settings", icon: "clock", href: "/dashboard/schedule", label: L(locale, "المواعيد", "Schedule"), perm: ["schedule.manage", "schedule.manage_exceptions"] },
     { group: "settings", icon: "settings", href: "/dashboard/clinic", label: L(locale, "الأسعار وإعدادات العيادة", "Prices & clinic settings"), perm: ["branches.manage", "prices.manage", "payment_methods.manage", "policies.manage", "contact.manage"] },
     { group: "settings", icon: "file", href: "/dashboard/content", label: L(locale, "نصوص الموقع", "Website text"), perm: ["content.manage"] },
+    { group: "settings", icon: "video", href: "/dashboard/questions", label: L(locale, "أسئلة وإجابات", "Questions & answers"), perm: ["content.manage"] },
     { group: "settings", icon: "shield", href: "/dashboard/users", label: L(locale, "الموظفون والصلاحيات", "Staff & permissions"), perm: ["users.view", "users.manage", "roles.manage"] },
     { group: "more", icon: "history", href: "/dashboard/audit", label: L(locale, "سجل العمليات", "Activity log"), perm: ["audit.view"] },
     { group: "more", icon: "mail", href: "/dashboard/outbox", label: L(locale, "الرسائل المرسلة", "Sent emails"), perm: ["email_outbox.view"] },

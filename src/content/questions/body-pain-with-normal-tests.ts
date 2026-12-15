@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "body-pain-with-normal-tests",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "جملة «قد يكون عنده اضطراب … هو السبب» غير واضحة في النص الآلي؛ كُتبت «اضطراب آخر» ويُراجَع ما قصده الدكتور.",
   video: { id: "-fpuX6Yp46c", title: "جسمك كله بيوجعك والتحاليل سليمة؟.. السر اللي مخبيه مخك ورا الألم المجهول!", publishedAt: null, durationSec: null },
   ar: {

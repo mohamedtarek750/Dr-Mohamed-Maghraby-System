@@ -3,10 +3,10 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "adjustment-disorder",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
   sensitive: true,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "gCYsA_o_4sY", title: "اكتئاب اللحظة.. إيه هو اضطراب عدم التكيف؟", publishedAt: null, durationSec: null },
   ar: {
     question: "ما هو اضطراب عدم التكيف؟",
