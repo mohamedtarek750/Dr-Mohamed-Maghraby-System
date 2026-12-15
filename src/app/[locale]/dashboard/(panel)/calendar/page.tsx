@@ -62,7 +62,7 @@ export default async function Calendar({ params, searchParams }: { params: Promi
                     <div className="mt-1 flex flex-wrap gap-1">
                       {occParts(s, { isOnline: !!branch?.isOnline, releaseHours: c.policy.urgentReleaseHours }).map((x) => <Occ key={x.key} taken={occ ? x.taken : null} cap={x.cap} label={L(locale, ...occLabel(x.key, true) as [string, string])} />)}
                     </div>
-                    {seenBy.get(s.id) && <p className="mt-1 text-ok">{L(locale, `تم الكشف ${seenBy.get(s.id)!.seen} من ${seenBy.get(s.id)!.booked}`, `${seenBy.get(s.id)!.seen} of ${seenBy.get(s.id)!.booked} seen`)}</p>}
+                    {seenBy.get(s.id) && <p className="mt-1 text-ok">{L(locale, `تم ${seenBy.get(s.id)!.seen} من ${seenBy.get(s.id)!.booked}`, `${seenBy.get(s.id)!.seen} of ${seenBy.get(s.id)!.booked} completed`)}</p>}
                     <p className="mt-1 font-semibold text-crimson">{L(locale, "عرض المرضى ‹", "View patients ›")}</p>
                   </Link>
                 ); })}

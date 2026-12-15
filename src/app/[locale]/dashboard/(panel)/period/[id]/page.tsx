@@ -53,7 +53,6 @@ export default async function Period({ params }: { params: Promise<{ locale: str
                 <span>{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") + (b.appointmentTime ? ` ${fmtTime12(b.appointmentTime, locale)}` : "") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}
                   {br.isOnline && b.appointmentTime && b.visitType !== "emergency" && ` · ${fmtTime12(b.appointmentTime, locale)}`}</span>
                 {b.noShowAt ? <span className="chip bg-warn-soft text-warn">{L(locale, "حاجز ولم يحضر", "Booked, did not come")}</span>
-                  : b.seenAt ? <span className="chip bg-ok-soft text-ok">{L(locale, "تم الكشف", "Seen")}</span>
                   : <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>}
                 {paidCol && <span className="text-muted">{money(b.amountPaid, locale)}</span>}
               </span>

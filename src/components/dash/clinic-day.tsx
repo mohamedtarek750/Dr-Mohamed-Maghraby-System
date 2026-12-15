@@ -97,7 +97,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
 
       <div className="grid grid-cols-3 gap-2 text-center">
         <div className="card p-3"><p className="text-xs text-muted">{L(locale, "حاجزون", "Booked")}</p><p className="text-2xl font-bold">{total}</p></div>
-        <div className="card p-3"><p className="text-xs text-muted">{L(locale, "تم الكشف", "Seen")}</p><p className="text-2xl font-bold text-ok">{doneN}</p></div>
+        <div className="card p-3"><p className="text-xs text-muted">{L(locale, "تم", "Completed")}</p><p className="text-2xl font-bold text-ok">{doneN}</p></div>
         <div className="card p-3"><p className="text-xs text-muted">{L(locale, "ينتظرون", "Waiting")}</p><p className="text-2xl font-bold text-crimson">{canMark ? groups.waiting.length : total - doneN - groups.missed.length}</p></div>
       </div>
 
@@ -129,7 +129,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
       {groups.done.length > 0 && (
         <section className="card divide-y divide-line bg-paper">
           <button type="button" onClick={() => setShowDone((x) => !x)} className="flex w-full items-center justify-between p-4 text-start font-bold text-ok" aria-expanded={showDone}>
-            {L(locale, `تم الكشف (${groups.done.length})`, `Seen (${groups.done.length})`)}<ChevronDown size={18} className={cn("transition-transform", showDone && "rotate-180")} />
+            {L(locale, `تم (${groups.done.length})`, `Completed (${groups.done.length})`)}<ChevronDown size={18} className={cn("transition-transform", showDone && "rotate-180")} />
           </button>
           {showDone && groups.done.map((v) => (
             <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-4 opacity-80">
@@ -149,7 +149,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
               {canMark && (
                 <div className="flex gap-2">
                   <button type="button" onClick={() => markAbsent(v, false)} className="btn btn-ghost btn-sm"><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>
-                  <button type="button" onClick={() => mark(v, true)} className="btn btn-secondary btn-sm"><Check size={14} /> {L(locale, "حضر وتم الكشف", "Came and was seen")}</button>
+                  <button type="button" onClick={() => mark(v, true)} className="btn btn-secondary btn-sm"><Check size={14} /> {L(locale, "حضر وتم", "Came — completed")}</button>
                 </div>
               )}
             </div>

@@ -275,11 +275,11 @@ export async function createPatientHold(input: {
 export function holdActive(b: Pick<Booking, "status" | "holdExpiresAt">, now = new Date()) {
   return (b.status === "pending_payment" || b.status === "awaiting_transfer") && !!b.holdExpiresAt && b.holdExpiresAt > now;
 }
-/** Derived (not stored): confirmed bookings whose period has started are "completed". */
+/** Derived (not stored): confirmed bookings marked done, or whose period has started, are "completed" (one state). */
 export function displayStatus(b: Pick<Booking, "status" | "holdExpiresAt"> & { noShowAt?: Date | null; seenAt?: Date | null; receiptAt?: Date | null }, startsAt: Date, now = new Date()) {
   if (b.status === "awaiting_transfer" && b.receiptAt) return "under_review";
   if (b.status === "confirmed" && b.noShowAt) return "no_show";
-  if (b.status === "confirmed" && b.seenAt) return "seen";
+  if (b.status === "confirmed" && b.seenAt) return "completed";
   if (b.status === "confirmed" && startsAt <= now) return "completed";
   if ((b.status === "pending_payment" || b.status === "awaiting_transfer") && b.holdExpiresAt && b.holdExpiresAt <= now) return "expired";
   return b.status;

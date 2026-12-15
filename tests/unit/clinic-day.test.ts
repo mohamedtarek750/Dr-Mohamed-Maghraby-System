@@ -22,7 +22,7 @@ describe("clinic day: the doctor marks each patient when seen", () => {
     const [period] = (await clinicDay(s.date)).filter((p) => p.id === s.id);
     expect(period.patients.length).toBe(3);
     expect(period.patients.filter((p) => p.seenAt).map((p) => p.id).sort()).toEqual([a.id, b.id].sort());
-    expect(displayStatus(await get(a.id), s.startsAt)).toBe("seen");
+    expect(displayStatus(await get(a.id), s.startsAt)).toBe("completed");
     expect(displayStatus(await get(c.id), s.startsAt)).toBe("completed");
     // undo puts the patient back in the waiting list
     await markSeen(doctor, b.id, false);
