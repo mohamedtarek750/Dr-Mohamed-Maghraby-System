@@ -315,6 +315,52 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
 }
 
 /* ------------------------------------------------------------------ */
+/* Courtesy visits (no charge)                                        */
+/* ------------------------------------------------------------------ */
+/**
+ * Turns a booking nobody paid for into a courtesy visit (confirmed, price 0, no payment), or back into a normal booking
+ * at the listed price, which is then owed. Money already received is never touched: it has to be returned first.
+ */
+export async function setComplimentary(actor: { id: string; perms: Set<string> }, bookingId: string, on: boolean) {
+  if (!actor.perms.has("bookings.complimentary")) fail("forbidden", 403);
+  const confirmedNow = await db.transaction(async (tx) => {
+    const b = await lockBooking(tx, bookingId);
+    if (b.complimentary === on) return false;
+    if (b.amountPaid > 0) fail("already_paid", 409);
+    if (on) {
+      if (!["confirmed", "awaiting_transfer", "pending_payment", "expired"].includes(b.status)) fail("invalid_status");
+      await tx.update(schema.bookings).set({ complimentary: true, price: 0, pendingSessionId: null, pendingVisitType: null, pendingSeatCategory: null, pendingHoldExpiresAt: null, pendingPrice: null })
+        .where(eq(schema.bookings.id, b.id));
+      let confirmed = false;
+      if (b.status !== "confirmed") {
+        const s = await lockSession(tx, b.sessionId);
+        if (s.status !== "open" && s.status !== "emergency") fail("period_closed");
+        // the same check a payment goes through: the place is taken now if the hold had ended
+        if ((await confirmPaidBooking(tx, b.id, 0, actor.id, null)) !== "confirmed") fail("period_full", 409, { visitType: b.visitType });
+        confirmed = true;
+      }
+      await logEvent(tx, b.id, "made_complimentary", b.status, "confirmed", actor.id, { priceWas: b.price });
+      await audit(actor.id, "booking.complimentary", "booking", b.id, { on: true, priceWas: b.price }, tx);
+      return confirmed;
+    }
+    if (b.status !== "confirmed" || b.visitType === "emergency") fail("invalid_status");
+    const s = await lockSession(tx, b.sessionId);
+    const [br] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s.branchId));
+    let price: number;
+    if (br?.isOnline) {
+      const cfg = await getSetting("onlineSeats", tx);
+      const group = patientGroup(b.residenceCountry ?? "EG", b.nationality ?? "EG");
+      price = b.visitType === "urgent" ? urgentPrice(cfg, group) : cfg.prices[group];
+    } else price = await priceFor(tx, s.branchId, b.visitType);
+    await tx.update(schema.bookings).set({ complimentary: false, price }).where(eq(schema.bookings.id, b.id));
+    await logEvent(tx, b.id, "complimentary_removed", b.status, b.status, actor.id, { price });
+    await audit(actor.id, "booking.complimentary", "booking", b.id, { on: false, price }, tx);
+    return false;
+  });
+  if (confirmedNow) await notifyBooking(bookingId, "confirmed");
+}
+
+/* ------------------------------------------------------------------ */
 /* Manual transfer queue (staff)                                      */
 /* ------------------------------------------------------------------ */
 export async function confirmTransfer(actorId: string, bookingId: string, input: { method: string; reference?: string; receiptFileId?: string | null; amount?: number }) {
@@ -386,8 +432,13 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
   emergencyTime?: string;
   /** online consultations: price and place follow where the patient lives */
   residenceCountry?: string | null; nationality?: string | null;
+  /** a courtesy visit: confirmed at no charge and with no payment, so it is never counted as income */
+  complimentary?: boolean;
 }) {
   if (!actor.perms.has("bookings.create_manual")) fail("forbidden", 403);
+  const courtesy = !!input.complimentary;
+  if (courtesy && !actor.perms.has("bookings.complimentary")) fail("forbidden", 403);
+  if (courtesy && (input.saveAs !== "confirmed" || input.payment)) fail("invalid_input");
   const policy = await getSetting("policy");
   const contact = await getSetting("contact");
   const result = await db.transaction(async (tx) => {
@@ -418,6 +469,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
       price = emergency ? (input.payment?.amount ?? 0) : await priceFor(tx, s.branchId, input.visitType);
       if (!emergency) full = (await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") })).full;
     }
+    if (courtesy) price = 0;
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
     if (!input.allowSameDay && !emergency) { const dup = await sameDayBooking(tx, patient!.id, s.date); if (dup) fail("already_booked_that_day", 409, { code: dup }); }
@@ -427,14 +479,14 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
       amount = input.payment.amount;
     }
     const confirmed = input.saveAs === "confirmed";
-    if (confirmed && !input.payment) fail("payment_required");
-    if (confirmed && !actor.perms.has("payments.record_manual")) fail("forbidden", 403);
+    if (confirmed && !courtesy && !input.payment) fail("payment_required");
+    if (confirmed && !courtesy && !actor.perms.has("payments.record_manual")) fail("forbidden", 403);
     const closesAt = emergency ? s.endsAt : s.startsAt;
     const [b] = await tx.insert(schema.bookings).values({
       code: bookingCode(), sessionId: s.id, visitType, seatCategory, patientId: patient!.id, accountId: patient!.accountId,
       status: confirmed ? "confirmed" : "awaiting_transfer",
       holdExpiresAt: confirmed ? null : expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt),
-      holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff",
+      holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff", complimentary: courtesy,
       isFollowUp: !!input.isFollowUp || (await cameBefore(tx, patient.id)), createdBy: actor.id, confirmedAt: confirmed ? new Date() : null, overbooked: full,
       internalNotes: input.notes || null, appointmentTime: emergency ? input.emergencyTime ?? null : null,
       residenceCountry: online ? input.residenceCountry : null, nationality: online ? input.nationality : null,
@@ -445,8 +497,9 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
         reference: input.payment.reference, receiptFileId: input.payment.receiptFileId ?? null, recordedBy: actor.id, processedAt: new Date(),
       });
     }
-    await logEvent(tx, b.id, "created_by_staff", null, b.status, actor.id, { overbooked: full });
+    await logEvent(tx, b.id, "created_by_staff", null, b.status, actor.id, { overbooked: full, ...(courtesy ? { complimentary: true } : {}) });
     await audit(actor.id, "booking.manual_created", "booking", b.id, { overbooked: full }, tx);
+    if (courtesy) await audit(actor.id, "booking.complimentary", "booking", b.id, { on: true }, tx);
     return b;
   });
   if (result.accountId) await notifyBooking(result.id, result.status === "confirmed" ? "confirmed" : "awaiting_transfer");
@@ -515,6 +568,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
       targetPrice = await priceFor(tx, tgt.branchId, target.visitType);
       overbooked = (await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") })).full;
     }
+    if (b.complimentary) targetPrice = 0; // a courtesy visit stays one wherever it is moved
     const diff = targetPrice - b.amountPaid;
 
     if (diff > 0 && actor.isPatient && !clinicClosed && !free) {

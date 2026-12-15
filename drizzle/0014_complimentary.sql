@@ -1,0 +1,1 @@
+ALTER TABLE "bookings" ADD COLUMN "complimentary" boolean DEFAULT false NOT NULL;

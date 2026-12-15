@@ -231,6 +231,8 @@ export const bookings = pgTable("bookings", {
   nationality: text("nationality"), // ISO-3166 alpha-2, online consultations
   passportDocId: uuid("passport_doc_id"),
   overbooked: boolean("overbooked").notNull().default(false),
+  /** a courtesy visit: confirmed at no charge, with no payment recorded, so it never counts as income */
+  complimentary: boolean("complimentary").notNull().default(false),
   /** online: which group of places this booking takes (egyptian | resident | abroad | foreign | urgent) */
   seatCategory: text("seat_category"),
   pendingSeatCategory: text("pending_seat_category"),

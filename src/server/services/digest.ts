@@ -55,13 +55,21 @@ export async function sendMorningDigest(date: string) {
   const discText = disc.length
     ? `\n\nحجوزات بخصم أمس: ${disc.length} — إجمالي الخصم ${disc.reduce((n, d) => n + Number(d.price) - Number(d.amount_paid), 0)} جنيه\n${disc.map((d) => `• ${d.code} — ${d.full_name}: دفع ${d.amount_paid} من ${d.price}${d.by_name ? ` (سجّلها ${d.by_name})` : ""}`).join("\n")}`
     : "";
+  // courtesy visits recorded yesterday: no money, listed so the doctor knows who was let in free and by whom
+  const comps = (await db.execute(sql`select b.code, p.full_name, coalesce(b.internal_notes, '') as note, coalesce(u.name, '') as by_name
+    from audit_log a join bookings b on b.id::text = a.entity_id join patient_profiles p on p.id = b.patient_id left join users u on u.id = a.actor_id
+    where a.action = 'booking.complimentary' and (a.data->>'on')::boolean and b.complimentary
+      and (a.created_at at time zone 'Africa/Cairo')::date = (${date}::date - 1) order by a.created_at`)) as unknown as { code: string; full_name: string; note: string; by_name: string }[];
+  const compText = comps.length
+    ? `\n\nمجاملات سُجّلت أمس (بدون مقابل، غير محسوبة في الإيراد): ${comps.length}\n${comps.map((c) => `• ${c.code} — ${c.full_name}${c.by_name ? ` (سجّلها ${c.by_name})` : ""}${/^مجاملة: /.test(c.note) ? ` — ${c.note.split("\n")[0].slice(8)}` : ""}`).join("\n")}`
+    : "";
   const rets = (await db.execute(sql`select b.code, p.full_name, r.amount, r.method, coalesce(u.name, '') as by_name
     from refunds r join bookings b on b.id = r.booking_id join patient_profiles p on p.id = b.patient_id left join users u on u.id = r.approved_by
     where r.status = 'sent' and (r.sent_at at time zone 'Africa/Cairo')::date = (${date}::date - 1) order by r.sent_at`)) as unknown as { code: string; full_name: string; amount: number; method: string | null; by_name: string }[];
   const retText = rets.length
     ? `\n\nمبالغ أُرجعت للمرضى أمس: ${rets.length} — الإجمالي ${rets.reduce((n, r) => n + Number(r.amount), 0)} جنيه\n${rets.map((r) => `• ${r.code} — ${r.full_name}: ${r.amount} جنيه${r.method ? ` (${r.method})` : ""}${r.by_name ? ` — ${r.by_name}` : ""}`).join("\n")}`
     : "";
-  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}${retText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
+  const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}${compText}${retText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
   for (const o of owners) await sendEmail({ to: o.email, subject: `ملخص اليوم: ${total} مريض`, text });
   return owners.length;
 }

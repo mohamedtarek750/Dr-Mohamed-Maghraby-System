@@ -47,6 +47,19 @@ export default async function Finance({ params, searchParams }: { params: Promis
         <div className="card p-4"><p className="text-sm text-muted">{L(locale, "المسترد", "Refunded")}</p><p className="text-2xl font-bold">{money(r.refunds, locale)}</p></div>
         <div className="card p-4"><p className="text-sm text-muted">{L(locale, "الصافي", "Net")}</p><p className="text-2xl font-bold">{money(r.total - r.refunds, locale)}</p></div>
       </div>
+      {r.courtesy.length > 0 && (
+        <Section title={L(locale, `مجاملات في هذه المدة: ${r.courtesy.length}`, `Courtesy visits in this period: ${r.courtesy.length}`)}>
+          <p className="mb-2 text-sm text-muted">{L(locale, "كشوف بدون مقابل. غير محسوبة في الإجمالي ولا في أي رقم في هذه الصفحة.", "Visits at no charge. Not counted in the total or in any number on this page.")}</p>
+          <ul className="divide-y divide-line text-sm">
+            {r.courtesy.map((c) => (
+              <li key={c.id} className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 py-1.5">
+                <a href={`/${locale}/dashboard/bookings/${c.id}`} className="font-semibold text-crimson underline">{c.patient}</a>
+                <span className="text-muted">{fmtShortDate(c.date, locale)} · {locale === "en" ? c.brEn : c.br}{c.by ? ` · ${L(locale, "سجّلها", "by")} ${c.by}` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Section title={L(locale, "يوميًا", "Daily")}>
         <div className="flex h-40 items-end gap-0.5 overflow-x-auto" role="img" aria-label={L(locale, "رسم الإيرادات اليومية", "Daily revenue chart")}>
           {r.daily.map(([d, x]) => (

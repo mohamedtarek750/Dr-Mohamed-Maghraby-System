@@ -10,7 +10,7 @@ import { getClinic } from "@/server/services/clinic";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
 import { Section, ActionButton } from "@/components/dash/kit";
-import { setNoShowAction } from "@/app/actions/staff";
+import { setNoShowAction, setComplimentaryAction } from "@/app/actions/staff";
 import { NotesEditor, MeetingLinkEditor, OnlineAppointmentEditor, StaffCancel, RefundReturned, StaffReschedule, RecordPayment, ReturnDifference, TransferActions, CallRow, DocViewerButton } from "@/components/dash/booking-actions";
 import { L, money, fileNo } from "@/lib/l";
 import { countryName } from "@/lib/countries";
@@ -80,7 +80,9 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
           <p className="text-sm text-ink-soft">{shownAge(p) != null && `${shownAge(p)} ${L(locale, "سنة", "yrs")}`}</p>
           {has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}{u?.email && ` · ${u.email}`}</p>}
           <p className="mt-2 text-sm">{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {followUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>
-          {has("payments.view") && <p className="mt-1 text-sm">{L(locale, "السعر", "Price")}: <b>{money(b.price, locale)}</b> · {L(locale, "المدفوع", "Paid")}: <b>{money(b.amountPaid, locale)}</b></p>}
+          {b.complimentary
+            ? <p className="mt-1 text-sm"><span className="chip bg-ok-soft text-ok">{L(locale, "مجاملة — بدون مقابل", "Courtesy — no charge")}</span> <span className="text-muted">{L(locale, "لا تُحسب في الإيرادات", "not counted as income")}</span></p>
+            : has("payments.view") && <p className="mt-1 text-sm">{L(locale, "السعر", "Price")}: <b>{money(b.price, locale)}</b> · {L(locale, "المدفوع", "Paid")}: <b>{money(b.amountPaid, locale)}</b></p>}
           {br.isOnline && (b.residenceCountry || b.passportDocId) && (
             <div className="mt-3 rounded-xl bg-paper p-3 text-sm">
               <p>{L(locale, "مقيم في", "Lives in")}: <b>{countryName(b.residenceCountry ?? "EG", locale)}</b> · {L(locale, "الجنسية", "Nationality")}: <b>{countryName(b.nationality ?? "EG", locale)}</b></p>
@@ -103,6 +105,9 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
           {(b.status === "awaiting_transfer" || (b.status === "expired" && b.holdKind === "transfer")) && has("bookings.confirm_transfer") && (
             <div className="mt-3"><TransferActions bookingId={b.id} patientId={p.id} active={holdActive(b)} amount={b.price - b.amountPaid} receipts={has("payments.view_receipts") ? d.receipts.map((r) => r.id) : []} online={b.source === "online"} underReview={!!b.receiptAt} transferRef={b.transferRef} /></div>
           )}
+          {has("bookings.complimentary") && b.amountPaid === 0 && (b.complimentary
+            ? b.status === "confirmed" && b.visitType !== "emergency" && <div className="mt-3"><ActionButton action={setComplimentaryAction.bind(null, b.id, false)} confirmText={L(locale, "إلغاء المجاملة؟ يعود الحجز إلى سعره العادي ويصبح المبلغ مطلوبًا من المريض.", "Remove the courtesy? The booking goes back to its listed price, which the patient then owes.")}>{L(locale, "إلغاء المجاملة (يعود للسعر العادي)", "Remove the courtesy (back to the listed price)")}</ActionButton></div>
+            : ["confirmed", "awaiting_transfer", "pending_payment", "expired"].includes(b.status) && <div className="mt-3"><ActionButton action={setComplimentaryAction.bind(null, b.id, true)} confirmText={L(locale, "تحويل هذا الحجز إلى مجاملة؟ يصبح مؤكدًا بدون مقابل ولا يدخل في الإيرادات.", "Make this booking a courtesy visit? It becomes confirmed at no charge and is not counted as income.")}>{L(locale, "تحويله إلى مجاملة (بدون مقابل)", "Make it a courtesy visit (no charge)")}</ActionButton></div>)}
           {b.status === "confirmed" && cash.extra > 0 && has("payments.record_manual") && (
             <div className="mt-3"><p className="mb-1 text-sm font-semibold">{L(locale, `المريض دفع أكثر من سعر موعده الحالي بـ ${cash.extra} جنيه. سجّل إرجاع الباقي له إن أعطيته إياه.`, `The patient paid ${cash.extra} more than the current price. Record returning it once you hand it back.`)}</p><ReturnDifference bookingId={b.id} extra={cash.extra} /></div>
           )}

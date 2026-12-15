@@ -125,3 +125,25 @@ The "Created by Clinivly" credit shows only on the public pages' footer, not in 
 ### Revenue chart removed (December 2026)
 
 A revenue-over-time chart was built and removed at the owner's request: one rest week a month makes the line misleading.
+
+### Manager job title; who may hand out which job (December 2026)
+
+The booking role is shown as "Manager" (المديرة); its key stays `booking_staff`. It gained "record the result of the
+confirmation call" so a manager can add a confirmation staff member, because nobody may hand out a job holding a
+permission they lack. The staff screen lists only the jobs the signed-in person may hand out (the server refused the
+rest already), a new member has no job preselected, and giving the owner job asks once more.
+
+### Mail from the clinic domain (December 2026)
+
+With `EMAIL_PROVIDER=resend` messages leave from `EMAIL_FROM` on the clinic domain, show `EMAIL_FROM_NAME`, and replies
+go to the clinic mailbox (`EMAIL_REPLY_TO`, else `GMAIL_USER`). If Resend refuses a message or cannot be reached, the
+same message leaves from the clinic mailbox and the outbox keeps the reason, so no patient message is lost in the switch.
+
+### Courtesy visits (December 2026)
+
+A visit the doctor gives at no charge is a confirmed booking with `complimentary = true`, price 0 and no payment row.
+Income is the sum of payments, so a courtesy visit never appears in it; it still takes its place in the period and
+counts as a visit. It is chosen in the payment step of a staff booking (permission `bookings.complimentary`: owner and
+manager), or made from an unpaid booking on its page; it can go back to the listed price. A booking with money on it
+must have the money returned first. The doctor's morning summary lists yesterday's courtesy visits with who recorded
+them, and the revenue page lists the period's courtesy visits under the totals.

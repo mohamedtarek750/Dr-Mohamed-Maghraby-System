@@ -8,6 +8,7 @@ export const PERMISSIONS = [
   ["bookings", "bookings.reschedule_past", "نقل حجز بدأت فترته بالفعل", "Move a booking whose period has already started"],
   ["bookings", "bookings.cancel", "إلغاء حجز", "Cancel a booking"],
   ["bookings", "bookings.overbook", "إضافة حجز يتجاوز سعة الفترة", "Add a booking beyond the period's capacity"],
+  ["bookings", "bookings.complimentary", "تسجيل حجز مجاملة بدون مقابل", "Record a courtesy booking at no charge"],
   ["bookings", "bookings.set_call_status", "تسجيل نتيجة مكالمة التأكيد", "Record the result of the confirmation call"],
   ["bookings", "bookings.edit_notes", "إضافة ملاحظات داخلية على الحجز", "Add internal notes to a booking"],
   ["bookings", "bookings.set_meeting_link", "تحديد رابط زووم للكشف الأونلاين", "Set the Zoom link of an online booking"],
@@ -73,7 +74,7 @@ export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwn
     key: "booking_staff", nameAr: "المديرة", nameEn: "Manager", isOwner: false,
     perms: [
       "bookings.view", "bookings.view_occupancy", "bookings.create_manual", "bookings.confirm_transfer",
-      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link", "bookings.set_call_status",
+      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link", "bookings.set_call_status", "bookings.complimentary",
       "patients.view", "patients.view_contact", "patients.create", "patients.edit", "documents.upload",
       "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view", "schedule.manage", "schedule.manage_exceptions",
       "expenses.manage", "patients.followup", "forms.fill",

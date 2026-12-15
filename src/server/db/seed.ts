@@ -100,7 +100,10 @@ export async function seed() {
       await db.update(schema.roles).set({ nameEn: "Manager" }).where(and(eq(schema.roles.key, "booking_staff"), eq(schema.roles.nameEn, "Booking staff")));
       // the manager can do what the confirmation job does; without it she could not add a confirmation staff member
       const [manager] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
-      if (manager) await db.insert(schema.rolePermissions).values({ roleId: manager.id, permission: "bookings.set_call_status" }).onConflictDoNothing();
+      // and she may record a courtesy visit (no charge); each one is listed for the doctor with her name
+      for (const permission of ["bookings.set_call_status", "bookings.complimentary"]) {
+        if (manager) await db.insert(schema.rolePermissions).values({ roleId: manager.id, permission }).onConflictDoNothing();
+      }
       await db.insert(schema.settings).values({ key: "migration_roles_v10", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }

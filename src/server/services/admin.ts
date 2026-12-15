@@ -422,6 +422,15 @@ export async function financeReport(from: string, to: string) {
     .where(and(eq(schema.payments.status, "succeeded"), gte(schema.payments.processedAt, start), lte(schema.payments.processedAt, end)))
     .orderBy(asc(schema.payments.processedAt));
   const refunds = await db.select().from(schema.refunds).where(and(eq(schema.refunds.status, "sent"), gte(schema.refunds.sentAt, start), lte(schema.refunds.sentAt, end)));
+  // courtesy visits in the period (by the day of the visit): no money, shown beside the income so the numbers explain themselves
+  const courtesy = await db.select({ id: schema.bookings.id, code: schema.bookings.code, date: schema.sessions.date, patient: schema.patientProfiles.fullName, br: schema.branches.nameAr, brEn: schema.branches.nameEn, by: schema.users.name, note: schema.bookings.internalNotes })
+    .from(schema.bookings)
+    .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+    .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
+    .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
+    .leftJoin(schema.users, eq(schema.users.id, schema.bookings.createdBy))
+    .where(and(eq(schema.bookings.complimentary, true), eq(schema.bookings.status, "confirmed"), gte(schema.sessions.date, from), lte(schema.sessions.date, to)))
+    .orderBy(asc(schema.sessions.date));
   const sum = (arr: number[]) => arr.reduce((x, y) => x + y, 0);
   const by = <K extends string>(f: (r: (typeof rows)[number]) => K) => {
     const m = new Map<K, number>(); for (const r of rows) m.set(f(r), (m.get(f(r)) ?? 0) + r.p.amount); return [...m.entries()].sort((a, b) => b[1] - a[1]);
@@ -432,7 +441,7 @@ export async function financeReport(from: string, to: string) {
   return {
     total: sum(rows.map((r) => r.p.amount)), refunds: sum(refunds.map((r) => r.amount)), count: rows.length,
     byMethod: by((r) => r.p.method), byChannel: by((r) => r.p.channel), byBranch: by((r) => `${r.br}|${r.brEn}`), byVisitType: by((r) => r.vt),
-    byStaff: by((r) => (r.p.channel === "manual" ? r.by || "—" : "gateway")), daily: [...daily.entries()], rows, refundRows: refunds,
+    byStaff: by((r) => (r.p.channel === "manual" ? r.by || "—" : "gateway")), daily: [...daily.entries()], rows, refundRows: refunds, courtesy,
   };
 }
 

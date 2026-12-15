@@ -66,7 +66,7 @@ const ManualInput = z.object({
   visitType: z.enum(["regular", "urgent", "emergency"]), isFollowUp: z.boolean().optional(), allowSameDay: z.boolean().optional(),
   patient: z.union([z.object({ id: uuid }), z.object({ fullName: z.string().trim().min(3).max(150), age: z.coerce.number().int().min(0).max(120).nullable(), phone: z.string().max(30) })]),
   payment: z.object({ method: z.enum(["instapay", "vodafone_cash", "cash", "bank_transfer", "other"]), amount: z.coerce.number().int().min(0).optional(), reference: z.string().max(120).optional(), receiptFileId: uuid.nullable().optional() }).nullable(),
-  saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(),
+  saveAs: z.enum(["confirmed", "awaiting_transfer"]), notes: z.string().max(2000).optional(), complimentary: z.boolean().optional(),
   residenceCountry: z.string().regex(/^[A-Z]{2}$/).optional(), nationality: z.string().regex(/^[A-Z]{2}$/).optional(),
 });
 export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
@@ -83,9 +83,13 @@ export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
     if (d.visitType === "emergency" && !em) fail("invalid_input");
     if (d.visitType !== "emergency" && !d.sessionId) fail("invalid_input");
     const sessionId = em ? await B.emergencySession(em.branchId, em.date) : d.sessionId!;
-    const b = await B.createManualBooking(a, { sessionId, emergencyTime: em?.time, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay, residenceCountry: d.residenceCountry, nationality: d.nationality });
+    const b = await B.createManualBooking(a, { sessionId, emergencyTime: em?.time, visitType: d.visitType, patientId, isFollowUp: d.isFollowUp, payment: d.complimentary ? null : d.payment, saveAs: d.saveAs, notes: d.notes, allowSameDay: d.allowSameDay, residenceCountry: d.residenceCountry, nationality: d.nationality, complimentary: d.complimentary });
     return { id: b.id, code: b.code };
   });
+}
+/** A booking nobody paid for becomes a courtesy visit (no charge, never counted as income), or goes back to its listed price. */
+export async function setComplimentaryAction(bookingId: string, on: boolean) {
+  return act(async () => { const a = await staff("bookings.complimentary"); await B.setComplimentary(a, uuid.parse(bookingId), z.boolean().parse(on)); });
 }
 export async function findPatientsAction(q: string) {
   return act(async () => {
