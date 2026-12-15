@@ -92,6 +92,19 @@ export async function seed() {
     }
   }
 
+  // jobs v10 (one time): the booking role is called "the manager"; a name the clinic already changed is kept
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_roles_v10"));
+    if (!mark) {
+      await db.update(schema.roles).set({ nameAr: "المديرة" }).where(and(eq(schema.roles.key, "booking_staff"), eq(schema.roles.nameAr, "موظفة الحجز")));
+      await db.update(schema.roles).set({ nameEn: "Manager" }).where(and(eq(schema.roles.key, "booking_staff"), eq(schema.roles.nameEn, "Booking staff")));
+      // the manager can do what the confirmation job does; without it she could not add a confirmation staff member
+      const [manager] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
+      if (manager) await db.insert(schema.rolePermissions).values({ roleId: manager.id, permission: "bookings.set_call_status" }).onConflictDoNothing();
+      await db.insert(schema.settings).values({ key: "migration_roles_v10", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
+
   await db.insert(schema.visitTypes).values([
     { key: "regular", nameAr: "كشف عادي", nameEn: "Regular visit", sort: 1 },
     { key: "urgent", nameAr: "كشف مستعجل", nameEn: "Urgent visit", sort: 2 },

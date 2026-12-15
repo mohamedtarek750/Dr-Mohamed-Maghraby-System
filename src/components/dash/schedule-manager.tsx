@@ -173,7 +173,7 @@ function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[
     <section className="card space-y-3 p-4 sm:p-5">
       <div>
         <h2 className="text-lg font-bold">{L(locale, "أيام الاستشارة الأونلاين", "Online consultation days")}</h2>
-        <p className="text-sm text-muted">{L(locale, "الاستشارة الأونلاين بدون ساعات ثابتة: المريض يختار اليوم، ثم تحدد موظفة الحجز الساعة بالتنسيق مع الدكتور. فعّل الأيام المتاحة فقط.", "No fixed hours: the patient picks a day, then booking staff set the time with the doctor. Turn on the available days.")}</p>
+        <p className="text-sm text-muted">{L(locale, "الاستشارة الأونلاين بدون ساعات ثابتة: المريض يختار اليوم، ثم يحدد فريق العيادة الساعة بالتنسيق مع الدكتور. فعّل الأيام المتاحة فقط.", "No fixed hours: the patient picks a day, then the clinic team set the time with the doctor. Turn on the available days.")}</p>
       </div>
       {view}
       <div className="grid gap-2 sm:grid-cols-2">

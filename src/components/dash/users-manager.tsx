@@ -10,18 +10,19 @@ type Perm = { area: string; key: string; ar: string; en: string };
 type Role = { id: string; nameAr: string; nameEn: string; isOwner: boolean; isSystem: boolean; perms: string[] };
 type U = { id: string; name: string; email: string; roleId: string | null; active: boolean; totp: boolean; mustChange: boolean; overrides: { permission: string; granted: boolean }[] };
 
-export function UsersManager({ users, roles, perms, areas, canUsers, canRoles }: { users: U[]; roles: Role[]; perms: Perm[]; areas: Record<string, [string, string]>; canUsers: boolean; canRoles: boolean }) {
+export function UsersManager({ users, roles, assignable, perms, areas, canUsers, canRoles }: { users: U[]; roles: Role[]; assignable: string[]; perms: Perm[]; areas: Record<string, [string, string]>; canUsers: boolean; canRoles: boolean }) {
   const locale = useLocale();
   const tabs = [{ key: "staff", label: L(locale, "الموظفون", "Staff") }, ...(canRoles ? [{ key: "roles", label: L(locale, "صلاحيات كل وظيفة", "Role permissions") }] : [])];
   const [tab, setTab] = useState("staff");
   const [open, setOpen] = useState<U | "new" | null>(null);
+  const mayGive = roles.filter((r) => assignable.includes(r.id));
   const roleName = (id: string | null) => { const r = roles.find((x) => x.id === id); return r ? (locale === "en" ? r.nameEn : r.nameAr) : "—"; };
   return (
     <div className="space-y-4">
       {tabs.length > 1 && <Tabs tabs={tabs} active={tab} onChange={setTab} />}
       {tab === "staff" && (
         <section className="space-y-2">
-          {canUsers && <button type="button" className="btn btn-primary w-full sm:w-auto" onClick={() => setOpen("new")}>+ {L(locale, "إضافة موظف جديد", "Add a staff member")}</button>}
+          {canUsers && mayGive.length > 0 && <button type="button" className="btn btn-primary w-full sm:w-auto" onClick={() => setOpen("new")}>+ {L(locale, "إضافة موظف جديد", "Add a staff member")}</button>}
           {users.map((u) => (
             <button key={u.id} type="button" disabled={!canUsers} onClick={() => setOpen(u)} className="card flex w-full items-center gap-3 p-4 text-start hover:border-crimson disabled:hover:border-line">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-blush text-crimson"><UserRound size={20} /></span>
@@ -38,30 +39,42 @@ export function UsersManager({ users, roles, perms, areas, canUsers, canRoles }:
         </section>
       )}
       {tab === "roles" && canRoles && <RolePerms roles={roles} perms={perms} areas={areas} />}
-      {open === "new" && <InviteSheet roles={roles} onClose={() => setOpen(null)} />}
-      {open && open !== "new" && <UserSheet u={open} roles={roles} perms={perms} areas={areas} canRoles={canRoles} onClose={() => setOpen(null)} />}
+      {open === "new" && <InviteSheet roles={mayGive} onClose={() => setOpen(null)} />}
+      {open && open !== "new" && <UserSheet u={open} roles={roles} mayGive={mayGive} perms={perms} areas={areas} canRoles={canRoles} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function RolePicker({ roles, value, onChange }: { roles: Role[]; value: string; onChange: (v: string) => void }) {
+/** Only the jobs the signed-in person may hand out. A job they may not hand out is shown (not selectable) when it is the person's current one. */
+function RolePicker({ roles, value, onChange, fixed }: { roles: Role[]; value: string; onChange: (v: string) => void; fixed?: Role }) {
   const locale = useLocale();
+  const picked = roles.find((r) => r.id === value);
   return (
     <fieldset className="space-y-2">
       <legend className="label mb-1">{L(locale, "الوظيفة", "Role")}</legend>
-      {roles.map((r) => (
+      {fixed && (
+        <p className="rounded-2xl border border-line bg-paper p-3 text-sm"><b>{locale === "en" ? fixed.nameEn : fixed.nameAr}</b><span className="block text-muted">{L(locale, "تغيير هذه الوظيفة من حساب المالك فقط.", "Only the owner can change this role.")}</span></p>
+      )}
+      {!fixed && roles.map((r) => (
         <label key={r.id} className={cn("flex cursor-pointer items-center gap-3 rounded-2xl border p-3", value === r.id ? "border-crimson bg-blush" : "border-line")}>
           <input type="radio" className="h-5 w-5 accent-[#a32035]" checked={value === r.id} onChange={() => onChange(r.id)} />
           <span className="font-semibold">{locale === "en" ? r.nameEn : r.nameAr}</span>
         </label>
       ))}
+      {!fixed && picked?.isOwner && <p className="rounded-xl bg-warn-soft p-3 text-sm text-warn">{L(locale, "تنبيه: هذه الوظيفة تفتح لصاحبها كل شيء: الملفات الطبية، والتقارير المالية، وإدارة الموظفين. لا تمنحها إلا للدكتور أو لمن يقوم مقامه.", "Careful: this role opens everything: medical files, finance and staff management. Give it only to the doctor or someone acting for him.")}</p>}
     </fieldset>
   );
+}
+/** One more question before the owner role is handed out. */
+function sureAboutOwner(locale: string, roles: Role[], roleId: string, was?: string | null) {
+  const r = roles.find((x) => x.id === roleId);
+  if (!r?.isOwner || roleId === was) return true;
+  return confirm(L(locale, "ستمنح هذا الشخص وظيفة المالك بكل الصلاحيات. هل أنت متأكد؟", "You are about to give this person the owner role with every permission. Are you sure?"));
 }
 
 function InviteSheet({ roles, onClose }: { roles: Role[]; onClose: () => void }) {
   const locale = useLocale();
-  const { v, setV, dirty } = useDirty({ name: "", email: "", roleId: roles.find((r) => !r.isOwner)?.id ?? roles[0]?.id ?? "" });
+  const { v, setV, dirty } = useDirty({ name: "", email: "", roleId: roles.length === 1 ? roles[0].id : "" });
   const { save, pending, view } = useSave();
   const [link, setLink] = useState<string | null>(null);
   if (link !== null) return (
@@ -72,7 +85,7 @@ function InviteSheet({ roles, onClose }: { roles: Role[]; onClose: () => void })
   );
   return (
     <Sheet open title={L(locale, "موظف جديد", "New staff member")} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} disabled={!v.name || !v.email} saveLabel={L(locale, "إرسال الدعوة", "Send invitation")} onCancel={onClose} onSave={() => save(() => S.inviteStaffAction(v), (d) => setLink((d as { link: string | null }).link ?? ""), L(locale, "تم إرسال الدعوة", "Invitation sent"))} />}>
+      footer={<SaveBar pending={pending} disabled={!v.name || !v.email || !v.roleId} saveLabel={L(locale, "إرسال الدعوة", "Send invitation")} onCancel={onClose} onSave={() => sureAboutOwner(locale, roles, v.roleId) && save(() => S.inviteStaffAction(v), (d) => setLink((d as { link: string | null }).link ?? ""), L(locale, "تم إرسال الدعوة", "Invitation sent"))} />}>
       <label className="block"><span className="label">{L(locale, "الاسم", "Name")}</span><input className="input mt-1" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></label>
       <label className="block"><span className="label">{L(locale, "البريد الإلكتروني", "Email")}</span><input type="email" className="input mt-1" dir="ltr" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></label>
       <RolePicker roles={roles} value={v.roleId} onChange={(x) => setV({ ...v, roleId: x })} />
@@ -81,7 +94,7 @@ function InviteSheet({ roles, onClose }: { roles: Role[]; onClose: () => void })
   );
 }
 
-function UserSheet({ u, roles, perms, areas, canRoles, onClose }: { u: U; roles: Role[]; perms: Perm[]; areas: Record<string, [string, string]>; canRoles: boolean; onClose: () => void }) {
+function UserSheet({ u, roles, mayGive, perms, areas, canRoles, onClose }: { u: U; roles: Role[]; mayGive: Role[]; perms: Perm[]; areas: Record<string, [string, string]>; canRoles: boolean; onClose: () => void }) {
   const locale = useLocale();
   const { v, setV, dirty } = useDirty({ name: u.name, email: u.email, roleId: u.roleId ?? "" });
   const { save, pending, view } = useSave();
@@ -91,10 +104,10 @@ function UserSheet({ u, roles, perms, areas, canRoles, onClose }: { u: U; roles:
   if (permsOpen) return <OverridesSheet u={u} role={roles.find((r) => r.id === u.roleId)} perms={perms} areas={areas} onClose={() => setPermsOpen(false)} />;
   return (
     <Sheet open title={u.name || u.email} onClose={onClose} dirty={dirty}
-      footer={<SaveBar pending={pending} disabled={!dirty} onCancel={onClose} onSave={() => save(() => S.updateStaffAction(u.id, v), onClose)} />}>
+      footer={<SaveBar pending={pending} disabled={!dirty} onCancel={onClose} onSave={() => sureAboutOwner(locale, roles, v.roleId, u.roleId) && save(() => S.updateStaffAction(u.id, v), onClose)} />}>
       <label className="block"><span className="label">{L(locale, "الاسم", "Name")}</span><input className="input mt-1" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></label>
       <label className="block"><span className="label">{L(locale, "البريد الإلكتروني (يُستخدم لتسجيل الدخول)", "Email (used to sign in)")}</span><input type="email" className="input mt-1" dir="ltr" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></label>
-      <RolePicker roles={roles} value={v.roleId} onChange={(x) => setV({ ...v, roleId: x })} />
+      <RolePicker roles={mayGive} value={v.roleId} onChange={(x) => setV({ ...v, roleId: x })} fixed={mayGive.some((r) => r.id === u.roleId) ? undefined : roles.find((r) => r.id === u.roleId)} />
       {view}
       <div className="space-y-2 border-t border-line pt-4">
         <p className="label">{L(locale, "إجراءات أخرى", "Other actions")}</p>

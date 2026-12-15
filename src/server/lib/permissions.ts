@@ -70,10 +70,10 @@ export const AREA_NAMES: Record<string, [string, string]> = {
 export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwner: boolean; perms: Permission[] }[] = [
   { key: "owner", nameAr: "المالك (الدكتور)", nameEn: "Owner (the doctor)", isOwner: true, perms: ALL_PERMISSIONS },
   {
-    key: "booking_staff", nameAr: "موظفة الحجز", nameEn: "Booking staff", isOwner: false,
+    key: "booking_staff", nameAr: "المديرة", nameEn: "Manager", isOwner: false,
     perms: [
       "bookings.view", "bookings.view_occupancy", "bookings.create_manual", "bookings.confirm_transfer",
-      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link",
+      "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link", "bookings.set_call_status",
       "patients.view", "patients.view_contact", "patients.create", "patients.edit", "documents.upload",
       "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view", "schedule.manage", "schedule.manage_exceptions",
       "expenses.manage", "patients.followup", "forms.fill",

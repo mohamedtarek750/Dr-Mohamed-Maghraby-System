@@ -17,15 +17,18 @@ export default async function Users({ params }: { params: Promise<{ locale: stri
   const meOwner = !!roles.find((r) => r.id === v.user.roleId)?.isOwner;
   // non-owners only see (and can hand out) permissions they hold themselves
   const grantable = PERMISSIONS.filter(([, key]) => meOwner || v.perms.has(key));
+  // the same rule the server enforces: only the owner hands out the owner role, and nobody hands out a role holding more than they do
+  const permsOf = (roleId: string) => rp.filter((x) => x.roleId === roleId).map((x) => x.permission);
+  const assignable = roles.filter((r) => meOwner || (!r.isOwner && permsOf(r.id).every((p) => (v.perms as Set<string>).has(p)))).map((r) => r.id);
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold">{L(locale, "الموظفون والصلاحيات", "Staff and permissions")}</h1>
         <p className="text-sm text-muted">{L(locale, "اضغط على أي موظف لتعديل بياناته أو وظيفته.", "Tap a staff member to edit their details or role.")}</p>
       </div>
-      <UsersManager canUsers={v.perms.has("users.manage")} canRoles={v.perms.has("roles.manage")} areas={AREA_NAMES}
+      <UsersManager assignable={assignable} canUsers={v.perms.has("users.manage")} canRoles={v.perms.has("roles.manage")} areas={AREA_NAMES}
         perms={grantable.map(([area, key, ar, en]) => ({ area, key, ar, en }))}
-        roles={roles.map((r) => ({ id: r.id, nameAr: r.nameAr, nameEn: r.nameEn, isOwner: r.isOwner, isSystem: r.isSystem, perms: rp.filter((x) => x.roleId === r.id).map((x) => x.permission) }))}
+        roles={roles.map((r) => ({ id: r.id, nameAr: r.nameAr, nameEn: r.nameEn, isOwner: r.isOwner, isSystem: r.isSystem, perms: permsOf(r.id) }))}
         users={users.map((u) => ({ id: u.id, name: u.name, email: u.email, roleId: u.roleId, active: u.active, totp: u.totpEnabled, mustChange: u.mustChangePassword,
           overrides: ov.filter((o) => o.userId === u.id).map((o) => ({ permission: o.permission, granted: o.granted })) }))} />
     </div>
