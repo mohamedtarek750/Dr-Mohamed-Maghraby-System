@@ -1,6 +1,16 @@
 import { NextResponse } from "next/server";
 import { isServiceError } from "@/server/lib/errors";
 import { RateLimitError } from "@/server/lib/audit";
+import { ServiceError } from "@/server/lib/errors";
+
+/** Requests that change something: JSON only and from this site (a cross-site form can send neither). */
+export function guardWrite(req: Request) {
+  const type = req.headers.get("content-type") ?? "";
+  if (!type.toLowerCase().startsWith("application/json")) throw new ServiceError("invalid_input", 415);
+  const origin = req.headers.get("origin");
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  if (origin && host && new URL(origin).host !== host) throw new ServiceError("forbidden", 403);
+}
 
 /** Shared JSON wrapper for the versioned REST API used by future native apps. */
 export async function json<T>(fn: () => Promise<T>) {

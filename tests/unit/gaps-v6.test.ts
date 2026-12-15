@@ -124,11 +124,11 @@ describe("online moves by staff follow residence", () => {
     const online = await makeSession("online", 100, [1, 1]);
     const b = await createManualBooking(owner, { sessionId: clinic.id, visitType: "regular", patientId: (await makePatient()).patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
     await expect(rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: online.id, visitType: "regular" })).rejects.toThrow("residence_required");
-    await expect(rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: online.id, visitType: "regular", residenceCountry: "DE", nationality: "DE" })).rejects.toThrow("online_regular_not_for_you");
-    const r = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: online.id, visitType: "urgent", residenceCountry: "DE", nationality: "DE" });
+    // no place of their own group (default groups: one "living in Egypt", one urgent): the urgent place, never cheaper than their own price
+    const r = await rescheduleBooking({ id: owner.id, isPatient: false, perms: owner.perms }, b.id, { sessionId: online.id, visitType: "regular", residenceCountry: "DE", nationality: "DE" });
     expect(r.kind).toBe("moved");
     const after = await booking(b.id);
-    expect([after.price, after.residenceCountry]).toEqual([11000, "DE"]); // within a week: near-date price
+    expect([after.price, after.residenceCountry, after.visitType, after.seatCategory]).toEqual([10000, "DE", "urgent", "urgent"]);
   });
 });
 

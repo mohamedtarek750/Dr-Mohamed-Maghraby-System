@@ -19,5 +19,5 @@ export const env = {
   phoneVerification: () => process.env.PHONE_VERIFICATION_ENABLED === "true",
   /** Codes (password reset, sign-in, invites) appear on screen only on a developer's own machine, or when
    *  SHOW_DEV_CODES=true is set on purpose. Never on any deployed site (production or preview builds). */
-  showCodesOnScreen: () => process.env.SHOW_DEV_CODES === "true" || (process.env.NODE_ENV !== "production" && !process.env.VERCEL_ENV),
+  showCodesOnScreen: () => !process.env.VERCEL_ENV && (process.env.SHOW_DEV_CODES === "true" || process.env.NODE_ENV !== "production"),
 };

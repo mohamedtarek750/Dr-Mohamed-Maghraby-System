@@ -204,6 +204,41 @@ export async function seed() {
       await db.insert(schema.settings).values({ key: "migration_rules_v2", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
+  // rules v9 (one time): the clinic manager runs the whole schedule (fixed schedule, rest weeks, exceptions);
+  // online places become groups with their own prices, taken from the current online prices and period sizes
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_rules_v9"));
+    if (!mark) {
+      const [bs] = await db.select().from(schema.roles).where(eq(schema.roles.key, "booking_staff"));
+      if (bs) for (const p of ["schedule.manage", "schedule.manage_exceptions"]) await db.insert(schema.rolePermissions).values({ roleId: bs.id, permission: p }).onConflictDoNothing();
+      const [seatsRow] = await db.select().from(schema.settings).where(eq(schema.settings.key, "onlineSeats"));
+      if (!seatsRow) {
+        const [op] = await db.select().from(schema.settings).where(eq(schema.settings.key, "onlinePricing"));
+        const pr = { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, ...((op?.value as object) ?? {}) } as Record<string, number>;
+        const [online] = await db.select().from(schema.branches).where(eq(schema.branches.isOnline, true));
+        const [t] = online ? await db.select().from(schema.scheduleTemplates).where(and(eq(schema.scheduleTemplates.branchId, online.id), eq(schema.scheduleTemplates.active, true))).limit(1) : [];
+        await db.insert(schema.settings).values({ key: "onlineSeats", value: {
+          seats: { egyptian: 0, resident: t?.capacityRegular ?? 1, abroad: 0, foreign: 0, urgent: t?.capacityUrgent ?? 1 },
+          prices: { egyptian: pr.egypt, resident: pr.egypt, abroad: pr.egyptianAbroad, foreign: pr.foreignAbroad, urgent: pr.urgentEgypt },
+          releaseHours: 48, releaseTo: { urgent: true, abroad: true, foreign: true },
+        } }).onConflictDoNothing();
+      }
+      await db.insert(schema.settings).values({ key: "migration_rules_v9", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
+  // legal v9 (one time): terms and privacy with where the data is kept, consent to keeping it outside Egypt,
+  // who is responsible for it, and the technology provider's role (wording approved by the owner)
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_legal_v9"));
+    if (!mark) {
+      for (const key of ["legal.terms", "legal.privacy"] as const) {
+        const d = CONTENT_DEFAULTS[key];
+        await db.insert(schema.contentBlocks).values({ key, ar: d.ar, en: d.en })
+          .onConflictDoUpdate({ target: schema.contentBlocks.key, set: { ar: d.ar, en: d.en, version: sql`${schema.contentBlocks.version} + 1`, updatedAt: new Date() } });
+      }
+      await db.insert(schema.settings).values({ key: "migration_legal_v9", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
   // visit forms (one time): booking staff can fill the form with patients who have no account
   {
     const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_visit_forms"));

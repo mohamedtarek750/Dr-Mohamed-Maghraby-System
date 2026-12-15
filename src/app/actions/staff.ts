@@ -110,7 +110,7 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
     const prices = { regular: pr?.price ?? 0, urgent: pu?.offered ? pu.price : null as number | null, emergency: pe?.offered ? pe.price : null };
     const [brow] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
     let paid: number | null = null, needsResidence = false;
-    let places: ((startsAt: Date) => ("regular" | "urgent")[]) | null = null;
+    let offers: Map<string, "regular" | "urgent" | null> | null = null;
     const cc = z.string().regex(/^[A-Z]{2}$/);
     if (bookingId) {
       // moving an existing booking: show the price this patient would really pay (online tiers by residence)
@@ -119,12 +119,14 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
         paid = bk.amountPaid;
         const res = bk.residenceCountry ?? (who ? cc.parse(who.residence) : null), nat = bk.nationality ?? (who ? cc.parse(who.nationality) : null);
         needsResidence = !!brow?.isOnline && !bk.residenceCountry; // a clinic patient moving online: ask where they live
-        prices.regular = await B.onlineOrBranchPrice(db, branchId, "regular", res, nat, date).catch(() => prices.regular);
-        if (prices.urgent != null) prices.urgent = await B.onlineOrBranchPrice(db, branchId, "urgent", res, nat, date).catch(() => null);
         if (brow?.isOnline) {
-          const rules = await getSetting("onlineRules");
-          const tier = B.onlineTier(res, nat);
-          places = (startsAt) => B.onlinePlaces(rules, tier, startsAt); // patients abroad get the Egypt place only near the day
+          // online: the place and price follow the patient's group, period by period
+          const { onlineOffer, ownCategories } = await import("@/server/services/online-seats");
+          const cfg = await getSetting("onlineSeats");
+          const own = ownCategories(res, nat);
+          prices.regular = cfg.prices[own[0]]; prices.urgent = Math.max(cfg.prices.urgent, ...own.map((c) => cfg.prices[c]));
+          offers = new Map();
+          for (const x of list) offers.set(x.id, (await onlineOffer(db, x, res, nat, bk.id))?.visitType ?? null);
         }
       }
     }
@@ -134,10 +136,9 @@ export async function sessionsForDateAction(branchId: string, date: string, incl
       prices, paid, isOnline: !!brow?.isOnline, needsResidence, restDay: resting,
       sessions: list.map((s) => {
         const cap = effectiveCapacity(s, s.takenUrgent, rh);
-        const ok = places ? places(new Date(s.startsAt)) : ["regular", "urgent"];
-        const allowR = ok.includes("regular"), allowU = ok.includes("urgent");
+        const allowR = offers ? offers.get(s.id) === "regular" : true, allowU = offers ? offers.get(s.id) === "urgent" : true;
         return { id: s.id, startTime: s.startTime, endTime: s.endTime, capR: cap.regular, capU: cap.urgent, takenR: occ ? s.takenRegular : null, takenU: occ ? s.takenUrgent : null,
-          freeR: allowR && s.takenRegular < cap.regular, freeU: allowU && s.takenUrgent < cap.urgent };
+          freeR: offers ? allowR : s.takenRegular < cap.regular, freeU: offers ? allowU : s.takenUrgent < cap.urgent };
       }),
     };
   });
@@ -175,7 +176,7 @@ export async function markSeenAction(bookingId: string, seen: boolean) {
   return act(async () => { const a = await staff("visits.mark_seen"); await B.markSeen(a, uuid.parse(bookingId), z.boolean().parse(seen)); });
 }
 export async function setNoShowAction(bookingId: string, noShow: boolean) {
-  return act(async () => { const a = await staff("bookings.reschedule"); await B.setNoShow(a, uuid.parse(bookingId), noShow); });
+  return act(async () => { const a = await staff(["bookings.reschedule", "visits.mark_seen"]); await B.setNoShow(a, uuid.parse(bookingId), noShow); });
 }
 export async function editNotesAction(bookingId: string, notes: string) {
   return act(async () => {
@@ -418,6 +419,13 @@ export async function mergePeriodsAction(input: { branchId: string; date: string
     return SC.mergePeriods(a, v);
   });
 }
+export async function changePeriodForDayAction(input: { branchId: string; date: string; sessionId: string; startTime: string; endTime: string; capacityRegular: number; capacityUrgent: number }) {
+  return act(async () => {
+    const a = await staff("schedule.manage_exceptions");
+    const v = z.object({ branchId: uuid, date: DATE, sessionId: uuid, startTime: HHMM, endTime: HHMM, capacityRegular: z.number().int().min(0).max(500), capacityUrgent: z.number().int().min(0).max(500) }).parse(input);
+    return SC.changePeriodForDay(a, v);
+  });
+}
 export async function capacityOverrideAction(sessionId: string, r: number, u: number) {
   return act(async () => { const a = await staff("schedule.manage"); await A.overrideCapacity(a, uuid.parse(sessionId), { capacityRegular: z.number().int().min(0).parse(r), capacityUrgent: z.number().int().min(0).parse(u) }); });
 }
@@ -426,11 +434,15 @@ export async function removeExceptionAction(id: string) {
 }
 
 /* ---------- clinic settings ---------- */
-export async function saveBranchAction(id: string | null, input: { slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; landmarksAr: string; landmarksEn: string; mapUrl: string | null; isOnline: boolean; active: boolean; sort: number }) {
+export async function setBranchActiveAction(branchId: string, active: boolean) {
+  return act(async () => { const a = await staff(); await A.setBranchActive(a, uuid.parse(branchId), z.boolean().parse(active)); });
+}
+export async function saveBranchAction(id: string | null, input: { slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; landmarksAr: string; landmarksEn: string; mapUrl: string | null; isOnline: boolean; active: boolean; sort: number }, prices?: { regular: number; urgent: number | null }) {
   return act(async () => {
     const a = await staff("branches.manage");
     const d = z.object({ slug: z.string().regex(/^[a-z0-9-]{2,40}$/), nameAr: z.string().min(2).max(120), nameEn: z.string().min(2).max(120), addressAr: z.string().max(300), addressEn: z.string().max(300), landmarksAr: z.string().max(300), landmarksEn: z.string().max(300), mapUrl: z.string().url().nullable().or(z.literal("").transform(() => null)), isOnline: z.boolean(), active: z.boolean(), sort: z.number().int() }).parse(input);
-    return A.saveBranch(a, id ? uuid.parse(id) : null, d);
+    const pr = prices ? z.object({ regular: z.number().int().min(0).max(1_000_000), urgent: z.number().int().min(0).max(1_000_000).nullable() }).parse(prices) : undefined;
+    return A.saveBranch(a, id ? uuid.parse(id) : null, d, pr);
   });
 }
 export async function savePriceAction(branchId: string, visitType: string, price: number, offered: boolean) {
@@ -452,6 +464,25 @@ export async function saveContactAction(v: typeof DEFAULTS.contact) {
 export async function saveTransferAction(v: typeof DEFAULTS.transfer) {
   return act(async () => { const a = await staff("payment_methods.manage"); await A.saveSetting(a, "transfer", z.object({ number: z.string().min(5).max(30), accountName: z.string().min(2).max(100), whatsapp: z.string().regex(/^0\d{10}$/), windowOpen: HHMM, windowClose: HHMM,
     receiptWindowMin: z.number().int().min(5).max(240), reviewAlertMin: z.number().int().min(10).max(2000), maxPendingPerPeriod: z.number().int().min(0).max(50), strikeLimit: z.number().int().min(0).max(20) }).parse(v)); });
+}
+export async function saveClinicRulesAction(v: typeof DEFAULTS.clinicRules) {
+  return act(async () => { const a = await staff(); await A.saveSetting(a, "clinicRules", z.object({ markAttendance: z.boolean(), visitForms: z.boolean() }).parse(v)); });
+}
+export async function saveMonthlyReportAction(v: typeof DEFAULTS.monthlyReport) {
+  return act(async () => { const a = await staff(); await A.saveSetting(a, "monthlyReport", z.object({ enabled: z.boolean() }).parse(v)); });
+}
+export async function saveOnlineSeatsAction(v: typeof DEFAULTS.onlineSeats) {
+  return act(async () => {
+    const a = await staff("prices.manage");
+    const n = z.number().int().min(0).max(100), money = z.number().int().min(0).max(1_000_000);
+    const cats = (t: z.ZodTypeAny) => z.object({ egyptian: t, resident: t, abroad: t, foreign: t, urgent: t });
+    const d = z.object({ seats: cats(n), prices: cats(money), releaseHours: z.number().int().min(0).max(24 * 30),
+      releaseTo: z.object({ urgent: z.boolean(), abroad: z.boolean(), foreign: z.boolean() }) }).parse(v) as typeof DEFAULTS.onlineSeats;
+    if (Object.values(d.seats).reduce((x, y) => x + y, 0) < 1) fail("invalid_input");
+    const before = await getSetting("onlineSeats");
+    await (await import("@/server/services/online-seats")).saveOnlineSeats(d);
+    await audit(a.id, "settings.onlineSeats_changed", "settings", "onlineSeats", { before, after: d });
+  });
 }
 export async function saveOnlinePricingAction(v: typeof DEFAULTS.onlinePricing) {
   return act(async () => {

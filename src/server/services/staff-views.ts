@@ -1,3 +1,4 @@
+import { shownAge } from "@/lib/age";
 import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { db, schema } from "../db";
 import { cairoToUtc, addDays } from "../lib/time";
@@ -64,7 +65,7 @@ export async function patientFile(profileId: string) {
     .innerJoin(schema.branches, eq(schema.branches.id, schema.sessions.branchId))
     .where(eq(schema.bookings.patientId, profileId)).orderBy(desc(schema.sessions.startsAt));
   const ids = bookings.map((x) => x.b.id);
-  const payments = ids.length ? await db.select().from(schema.payments).where(and(inArray(schema.payments.bookingId, ids), eq(schema.payments.status, "succeeded"))) : [];
+  const payments = ids.length ? await db.select().from(schema.payments).where(and(inArray(schema.payments.bookingId, ids), eq(schema.payments.status, "succeeded"))).orderBy(desc(sql`coalesce(${schema.payments.processedAt}, ${schema.payments.createdAt})`)) : [];
   const docs = await db.select({ d: schema.documents, f: { mime: schema.files.mime, size: schema.files.size } }).from(schema.documents)
     .innerJoin(schema.files, eq(schema.files.id, schema.documents.fileId)).where(eq(schema.documents.patientId, profileId)).orderBy(desc(schema.documents.createdAt));
   return { p, account, bookings, payments, docs };
@@ -87,11 +88,12 @@ export async function clinicDay(date: string) {
     .where(and(eq(schema.sessions.date, date), eq(schema.bookings.status, "confirmed"), sql`${schema.sessions.status} <> 'cancelled'`))
     .orderBy(asc(schema.patientProfiles.fullName));
   type P = { id: string; key: string; branchId: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
-  type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean; account: string | null; with: string[] };
+  type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; asks: boolean; progress: number | null; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean; account: string | null; with: string[] };
   const forms = await (await import("./visit-forms")).formStates(rows.map((r) => r.b.id));
+  const follow = await (await import("./bookings")).followUpIds(rows.map((r) => r.b.id));
   const out: P[] = periods.map(({ s, br }) => ({ id: s.id, key: s.id, branchId: br.id, branchAr: br.nameAr, branchEn: br.nameEn, isOnline: br.isOnline, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(), patients: [] }));
   for (const { b, s, br, p } of rows) {
-    const visit: Visit = { id: b.id, code: b.code, patientId: p.id, fileNo: p.fileNo, name: p.fullName, age: p.age, visitType: b.visitType, isFollowUp: b.isFollowUp, time: b.appointmentTime, note: b.internalNotes, seenAt: b.seenAt?.toISOString() ?? null, noShowAt: b.noShowAt?.toISOString() ?? null,
+    const visit: Visit = { id: b.id, code: b.code, patientId: p.id, fileNo: p.fileNo, name: p.fullName, age: shownAge(p), visitType: b.visitType, isFollowUp: follow.has(b.id), asks: !!b.patientQuestions, progress: b.progressRating, time: b.appointmentTime, note: b.internalNotes, seenAt: b.seenAt?.toISOString() ?? null, noShowAt: b.noShowAt?.toISOString() ?? null,
       form: (forms.get(b.id)?.status as "submitted" | "draft" | undefined) ?? null, flagged: !!forms.get(b.id)?.flagged, account: b.accountId, with: [] };
     // an emergency is stored on a holder row: show it inside the period of that branch it falls in (or the first one that day)
     const same = out.filter((x) => x.branchId === s.branchId && x.startTime);

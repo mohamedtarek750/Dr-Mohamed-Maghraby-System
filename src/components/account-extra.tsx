@@ -8,19 +8,23 @@ import { TwoFactorChoice } from "./auth-forms";
 import { createProfileAction, updateProfileAction, uploadPatientDocumentAction } from "@/app/actions/booking";
 import { changePasswordAction, disable2faAction, signOutOthersAction } from "@/app/actions/auth";
 import { updateBasicsAction, requestEmailChangeAction, confirmEmailChangeAction, deleteAccountAction } from "@/app/actions/account";
+import { Sheet } from "./dash/ui";
+import { Link } from "@/i18n/navigation";
+import { ageFrom } from "@/lib/age";
 import { L } from "@/lib/l";
 
-type P = { id: string; fullName: string; age: number | null; phone: string; gender: string | null };
+type P = { id: string; fullName: string; age: number | null; phone: string; gender: string | null; birthDate?: string | null; medications?: string | null };
 
 function ProfileForm({ p, onDone }: { p?: P; onDone: () => void }) {
   const locale = useLocale(); const err = useErr();
-  const [f, setF] = useState({ fullName: p?.fullName ?? "", age: p?.age?.toString() ?? "", phone: p?.phone ?? "", gender: p?.gender ?? "" });
+  const [f, setF] = useState({ fullName: p?.fullName ?? "", age: p?.age?.toString() ?? "", phone: p?.phone ?? "", gender: p?.gender ?? "", birthDate: p?.birthDate ?? "", medications: p?.medications ?? "" });
   const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
+  const auto = ageFrom(f.birthDate);
   return (
-    <form className="card space-y-3 p-4" onSubmit={(ev) => {
+    <form className="space-y-3" onSubmit={(ev) => {
       ev.preventDefault();
       start(async () => {
-        const data = { fullName: f.fullName, age: f.age ? Number(f.age) : null, phone: f.phone, gender: (f.gender || null) as "male" | "female" | null };
+        const data = { fullName: f.fullName, age: auto ?? (f.age ? Number(f.age) : null), phone: f.phone, gender: (f.gender || null) as "male" | "female" | null, birthDate: f.birthDate || null, medications: f.medications.trim() || null };
         const r = p ? await updateProfileAction(p.id, data) : await createProfileAction(data);
         if (r.ok) onDone(); else setE(r.error);
       });
@@ -28,28 +32,45 @@ function ProfileForm({ p, onDone }: { p?: P; onDone: () => void }) {
       {e && <Alert>{err(e)}</Alert>}
       <Field label={L(locale, "الاسم الثلاثي", "Full name (three parts)")}>{(id) => <input id={id} className="input" value={f.fullName} onChange={(x) => setF({ ...f, fullName: x.target.value })} required />}</Field>
       <div className="grid grid-cols-2 gap-3">
-        <Field label={L(locale, "السن", "Age")}>{(id) => <input id={id} type="number" className="input" value={f.age} onChange={(x) => setF({ ...f, age: x.target.value })} />}</Field>
+        <Field label={L(locale, "تاريخ الميلاد", "Date of birth")} hint={auto != null ? L(locale, `السن: ${auto} سنة`, `Age: ${auto}`) : undefined}>
+          {(id) => <input id={id} type="date" className="input" max={new Date().toISOString().slice(0, 10)} value={f.birthDate} onChange={(x) => setF({ ...f, birthDate: x.target.value })} />}
+        </Field>
         <Field label={L(locale, "النوع", "Gender")}>{(id) => <select id={id} className="input" value={f.gender} onChange={(x) => setF({ ...f, gender: x.target.value })}><option value="">—</option><option value="male">{L(locale, "ذكر", "Male")}</option><option value="female">{L(locale, "أنثى", "Female")}</option></select>}</Field>
       </div>
+      {!f.birthDate && <Field label={L(locale, "السن (إن لم تكتب تاريخ الميلاد)", "Age (if no date of birth)")}>{(id) => <input id={id} type="number" min={0} max={120} className="input" value={f.age} onChange={(x) => setF({ ...f, age: x.target.value })} />}</Field>}
       <Field label={L(locale, "الموبايل", "Mobile")}>{(id) => <input id={id} dir="ltr" className="input" value={f.phone} onChange={(x) => setF({ ...f, phone: x.target.value })} required />}</Field>
-      <Submit pending={pending}>{L(locale, "حفظ", "Save")}</Submit>
+      <Field label={L(locale, "الأدوية التي يتناولها الآن", "Medicines taken now")} hint={L(locale, "اسم الدواء والجرعة، كل دواء في سطر. يراها الطبيب فقط.", "Name and dose, one per line. Only the doctor sees this.")}>
+        {(id) => <textarea id={id} className="input" maxLength={1500} value={f.medications} onChange={(x) => setF({ ...f, medications: x.target.value })} />}
+      </Field>
+      <Submit pending={pending} className="w-full">{L(locale, "حفظ", "Save")}</Submit>
     </form>
   );
 }
 
 export function ProfilesEditor({ profiles }: { profiles: P[] }) {
   const locale = useLocale(); const router = useRouter();
-  const [edit, setEdit] = useState<string | "new" | null>(null);
+  const [edit, setEdit] = useState<P | "new" | null>(null);
   const done = () => { setEdit(null); router.refresh(); };
   return (
     <div className="space-y-3">
-      {profiles.map((p) => edit === p.id ? <ProfileForm key={p.id} p={p} onDone={done} /> : (
-        <div key={p.id} className="card flex items-center justify-between p-4">
-          <span><b>{p.fullName}</b><span className="block text-sm text-muted" dir="ltr">{p.phone}{p.age != null && ` · ${p.age}`}</span></span>
-          <button className="btn btn-secondary btn-sm" onClick={() => setEdit(p.id)}>{L(locale, "تعديل", "Edit")}</button>
-        </div>
-      ))}
-      {edit === "new" ? <ProfileForm onDone={done} /> : <button className="btn btn-secondary" onClick={() => setEdit("new")}>+ {L(locale, "إضافة مريض", "Add a patient")}</button>}
+      {profiles.map((p) => {
+        const age = ageFrom(p.birthDate) ?? p.age;
+        return (
+          <div key={p.id} className="card flex items-start justify-between gap-3 p-4">
+            <span className="min-w-0"><b>{p.fullName}</b>
+              <span className="block text-sm text-muted"><span dir="ltr">{p.phone}</span>{age != null && ` · ${L(locale, `${age} سنة`, `${age} years`)}`}</span>
+              {p.medications && <span className="mt-1 block truncate text-xs text-ink-soft">{L(locale, "الأدوية:", "Medicines:")} {p.medications.replace(/\n/g, "، ")}</span>}
+            </span>
+            <button className="btn btn-secondary btn-sm shrink-0" onClick={() => setEdit(p)}>{L(locale, "تعديل", "Edit")}</button>
+          </div>
+        );
+      })}
+      <button className="btn btn-secondary" onClick={() => setEdit("new")}>+ {L(locale, "إضافة مريض", "Add a patient")}</button>
+      {edit && (
+        <Sheet open title={edit === "new" ? L(locale, "إضافة مريض", "Add a patient") : edit.fullName} onClose={() => setEdit(null)}>
+          <ProfileForm p={edit === "new" ? undefined : edit} onDone={done} />
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -85,7 +106,8 @@ export function PasswordChange({ staff }: { staff?: boolean }) {
       <Field label={L(locale, "كلمة المرور الجديدة", "New password")} hint={staff ? L(locale, "10 أحرف على الأقل وتشمل حرفًا ورقمًا ورمزًا.", "At least 10 characters with a letter, a number and a symbol.") : L(locale, "8 أحرف على الأقل.", "At least 8 characters.")}>
         {(id) => <input id={id} type="password" dir="ltr" className="input" autoComplete="new-password" value={f.next} onChange={(x) => setF({ ...f, next: x.target.value })} required />}
       </Field>
-      <Submit pending={pending}>{L(locale, "تغيير كلمة المرور", "Change password")}</Submit>
+      <Submit pending={pending} className="w-full">{L(locale, "تغيير كلمة المرور", "Change password")}</Submit>
+      <p className="text-center text-sm"><Link href={staff ? "/account/forgot?staff=1" : "/account/forgot"} className="font-semibold text-crimson">{L(locale, "نسيت كلمة المرور؟", "Forgot your password?")}</Link></p>
     </form>
   );
 }
@@ -116,55 +138,88 @@ export function SignOutOthers() {
     <button className="btn btn-secondary btn-sm mt-2" disabled={pending} onClick={() => start(async () => { const r = await signOutOthersAction(); if (r.ok) setOk(true); })}>{L(locale, "تسجيل الخروج من الأجهزة الأخرى", "Sign out of other devices")}</button></div>;
 }
 
-function Sec({ t, children }: { t: string; children: React.ReactNode }) {
-  return <section className="card space-y-3 p-5"><h2 className="font-bold">{t}</h2>{children}</section>;
+/** One setting on one line: what it is, its value, and a small button that opens a focused box to change it. */
+export function SettingRow({ label, value, action, title, children }: { label: string; value?: React.ReactNode; action: string; title?: string; children: (close: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex items-center justify-between gap-3 py-3">
+      <div className="min-w-0"><p className="text-sm font-semibold">{label}</p>{value != null && <div className="truncate text-sm text-muted">{value}</div>}</div>
+      <button type="button" className="btn btn-secondary btn-sm shrink-0" onClick={() => setOpen(true)}>{action}</button>
+      {open && <Sheet open title={title ?? label} onClose={() => setOpen(false)}>{children(() => setOpen(false))}</Sheet>}
+    </div>
+  );
+}
+export function SettingGroup({ title, id, children }: { title: string; id?: string; children: React.ReactNode }) {
+  return <section id={id} className="card scroll-mt-20 px-5 py-2"><h2 className="pt-3 font-bold">{title}</h2><div className="divide-y divide-line">{children}</div></section>;
+}
+
+/** Security settings shared by patients and staff: e-mail, password, two-step verification, other devices. */
+export function SecurityRows({ email, totp, emailOtp, staff, canDisable2fa = true }: { email: string; totp: boolean; emailOtp: boolean; staff?: boolean; canDisable2fa?: boolean }) {
+  const locale = useLocale();
+  const on = totp || emailOtp;
+  return (
+    <>
+      <SettingRow label={L(locale, "البريد الإلكتروني", "Email")} value={<span dir="ltr">{email}</span>} action={L(locale, "تغيير", "Change")} title={L(locale, "تغيير البريد الإلكتروني", "Change email")}>
+        {() => <EmailChange current={email} />}
+      </SettingRow>
+      <SettingRow label={L(locale, "كلمة المرور", "Password")} value="••••••••" action={L(locale, "تغيير", "Change")} title={L(locale, "تغيير كلمة المرور", "Change password")}>
+        {() => <PasswordChange staff={staff} />}
+      </SettingRow>
+      <SettingRow label={L(locale, "التحقق بخطوتين", "Two-step verification")} value={on ? L(locale, `مفعّل (${totp ? "تطبيق المصادقة" : "رمز بالبريد"})`, `On (${totp ? "authenticator app" : "email code"})`) : L(locale, "غير مفعّل", "Off")}
+        action={on ? L(locale, "إدارة", "Manage") : L(locale, "تفعيل", "Turn on")}>
+        {() => <TwoFactorSettings totp={totp} emailOtp={emailOtp} canDisable={canDisable2fa} />}
+      </SettingRow>
+      <SettingRow label={L(locale, "الأجهزة الأخرى", "Other devices")} value={L(locale, "الخروج من كل جهاز غير هذا", "Sign out everywhere but here")} action={L(locale, "خروج", "Sign out")}>
+        {() => <SignOutOthers />}
+      </SettingRow>
+    </>
+  );
+}
+
+function BasicsForm({ user, onDone }: { user: { name: string; phone: string; locale: string }; onDone: () => void }) {
+  const locale = useLocale(); const err = useErr(); const router = useRouter();
+  const [b, setB] = useState(user); const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
+  return (
+    <form className="space-y-3" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await updateBasicsAction(b); if (r.ok) { onDone(); router.refresh(); } else setE(r.error); }); }}>
+      {e && <Alert>{err(e)}</Alert>}
+      <Field label={L(locale, "الاسم", "Name")}>{(id) => <input id={id} className="input" value={b.name} onChange={(x) => setB({ ...b, name: x.target.value })} />}</Field>
+      <Field label={L(locale, "رقم الموبايل", "Mobile number")}>{(id) => <input id={id} dir="ltr" className="input" value={b.phone} onChange={(x) => setB({ ...b, phone: x.target.value })} />}</Field>
+      <Field label={L(locale, "لغة الرسائل", "Language of messages")}>{(id) => <select id={id} className="input" value={b.locale} onChange={(x) => setB({ ...b, locale: x.target.value })}><option value="ar">العربية</option><option value="en">English</option></select>}</Field>
+      <Submit pending={pending} className="w-full">{L(locale, "حفظ", "Save")}</Submit>
+    </form>
+  );
+}
+
+function DeleteAccount() {
+  const locale = useLocale(); const err = useErr(); const router = useRouter();
+  const [pw, setPw] = useState(""); const [e, setE] = useState<string | null>(null); const [pending, start] = useTransition();
+  return (
+    <form className="space-y-3" onSubmit={(ev) => { ev.preventDefault(); if (!confirm(L(locale, "سيتم حذف حسابك وبياناتك نهائيًا. هل أنت متأكد؟", "Your account and data will be permanently deleted. Are you sure?"))) return; start(async () => { const r = await deleteAccountAction({ password: pw }); if (r.ok) { router.replace("/"); router.refresh(); } else setE(r.error); }); }}>
+      {e && <Alert>{err(e)}</Alert>}
+      <p className="text-sm text-ink-soft">{L(locale, "حذف الحساب يحذف بياناتك الشخصية والطبية، ونحتفظ فقط بسجلات مالية مجهولة الهوية.", "Deleting your account removes your personal and medical data; only anonymised financial records are kept.")}</p>
+      <Field label={L(locale, "كلمة المرور للتأكيد", "Password to confirm")}>{(id) => <input id={id} type="password" dir="ltr" className="input" value={pw} onChange={(x) => setPw(x.target.value)} required />}</Field>
+      <Submit pending={pending} className="w-full">{L(locale, "حذف حسابي نهائيًا", "Delete my account for good")}</Submit>
+    </form>
+  );
 }
 
 export function AccountSettings({ user }: { user: { email: string; phone: string; name: string; locale: string; totp: boolean; emailOtp: boolean; deletionRequested: boolean } }) {
-  const locale = useLocale(); const err = useErr(); const router = useRouter();
-  const [b, setB] = useState({ name: user.name, phone: user.phone, locale: user.locale });
-  const [msg, setMsg] = useState<{ k: string; e?: string } | null>(null); const [pending, start] = useTransition();
-  const [em, setEm] = useState({ email: "", password: "", code: "", sent: false, dev: null as string | null });
-  const [del, setDel] = useState("");
+  const locale = useLocale();
   return (
     <div className="space-y-4">
-      <Sec t={L(locale, "البيانات الأساسية", "Basics")}>
-        {msg?.k === "basics" && (msg.e ? <Alert>{err(msg.e)}</Alert> : <Alert kind="ok">{L(locale, "تم الحفظ.", "Saved.")}</Alert>)}
-        <form className="space-y-3" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await updateBasicsAction(b); setMsg({ k: "basics", e: r.ok ? undefined : r.error }); }); }}>
-          <Field label={L(locale, "الاسم", "Name")}>{(id) => <input id={id} className="input" value={b.name} onChange={(x) => setB({ ...b, name: x.target.value })} />}</Field>
-          <Field label={L(locale, "رقم الموبايل", "Mobile number")}>{(id) => <input id={id} dir="ltr" className="input" value={b.phone} onChange={(x) => setB({ ...b, phone: x.target.value })} />}</Field>
-          <Field label={L(locale, "اللغة", "Language")}>{(id) => <select id={id} className="input" value={b.locale} onChange={(x) => setB({ ...b, locale: x.target.value })}><option value="ar">العربية</option><option value="en">English</option></select>}</Field>
-          <Submit pending={pending}>{L(locale, "حفظ", "Save")}</Submit>
-        </form>
-      </Sec>
-      <Sec t={L(locale, "البريد الإلكتروني", "Email")}>
-        <p className="text-sm text-muted" dir="ltr">{user.email}</p>
-        {msg?.k === "email" && (msg.e ? <Alert>{err(msg.e)}</Alert> : <Alert kind="ok">{L(locale, "تم تغيير البريد.", "Email changed.")}</Alert>)}
-        {!em.sent ? (
-          <form className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await requestEmailChangeAction(em); if (r.ok) setEm({ ...em, sent: true, dev: r.data!.devCode }); else setMsg({ k: "email", e: r.error }); }); }}>
-            <input type="email" dir="ltr" className="input" placeholder={L(locale, "البريد الجديد", "New email")} value={em.email} onChange={(x) => setEm({ ...em, email: x.target.value })} required />
-            <input type="password" dir="ltr" className="input" placeholder={L(locale, "كلمة المرور", "Password")} value={em.password} onChange={(x) => setEm({ ...em, password: x.target.value })} required />
-            <Submit pending={pending} variant="secondary">{L(locale, "تغيير", "Change")}</Submit>
-          </form>
-        ) : (
-          <form className="space-y-2" onSubmit={(ev) => { ev.preventDefault(); start(async () => { const r = await confirmEmailChangeAction({ code: em.code }); setMsg({ k: "email", e: r.ok ? undefined : r.error }); if (r.ok) router.refresh(); }); }}>
-            <DevCode code={em.dev} />
-            <input className="input font-mono tracking-widest" dir="ltr" placeholder="000000" value={em.code} onChange={(x) => setEm({ ...em, code: x.target.value })} required />
-            <Submit pending={pending}>{L(locale, "تأكيد", "Confirm")}</Submit>
-          </form>
-        )}
-      </Sec>
-      <Sec t={L(locale, "كلمة المرور", "Password")}><PasswordChange /></Sec>
-      <Sec t={L(locale, "التحقق بخطوتين", "Two-step verification")}><TwoFactorSettings totp={user.totp} emailOtp={user.emailOtp} /></Sec>
-      <Sec t={L(locale, "الأجهزة", "Devices")}><SignOutOthers /></Sec>
-      <Sec t={L(locale, "بياناتك", "Your data")}>
-        <a href="/api/v1/me/export" className="btn btn-secondary btn-sm">{L(locale, "تنزيل نسخة من بياناتي", "Download a copy of my data")}</a>
-        <form className="mt-3 space-y-2 border-t border-line pt-3" onSubmit={(ev) => { ev.preventDefault(); if (!confirm(L(locale, "سيتم حذف حسابك وبياناتك نهائيًا. هل أنت متأكد؟", "Your account and data will be permanently deleted. Are you sure?"))) return; start(async () => { const r = await deleteAccountAction({ password: del }); if (r.ok) { router.replace("/"); router.refresh(); } else setMsg({ k: "del", e: r.error }); }); }}>
-          {msg?.k === "del" && msg.e && <Alert>{err(msg.e)}</Alert>}
-          <p className="text-sm text-ink-soft">{L(locale, "حذف الحساب يحذف بياناتك الشخصية والطبية، ونحتفظ فقط بسجلات مالية مجهولة الهوية.", "Deleting your account removes your personal and medical data; only anonymised financial records are kept.")}</p>
-          <div className="flex gap-2"><input type="password" dir="ltr" className="input" placeholder={L(locale, "كلمة المرور", "Password")} value={del} onChange={(x) => setDel(x.target.value)} required /><Submit pending={pending} variant="secondary">{L(locale, "حذف حسابي", "Delete my account")}</Submit></div>
-        </form>
-      </Sec>
+      <SettingGroup title={L(locale, "بياناتي", "My details")}>
+        <SettingRow label={L(locale, "الاسم ورقم الموبايل", "Name and mobile")} value={<>{user.name} · <span dir="ltr">{user.phone || "—"}</span></>} action={L(locale, "تعديل", "Edit")}>
+          {(close) => <BasicsForm user={{ name: user.name, phone: user.phone, locale: user.locale }} onDone={close} />}
+        </SettingRow>
+      </SettingGroup>
+      <SettingGroup title={L(locale, "الدخول والأمان", "Sign-in and security")}>
+        <SecurityRows email={user.email} totp={user.totp} emailOtp={user.emailOtp} />
+      </SettingGroup>
+      <SettingGroup title={L(locale, "بياناتك وملفاتك", "Your data and files")}>
+        <div className="flex items-center justify-between gap-3 py-3"><p className="text-sm font-semibold">{L(locale, "كل ملفاتك في ملف مضغوط واحد", "All your files in one zip")}</p><a href="/api/v1/me/files" className="btn btn-secondary btn-sm">{L(locale, "تنزيل", "Download")}</a></div>
+        <div className="flex items-center justify-between gap-3 py-3"><p className="text-sm font-semibold">{L(locale, "نسخة من بياناتي", "A copy of my data")}</p><a href="/api/v1/me/export" className="btn btn-secondary btn-sm">{L(locale, "تنزيل", "Download")}</a></div>
+        <SettingRow label={L(locale, "حذف الحساب", "Delete account")} action={L(locale, "حذف", "Delete")}>{() => <DeleteAccount />}</SettingRow>
+      </SettingGroup>
     </div>
   );
 }

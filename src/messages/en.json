@@ -46,6 +46,12 @@
     "rights": "All rights reserved"
   },
   "errors": {
+    "not_allowed": "This can't be done for this booking now.",
+    "too_early": "You can rate during the week before the visit or after it.",
+    "owner_only": "Only the owner can change this.",
+    "branch_has_bookings": "Can't turn it off yet: upcoming bookings remain. Move or cancel and refund them first.",
+    "price_required": "Enter the regular visit price for this branch.",
+    "same_time": "The new time is the same as the current one.",
     "generic": "Something went wrong. Please try again.",
     "rate_limited": "Too many attempts. Please wait a little and try again.",
     "bad_credentials": "Incorrect email or password.",

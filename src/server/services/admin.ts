@@ -3,7 +3,7 @@ import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
 import { hashPassword, randomToken, sha256 } from "../lib/crypto";
-import { normalizeEmail } from "../auth/core";
+import { normalizeEmail, permissionsOf } from "../auth/core";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
 import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
@@ -26,6 +26,13 @@ async function guardTargetUser(a: Actor, userId: string, opts: { notSelf?: boole
   if (await isOwner(a.id)) return;
   if (opts.notSelf && userId === a.id) fail("cannot_change_own_permissions", 403);
   if (await isOwner(userId)) fail("forbidden", 403);
+}
+/** Resetting someone's password or 2FA hands their account over: only for people holding nothing the actor lacks. */
+async function guardNotAbove(a: Actor, userId: string) {
+  if (await isOwner(a.id)) return;
+  const [u] = await db.select().from(schema.users).where(eq(schema.users.id, userId));
+  if (!u) fail("not_found", 404);
+  for (const p of await permissionsOf(u!)) if (!a.perms.has(p)) fail("role_above_yours", 403);
 }
 async function guardRoleAssign(a: Actor, roleId: string) {
   if (await isOwner(a.id)) return;
@@ -102,6 +109,8 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
 
 export async function resetStaffPassword(a: Actor, userId: string) {
   need(a, "users.manage");
+  await guardTargetUser(a, userId, { notSelf: true }); // never the Owner
+  await guardNotAbove(a, userId); // never someone holding more than the actor
   const temp = `Tmp-${randomToken(6)}9!`;
   await db.update(schema.users).set({ passwordHash: await hashPassword(temp), mustChangePassword: true, failedLogins: 0, lockedUntil: null }).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff")));
   await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
@@ -110,6 +119,8 @@ export async function resetStaffPassword(a: Actor, userId: string) {
 }
 export async function resetStaff2fa(a: Actor, userId: string) {
   need(a, "users.manage");
+  await guardTargetUser(a, userId);
+  await guardNotAbove(a, userId);
   await db.update(schema.users).set({ totpEnabled: false, totpSecret: null, emailOtp2fa: false, backupCodes: [] }).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff")));
   await audit(a.id, "user.2fa_reset", "user", userId);
 }
@@ -288,11 +299,40 @@ export async function removeException(a: Actor, id: string) {
 export async function notifyScheduleChange(bookingId: string) { await notifyBooking(bookingId, "schedule_changed"); }
 
 /* ---------------- Clinic settings ---------------- */
-export async function saveBranch(a: Actor, id: string | null, input: Omit<typeof schema.branches.$inferInsert, "id" | "createdAt">) {
+/** Upcoming bookings of a branch that still need finishing or refunding (kept places, holds, moves waiting for payment). */
+export async function openBookingsOfBranch(branchId: string) {
+  const [r] = (await db.execute(sql`select count(*)::int as n from bookings b join sessions s on s.id = b.session_id
+    where s.branch_id = ${branchId} and s.ends_at > now()
+      and (b.status = 'confirmed' or (b.status in ('awaiting_transfer', 'pending_payment') and b.hold_expires_at > now()))`)) as unknown as { n: number }[];
+  const [p] = (await db.execute(sql`select count(*)::int as n from bookings b join sessions s on s.id = b.pending_session_id
+    where s.branch_id = ${branchId} and b.pending_hold_expires_at > now()`)) as unknown as { n: number }[];
+  return Number(r?.n ?? 0) + Number(p?.n ?? 0);
+}
+/**
+ * Closing a branch (or switching off online consultations, which is the online branch) is the Owner's decision,
+ * and only once every upcoming booking there was seen, moved, or cancelled and refunded.
+ */
+export async function setBranchActive(a: Actor, branchId: string, active: boolean) {
+  if (!(await isOwner(a.id))) fail("owner_only", 403);
+  if (!active) { const n = await openBookingsOfBranch(branchId); if (n) fail("branch_has_bookings", 409, { count: n }); }
+  await db.update(schema.branches).set({ active }).where(eq(schema.branches.id, branchId));
+  forgetSessionsMemo();
+  await audit(a.id, active ? "branch.opened" : "branch.closed", "branch", branchId, {});
+}
+
+export async function saveBranch(a: Actor, id: string | null, input: Omit<typeof schema.branches.$inferInsert, "id" | "createdAt">, prices?: { regular: number; urgent: number | null }) {
   need(a, "branches.manage");
-  if (id) { await db.update(schema.branches).set(input).where(eq(schema.branches.id, id)); await audit(a.id, "branch.updated", "branch", id, input); return id; }
+  if (id) {
+    const [cur] = await db.select().from(schema.branches).where(eq(schema.branches.id, id));
+    if (!cur) fail("not_found", 404);
+    // opening or closing goes through setBranchActive (Owner only, no open bookings)
+    if (input.active !== undefined && input.active !== cur!.active) await setBranchActive(a, id, !!input.active);
+    await db.update(schema.branches).set({ ...input, active: undefined }).where(eq(schema.branches.id, id)); await audit(a.id, "branch.updated", "branch", id, input); return id;
+  }
+  // a new branch never goes live free of charge: its prices are set with it
+  if (!input.isOnline && (!prices || prices.regular < 1)) fail("price_required");
   const [b] = await db.insert(schema.branches).values(input).returning();
-  await db.insert(schema.branchPrices).values([{ branchId: b.id, visitType: "regular", price: 0 }, { branchId: b.id, visitType: "urgent", price: 0, offered: false }]);
+  await db.insert(schema.branchPrices).values([{ branchId: b.id, visitType: "regular", price: prices?.regular ?? 0 }, { branchId: b.id, visitType: "urgent", price: prices?.urgent ?? 0, offered: !!prices?.urgent }]);
   await audit(a.id, "branch.created", "branch", b.id, input);
   return b.id;
 }
@@ -308,9 +348,12 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   await db.update(schema.paymentMethods).set(input).where(eq(schema.paymentMethods.key, key));
   await audit(a.id, "payment_method.changed", "payment_method", key, input);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", monthlyReport: "roles.manage" };
+/** Settings only the Owner (the doctor) may change, whatever permissions others were given. */
+const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport"];
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {
   need(a, SETTING_PERM[key]);
+  if (OWNER_ONLY.includes(key) && !(await isOwner(a.id))) fail("owner_only", 403);
   const before = await getSetting(key);
   await setSetting(key, value);
   await audit(a.id, `settings.${key}_changed`, "settings", key, { before, after: value });

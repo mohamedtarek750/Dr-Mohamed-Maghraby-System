@@ -5,7 +5,7 @@ import { CalendarPlus, ClipboardList, MapPin, UserPlus } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { requirePatient } from "@/server/web/current";
 import { patientBooking } from "@/server/services/views";
-import { displayStatus, holdActive } from "@/server/services/bookings";
+import { displayStatus, holdActive, isFollowUpVisit } from "@/server/services/bookings";
 import { getClinic } from "@/server/services/clinic";
 import { availableMethods } from "@/server/services/payments";
 import { db, schema } from "@/server/db";
@@ -15,6 +15,7 @@ import { STATUS } from "@/lib/status";
 import { L, money } from "@/lib/l";
 import { DrawnCheck } from "@/components/motion";
 import { Alert } from "@/components/ui/form";
+import { ProgressRate, QuestionsBox } from "@/components/portal";
 import { Countdown, WhatsAppButtons, ReceiptUpload, CancelBooking, PayDifference, PayAgain, FreeChange } from "@/components/account-client";
 
 export default async function BookingPage({ params, searchParams }: { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ new?: string; paid?: string; form?: string }> }) {
@@ -29,6 +30,8 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   const c = await getClinic();
   const en = locale === "en";
   const st = displayStatus(b, s.startsAt);
+  const followUp = b.isFollowUp || (await isFollowUpVisit(b.id));
+  const formsOn = (await (await import("@/server/services/settings")).getSetting("clinicRules")).visitForms;
   const now = new Date();
   const policy = c.policy;
   const closedByClinic = s.status === "cancelled" && b.status === "confirmed";
@@ -88,13 +91,24 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         )}
       </div>
 
+      {["confirmed", "pending_payment", "awaiting_transfer"].includes(b.status) && s.status !== "cancelled" && (
+        <QuestionsBox bookingId={b.id} text={b.patientQuestions} editable={s.endsAt > now} />
+      )}
+      {followUp && b.status === "confirmed" && !b.noShowAt && s.status !== "cancelled" && s.startsAt.getTime() - now.getTime() <= 7 * 86400_000 && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
+          <div><h2 className="font-bold">{L(locale, "كيف حالك مقارنة بالزيارة السابقة؟", "How are you compared with the visit before?")}</h2>
+            <p className="text-sm text-ink-soft">{L(locale, "تقييمك يساعد الطبيب على متابعة العلاج.", "Your rating helps the doctor follow your treatment.")}</p></div>
+          <ProgressRate bookingId={b.id} rating={b.progressRating} note={b.progressNote} />
+        </div>
+      )}
+
       {sp.form === "sent" && <Alert kind="ok">{L(locale, "وصلت استمارتك إلى الطبيب. شكرًا لك.", "Your form reached the doctor. Thank you.")}</Alert>}
-      {(formOpen || vf) && b.status !== "cancelled" && (
+      {formsOn && (formOpen || vf) && b.status !== "cancelled" && (
         <div className={`card flex flex-wrap items-center justify-between gap-3 p-5 ${!vf || vf.status !== "submitted" ? "border-crimson/30 bg-blush/40" : ""}`}>
           <div className="flex items-start gap-3">
             <ClipboardList className="mt-0.5 shrink-0 text-crimson" size={22} />
             <div>
-              <h2 className="font-bold">{b.isFollowUp ? L(locale, "استمارة المتابعة", "Follow-up form") : L(locale, "استمارة البيانات والتاريخ المرضي", "Medical history form")}</h2>
+              <h2 className="font-bold">{followUp ? L(locale, "استمارة المتابعة", "Follow-up form") : L(locale, "استمارة البيانات والتاريخ المرضي", "Medical history form")}</h2>
               <p className="text-sm text-ink-soft">{vf?.status === "submitted"
                 ? L(locale, "تم إرسالها للطبيب. يمكنك تعديلها حتى موعدك.", "Sent to the doctor. You can edit it until your visit.")
                 : vf ? L(locale, "بدأت ملأها ولم تُرسَل بعد. أكملها وأرسلها قبل موعدك.", "Started but not sent yet. Finish and send it before your visit.")

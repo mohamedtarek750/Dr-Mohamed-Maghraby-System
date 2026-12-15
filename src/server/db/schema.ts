@@ -103,6 +103,10 @@ export const patientProfiles = pgTable("patient_profiles", {
   accountId: uuid("account_id").references(() => users.id, { onDelete: "set null" }),
   fullName: text("full_name").notNull(),
   age: integer("age"),
+  /** when known, the age is worked out from it */
+  birthDate: date("birth_date"),
+  /** medicines the patient takes now, kept up to date by the patient */
+  medications: text("medications"),
   phone: text("phone").notNull(),
   gender: text("gender"),
   notes: text("notes"),
@@ -227,6 +231,15 @@ export const bookings = pgTable("bookings", {
   nationality: text("nationality"), // ISO-3166 alpha-2, online consultations
   passportDocId: uuid("passport_doc_id"),
   overbooked: boolean("overbooked").notNull().default(false),
+  /** online: which group of places this booking takes (egyptian | resident | abroad | foreign | urgent) */
+  seatCategory: text("seat_category"),
+  pendingSeatCategory: text("pending_seat_category"),
+  /** the patient's own rating after the visit: how much better they feel than at the visit before (0–10) */
+  progressRating: integer("progress_rating"),
+  progressNote: text("progress_note"),
+  progressAt: ts("progress_at"),
+  /** questions the patient wants to ask the doctor at this visit */
+  patientQuestions: text("patient_questions"),
   // pending reschedule with a price difference
   pendingSessionId: uuid("pending_session_id"),
   pendingVisitType: text("pending_visit_type"),

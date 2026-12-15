@@ -7,8 +7,10 @@ import { db, schema } from "@/server/db";
 import { listBookings } from "@/server/services/staff-views";
 import { displayStatus } from "@/server/services/bookings";
 import { sessionsWithCounts } from "@/server/services/schedule";
+import { getSetting } from "@/server/services/settings";
 import { fmtShortDate, fmtTime12 } from "@/server/lib/time";
 import { whenLabel } from "@/lib/when";
+import { occParts, occLabel } from "@/lib/occupancy";
 import { Occ } from "@/components/dash/kit";
 import { STATUS } from "@/lib/status";
 import { L, money } from "@/lib/l";
@@ -35,8 +37,7 @@ export default async function Period({ params }: { params: Promise<{ locale: str
         <p className="text-lg">{fmtShortDate(s.date, locale)} · {br.isOnline ? L(locale, "أونلاين — مواعيد مرنة", "Online — flexible") : whenLabel(locale, { isOnline: false }, s)}</p>
         {s.status === "cancelled" && <p className="chip bg-err-soft text-err">{L(locale, "هذه الفترة لم تعد قائمة", "This period no longer runs")}</p>}
         {counts && <div className="flex flex-wrap gap-2">
-          <Occ taken={occ ? counts.takenRegular : null} cap={s.capacityRegular} label={L(locale, "عادي", "Regular")} />
-          {s.capacityUrgent > 0 && <Occ taken={occ ? counts.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "مستعجل", "Urgent")} />}
+          {occParts(counts, { isOnline: br.isOnline, releaseHours: (await getSetting("policy")).urgentReleaseHours }).map((x) => <Occ key={x.key} taken={occ ? x.taken : null} cap={x.cap} label={L(locale, ...occLabel(x.key) as [string, string])} />)}
         </div>}
       </div>
       <div className="card divide-y divide-line">
@@ -51,7 +52,9 @@ export default async function Period({ params }: { params: Promise<{ locale: str
               <span className="flex flex-wrap items-center gap-2 text-sm">
                 <span>{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") + (b.appointmentTime ? ` ${fmtTime12(b.appointmentTime, locale)}` : "") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}
                   {br.isOnline && b.appointmentTime && b.visitType !== "emergency" && ` · ${fmtTime12(b.appointmentTime, locale)}`}</span>
-                <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
+                {b.noShowAt ? <span className="chip bg-warn-soft text-warn">{L(locale, "حاجز ولم يحضر", "Booked, did not come")}</span>
+                  : b.seenAt ? <span className="chip bg-ok-soft text-ok">{L(locale, "تم الكشف", "Seen")}</span>
+                  : <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>}
                 {paidCol && <span className="text-muted">{money(b.amountPaid, locale)}</span>}
               </span>
             </Link>

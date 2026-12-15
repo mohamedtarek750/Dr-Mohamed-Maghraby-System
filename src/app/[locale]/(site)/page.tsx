@@ -10,7 +10,6 @@ import { EmergencyNote } from "@/components/emergency-note";
 import { JsonLd, pageMeta } from "@/lib/seo";
 import { clinicJsonLd } from "@/lib/jsonld";
 import { L } from "@/lib/l";
-import { fmtDate } from "@/server/lib/time";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -68,7 +67,6 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
               `للحجز: اضغط «احجز الآن» واختر العيادة واليوم ثم أكمل الحجز وادفع أونلاين أو بتحويل إنستاباي أو فودافون كاش. للاستفسار: ${c.contact.numbers.join("، ")} (واتساب)، يوميًا من ${c.contact.open} إلى ${c.contact.close}.`,
               `To book: tap “Book now”, choose the clinic, day and period, then pay online or by InstaPay or Vodafone Cash transfer. Enquiries: ${c.contact.numbers.join(", ")} (WhatsApp), every day ${c.contact.open}–${c.contact.close}.`)}</p>
           </div>
-          <p className="mt-2 text-xs text-muted">{L(locale, "آخر تحديث", "Last updated")}: {fmtDate(new Date(), locale)}</p>
         </Reveal>
       </section>
 

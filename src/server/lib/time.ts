@@ -80,3 +80,8 @@ export function fmtTime12(t: string, locale: string) {
 export function fmtMoney(n: number, locale: string) {
   return `${n.toLocaleString("en-US")} ${locale === "ar" ? "جنيه" : "EGP"}`;
 }
+/** Day, month and year without the weekday, e.g. for small summary boxes. */
+export function fmtDayMonthYear(d: string | Date, locale: string) {
+  const date = typeof d === "string" ? new Date(d + "T12:00:00Z") : d;
+  return new Intl.DateTimeFormat(loc(locale), { timeZone: TZ, day: "numeric", month: "short", year: "numeric" }).format(date);
+}

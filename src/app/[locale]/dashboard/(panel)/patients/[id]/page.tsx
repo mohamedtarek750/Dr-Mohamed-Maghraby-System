@@ -1,3 +1,4 @@
+import { shownAge } from "@/lib/age";
 import { whenLabel } from "@/lib/when";
 import { notFound } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
@@ -20,6 +21,25 @@ import { formsOfPatient } from "@/server/services/visit-forms";
 import { VisitFormAnswers } from "@/components/visit-form-answers";
 import type { FormKind } from "@/lib/visit-forms";
 
+/** The newest few items, and the rest behind «عرض الباقي». */
+function Clip({ items, show, locale, className = "space-y-2 text-sm" }: { items: React.ReactNode[]; show: number; locale: string; className?: string }) {
+  if (!items.length) return <p className="text-sm text-muted">—</p>;
+  return (
+    <>
+      <ul className={className}>{items.slice(0, show)}</ul>
+      {items.length > show && (
+        <details className="group mt-2">
+          <summary className="cursor-pointer list-none text-sm font-semibold text-crimson">
+            <span className="group-open:hidden">{L(locale, `عرض الباقي (${items.length - show})`, `Show the rest (${items.length - show})`)}</span>
+            <span className="hidden group-open:inline">{L(locale, "إخفاء", "Hide")}</span>
+          </summary>
+          <ul className={`${className} mt-2`}>{items.slice(show)}</ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 const TYPES: Record<string, [string, string]> = { prescription: ["روشتة", "Prescription"], lab: ["تحليل", "Lab result"], scan: ["أشعة", "Scan"], other: ["أخرى", "Other"], passport: ["جواز السفر", "Passport"], receipt: ["إيصال", "Receipt"] };
 
 export default async function PatientPage({ params }: { params: Promise<{ locale: string; id: string }> }) {
@@ -39,7 +59,7 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold">{f.p.fullName} <span className="font-mono text-base font-semibold text-muted" dir="ltr">{fileNo(f.p.fileNo)}</span></h1>
-        <p className="text-ink-soft">{f.p.age != null && `${f.p.age} ${L(locale, "سنة", "yrs")}`}{has("patients.view_contact") && <> · <span dir="ltr">{f.p.phone}</span>{f.account && ` · ${f.account.email}`}</>}</p>
+        <p className="text-ink-soft">{shownAge(f.p) != null && `${shownAge(f.p)} ${L(locale, "سنة", "yrs")}`}{has("patients.view_contact") && <> · <span dir="ltr">{f.p.phone}</span>{f.account && ` · ${f.account.email}`}</>}</p>
         {f.account?.blocked && <p className="chip mt-2 bg-err-soft text-err">{L(locale, "محظور من الحجز الأونلاين", "Blocked from online booking")}</p>}
       </div>
 
@@ -49,31 +69,30 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
         const n = (t: string) => done.filter(({ b }) => b.visitType === t).length;
         const online = done.filter(({ br }) => br.isOnline);
         const nat = f.bookings.find(({ b }) => b.nationality)?.b.nationality;
-        const hasPassport = f.docs.some(({ d }) => d.docType === "passport");
+        const passport = f.docs.find(({ d }) => d.docType === "passport")?.d ?? (f.bookings.find(({ b }) => b.passportDocId)?.b.passportDocId ? { id: f.bookings.find(({ b }) => b.passportDocId)!.b.passportDocId! } : null);
+        const canSeePassport = has("documents.view") || has("payments.view_receipts");
         return (
           <Section title={L(locale, "ملخص الملف", "File summary")}>
             <ul className="space-y-1 text-sm">
-              <li>{L(locale, "الجنسية:", "Nationality:")} <b>{nat ? countryName(nat, locale) : "—"}</b>{hasPassport && <span className="chip ms-2 bg-ok-soft text-ok">{L(locale, "الجواز مرفوع", "Passport on file")}</span>}</li>
+              <li>{L(locale, "الجنسية:", "Nationality:")} <b>{nat ? countryName(nat, locale) : "—"}</b>{passport && (canSeePassport ? <span className="ms-2 inline-block"><DocViewerButton documentId={passport.id} label={L(locale, "عرض الجواز", "View passport")} /></span> : <span className="chip ms-2 bg-ok-soft text-ok">{L(locale, "الجواز مرفوع", "Passport on file")}</span>)}</li>
               <li>{L(locale, "الزيارات التي حضرها:", "Visits attended:")} <b>{done.length}</b> — {L(locale, `${n("regular")} عادي، ${n("urgent")} مستعجل، ${n("emergency")} طوارئ`, `${n("regular")} regular, ${n("urgent")} urgent, ${n("emergency")} emergency`)}{online.length > 0 && L(locale, `، منها ${online.length} أونلاين`, `, ${online.length} online`)}</li>
+              {has("forms.view") && f.p.medications && <li>{L(locale, "أدويته الحالية:", "Current medicines:")} <span className="whitespace-pre-wrap text-ink-soft">{f.p.medications}</span></li>}
               {online.map(({ b, s }) => <li key={b.id} className="text-ink-soft">• {L(locale, "أونلاين", "Online")} {fmtDate(s.date, locale)} · {b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : L(locale, "عادي", "Regular")} · {L(locale, "من", "from")} <b>{b.residenceCountry ? countryName(b.residenceCountry, locale) : "—"}</b></li>)}
             </ul>
           </Section>
         );
       })()}
 
-      <Section title={L(locale, "كل المواعيد", "All appointments")}>
-        <ul className="divide-y divide-line text-sm">
-          {f.bookings.map(({ b, s, br }) => {
-            const st = displayStatus(b, s.startsAt);
-            return (
-              <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <span><Link href={`/dashboard/bookings/${b.id}`} className="font-semibold text-crimson">{fmtDate(s.date, locale)}</Link> · {whenLabel(locale, br, s, b)} · {locale === "en" ? br.nameEn : br.nameAr} · {b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</span>
-                <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
-              </li>
-            );
-          })}
-          {!f.bookings.length && <li className="py-2 text-muted">—</li>}
-        </ul>
+      <Section title={L(locale, "المواعيد", "Appointments")}>
+        <Clip locale={locale} show={2} className="divide-y divide-line text-sm" items={f.bookings.map(({ b, s, br }) => {
+          const st = displayStatus(b, s.startsAt);
+          return (
+            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span><Link href={`/dashboard/bookings/${b.id}`} className="font-semibold text-crimson">{fmtDate(s.date, locale)}</Link> · {whenLabel(locale, br, s, b)} · {locale === "en" ? br.nameEn : br.nameAr} · {b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "مستعجل", "Urgent") : L(locale, "عادي", "Regular")}</span>
+              <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
+            </li>
+          );
+        })} />
       </Section>
 
       {has("forms.view") && (
@@ -94,28 +113,33 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
           </Section>
       )}
 
-      {has("documents.view") ? (
-        <Section title={L(locale, "الروشتات والملفات", "Prescriptions and documents")}>
-          <ul className="space-y-2 text-sm">
-            {docs.map(({ d, f: file }) => (
-              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2">
-                <span><b>{TYPES[d.docType]?.[locale === "en" ? 1 : 0]}</b>{d.title && ` — ${d.title}`} <span className="text-xs text-muted">· {fmtDateTime(d.createdAt, locale)} · {file.mime === "application/pdf" ? "PDF" : L(locale, "صورة", "image")}</span></span>
-                <span className="flex gap-2">
-                  <DocViewerButton documentId={d.id} label={L(locale, "فتح", "Open")} />
-                  {has("documents.delete") && <ActionButton action={deleteDocumentAction.bind(null, d.id)} confirmText={L(locale, "حذف الملف نهائيًا؟", "Delete this file permanently?")}>{L(locale, "حذف", "Delete")}</ActionButton>}
-                </span>
-              </li>
-            ))}
-            {!docs.length && <li className="text-muted">{L(locale, "لا توجد ملفات.", "No documents.")}</li>}
-          </ul>
-        </Section>
-      ) : <Section title={L(locale, "الملفات", "Documents")}><p className="text-sm text-muted">{L(locale, `يوجد ${f.docs.length} ملف. فتح الملفات الطبية متاح للطبيب فقط.`, `${f.docs.length} file(s). Opening medical documents is for the doctor only.`)}</p></Section>}
+      {has("documents.view") ? (() => {
+        const row = ({ d, f: file }: (typeof docs)[number]) => (
+          <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2">
+            <span><b>{TYPES[d.docType]?.[locale === "en" ? 1 : 0]}</b>{d.title && ` — ${d.title}`} <span className="text-xs text-muted">· {fmtDateTime(d.createdAt, locale)} · {file.mime === "application/pdf" ? "PDF" : L(locale, "صورة", "image")}</span></span>
+            <span className="flex gap-2">
+              <DocViewerButton documentId={d.id} label={L(locale, "فتح", "Open")} />
+              {has("documents.delete") && <ActionButton action={deleteDocumentAction.bind(null, d.id)} confirmText={L(locale, "حذف الملف نهائيًا؟", "Delete this file permanently?")}>{L(locale, "حذف", "Delete")}</ActionButton>}
+            </span>
+          </li>
+        );
+        const rx = docs.filter(({ d }) => d.docType === "prescription");
+        const results = docs.filter(({ d }) => ["lab", "scan", "other"].includes(d.docType));
+        const receipts = docs.filter(({ d }) => d.docType === "receipt");
+        return (
+          <>
+            <Section title={L(locale, "الروشتات", "Prescriptions")}><Clip locale={locale} show={1} items={rx.map(row)} /></Section>
+            <Section title={L(locale, "التحاليل والأشعة والنتائج", "Tests, scans and results")}><Clip locale={locale} show={3} items={results.map(row)} /></Section>
+            {receipts.length > 0 && <Section title={L(locale, "إيصالات التحويل", "Transfer receipts")}><Clip locale={locale} show={1} items={receipts.map(row)} /></Section>}
+          </>
+        );
+      })() : <Section title={L(locale, "الملفات", "Documents")}><p className="text-sm text-muted">{L(locale, `يوجد ${f.docs.length} ملف. فتح الملفات الطبية متاح للطبيب فقط.`, `${f.docs.length} file(s). Opening medical documents is for the doctor only.`)}</p></Section>}
 
       {has("documents.upload") && <Section title={L(locale, "رفع ملف", "Upload a file")}><StaffDocUpload patientId={f.p.id} /></Section>}
 
       {has("payments.view") && (
         <Section title={L(locale, "المدفوعات", "Payments")}>
-          <ul className="space-y-1 text-sm">{f.payments.map((p) => <li key={p.id}>{fmtDateTime(p.processedAt ?? p.createdAt, locale)} · {methodName(p.method, locale)} · <b>{money(p.amount, locale)}</b></li>)}{!f.payments.length && <li className="text-muted">—</li>}</ul>
+          <Clip locale={locale} show={5} className="space-y-1 text-sm" items={f.payments.map((p) => <li key={p.id}>{fmtDateTime(p.processedAt ?? p.createdAt, locale)} · {methodName(p.method, locale)} · <b>{money(p.amount, locale)}</b></li>)} />
         </Section>
       )}
 

@@ -1,10 +1,11 @@
+import { shownAge } from "@/lib/age";
 import { whenLabel } from "@/lib/when";
 import { notFound } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { bookingDetail } from "@/server/services/views";
-import { displayStatus, holdActive, noShowCount, bookingMoney } from "@/server/services/bookings";
+import { displayStatus, holdActive, noShowCount, bookingMoney, isFollowUpVisit } from "@/server/services/bookings";
 import { getClinic } from "@/server/services/clinic";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
@@ -34,6 +35,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
   const started = s.startsAt <= new Date();
   const misses = await noShowCount(db, p.id);
   const cash = await bookingMoney(b);
+  const followUp = b.isFollowUp || (await isFollowUpVisit(b.id));
+  const formsOn = (await (await import("@/server/services/settings")).getSetting("clinicRules")).visitForms;
   const dayClosed = s.status === "cancelled"; // the clinic closed that day: it can still be cancelled and refunded
   const [vf] = await db.select().from(schema.visitForms).where(eq(schema.visitForms.bookingId, b.id));
   if (vf && has("forms.view")) await audit(v.user.id, "visit_form.opened", "booking", b.id, { patientId: p.id });
@@ -48,8 +51,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
         <span className={`chip ${STATUS[st]?.[2]}`}>{STATUS[st]?.[locale === "en" ? 1 : 0]}</span>
       </div>
 
-      {b.status !== "cancelled" && b.status !== "expired" && (vf || has("forms.fill")) && (
-        <Section title={b.isFollowUp ? L(locale, "استمارة المتابعة", "Follow-up form") : L(locale, "استمارة البيانات والتاريخ المرضي", "Medical history form")}>
+      {(formsOn || vf) && b.status !== "cancelled" && b.status !== "expired" && (vf || has("forms.fill")) && (
+        <Section title={followUp ? L(locale, "استمارة المتابعة", "Follow-up form") : L(locale, "استمارة البيانات والتاريخ المرضي", "Medical history form")}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className={`chip ${vf?.status === "submitted" ? "bg-ok-soft text-ok" : vf ? "bg-warn-soft text-warn" : "bg-paper text-muted"}`}>
               {vf?.status === "submitted" ? (vf.byStaff ? L(locale, "مُلئت في العيادة", "Filled at the clinic") : L(locale, "أرسلها المريض", "Sent by the patient")) : vf ? L(locale, "بدأها المريض ولم يُرسلها", "Started, not sent") : L(locale, "لم تُملأ بعد", "Not filled yet")}
@@ -60,13 +63,23 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
         </Section>
       )}
 
+      {has("forms.view") && (b.patientQuestions || b.progressRating != null || p.medications) && (
+        <Section title={L(locale, "من المريض للطبيب", "From the patient to the doctor")}>
+          <div className="space-y-3 text-sm">
+            {b.progressRating != null && <p><span className="text-muted">{L(locale, "تحسّنه مقارنة بالزيارة السابقة:", "Better than at the visit before:")}</span> <b>{b.progressRating < 0 ? L(locale, "يشعر أنه أسوأ", "feels worse") : `${b.progressRating * 10}%`}</b>{b.progressNote && <span className="block whitespace-pre-wrap text-ink-soft">{b.progressNote}</span>}</p>}
+            {b.patientQuestions && <div><p className="text-muted">{L(locale, "أسئلته:", "Questions:")}</p><p className="whitespace-pre-wrap rounded-xl bg-paper p-3">{b.patientQuestions}</p></div>}
+            {p.medications && <div><p className="text-muted">{L(locale, "أدويته الحالية:", "Current medicines:")}</p><p className="whitespace-pre-wrap rounded-xl bg-paper p-3">{p.medications}</p></div>}
+          </div>
+        </Section>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title={L(locale, "المريض", "Patient")}>
           <p className="font-semibold">{has("patients.view") ? <Link href={`/dashboard/patients/${p.id}`} className="text-crimson underline">{p.fullName}</Link> : p.fullName} <span className="font-mono text-xs text-muted" dir="ltr">{fileNo(p.fileNo)}</span></p>
           {misses > 0 && <p className="chip my-1 bg-err-soft text-err">{L(locale, `غاب ${misses} ${misses === 1 ? "مرة" : "مرات"} عن مواعيده`, `Missed ${misses} appointment(s)`)}</p>}
-          <p className="text-sm text-ink-soft">{p.age != null && `${p.age} ${L(locale, "سنة", "yrs")}`}</p>
+          <p className="text-sm text-ink-soft">{shownAge(p) != null && `${shownAge(p)} ${L(locale, "سنة", "yrs")}`}</p>
           {has("patients.view_contact") && <p className="text-sm" dir="ltr">{p.phone}{u?.email && ` · ${u.email}`}</p>}
-          <p className="mt-2 text-sm">{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {b.isFollowUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>
+          <p className="mt-2 text-sm">{b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit")} · {followUp ? L(locale, "متابعة", "Follow-up") : L(locale, "كشف أول", "First visit")} · {b.source === "staff" ? L(locale, "حجز عن طريق موظف", "booked by staff") : L(locale, "حجز أونلاين", "online booking")}{b.overbooked && ` · ${L(locale, "فوق السعة", "overbooked")}`}</p>
           {has("payments.view") && <p className="mt-1 text-sm">{L(locale, "السعر", "Price")}: <b>{money(b.price, locale)}</b> · {L(locale, "المدفوع", "Paid")}: <b>{money(b.amountPaid, locale)}</b></p>}
           {br.isOnline && (b.residenceCountry || b.passportDocId) && (
             <div className="mt-3 rounded-xl bg-paper p-3 text-sm">

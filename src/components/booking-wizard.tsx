@@ -22,7 +22,7 @@ export type WizardPolicy = { rescheduleCutoffHours: number; maxReschedules: numb
 import { UNAVAILABLE, dayLook, periodLook } from "@/lib/availability-look";
 type Period = { id: string; startTime: string; endTime: string; startsAt: string; state: "available" | "urgent_only" | "full" | "closed" };
 type Days = Record<string, { state: "available" | "full" | "none"; periods: Period[] }>;
-type Profile = { id: string; fullName: string; age: number | null; phone: string };
+type Profile = { id: string; fullName: string; age: number | null; phone: string; visited?: boolean };
 type Method = { key: string; nameAr: string; nameEn: string; channel: string; instant: boolean; group: string; instructionsAr: string | null; instructionsEn: string | null };
 
 const STEPS = ["branch", "date", "period", "patient", "residence", "review", "payment"] as const;
@@ -370,6 +370,7 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
     if (others.length && !patientId) setPatientId(others[0].id);
     if (account?.signedIn && !others.length) setAdding(true); // nobody else on the account yet: add the second person
   }, [profiles, patientId, setPatientId, account, skip]);
+  useEffect(() => { if (profiles.find((p) => p.id === patientId)?.visited) setFollowUp(true); }, [profiles, patientId, setFollowUp]);
 
   if (!account) return <p className="text-muted">{L(locale, "جارٍ التحميل…", "Loading…")}</p>;
   if (account.staff) return (
@@ -446,7 +447,9 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
       )}
       {patientId && !adding && (
         <>
-          <fieldset>
+          {profiles.find((p) => p.id === patientId)?.visited ? (
+            <p className="card p-3 text-sm">{L(locale, "هذه زيارة متابعة، لأن لك زيارة سابقة في العيادة.", "This is a follow-up visit: you have visited the clinic before.")}</p>
+          ) : <fieldset>
             <legend className="label mb-2">{L(locale, "كشف أول أم متابعة؟", "First visit or follow-up?")}</legend>
             <div className="grid grid-cols-2 gap-2">
               {[false, true].map((v) => (
@@ -456,7 +459,7 @@ function PatientStep({ account, refresh, patientId, setPatientId, followUp, setF
                 </label>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
           {followUp && (
             <div className="card space-y-2 p-4">
               <p className="label">{L(locale, "رفع الروشتة أو التحاليل السابقة", "Upload the previous prescription or test results")} <span className="font-normal text-muted">({L(locale, "اختياري", "optional")})</span></p>

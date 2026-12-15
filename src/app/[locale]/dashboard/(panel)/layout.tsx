@@ -1,3 +1,4 @@
+import { THEME_INIT, ThemeScope } from "@/components/theme";
 import { setRequestLocale } from "next-intl/server";
 import { requireStaff } from "@/server/web/current";
 import { DashNav } from "@/components/dash/nav";
@@ -43,6 +44,8 @@ export default async function PanelLayout({ children, params }: { children: Reac
   const visible = items.filter((i) => !i.perm || i.perm.some((p) => v.perms.has(p)));
   return (
     <div className="min-h-dvh bg-paper">
+      <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+      <ThemeScope />
       <ToastHost><DashNav groups={groups} items={visible} name={v.user.name || v.user.email} banner={isTestMode() ? <TestBanner locale={locale} /> : undefined}>{children}</DashNav></ToastHost>
     </div>
   );

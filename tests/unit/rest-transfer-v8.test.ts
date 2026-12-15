@@ -147,7 +147,7 @@ describe("rest weeks close everything; patients only ever see «unavailable»", 
     await expect(rescheduleBooking(actorOf(owner), b.id, { sessionId: s.id, visitType: "regular" })).rejects.toThrow("rest_week");
     await expect(rescheduleBooking({ id: p.user.id, isPatient: true, perms: new Set() }, b.id, { sessionId: s.id, visitType: "regular" })).rejects.toThrow("period_full");
     // the only way in: a one-off period added by someone allowed to manage exceptions
-    await expect(addExtraPeriod(yara, { branchId: s.branchId, date: R, startTime: "16:00", endTime: "18:00", capacityRegular: 3, capacityUrgent: 0 })).rejects.toThrow();
+    await expect(addExtraPeriod(await staffActor("confirmation_staff"), { branchId: s.branchId, date: R, startTime: "16:00", endTime: "18:00", capacityRegular: 3, capacityUrgent: 0 })).rejects.toThrow();
     await addExtraPeriod(owner, { branchId: s.branchId, date: R, startTime: "16:00", endTime: "18:00", capacityRegular: 3, capacityUrgent: 0 });
     const [extra] = await db.select().from(schema.sessions).where(and(eq(schema.sessions.branchId, s.branchId), eq(schema.sessions.date, R), eq(schema.sessions.startTime, "16:00")));
     const ok = await createManualBooking(yara, { sessionId: extra.id, visitType: "regular", patientId: (await makePatient()).patient.id, payment: { method: "cash" }, saveAs: "confirmed" });
@@ -179,12 +179,11 @@ describe("rest weeks close everything; patients only ever see «unavailable»", 
     expect((await mustInformList()).some((n) => n.bookingId === b.id && n.kind === "moved")).toBe(true);
   });
 
-  it("the Owner moves or skips a single rest week and closes separate dates without changing the cycle", async () => {
+  it("the Owner or the clinic manager moves or skips a single rest week and closes separate dates without changing the cycle", async () => {
     const owner = await staffActor("owner");
-    const yara = await staffActor("booking_staff");
     await saveRestCycle(owner, { enabled: true, workingWeeks: 3, restWeeks: 1, anchor: restSat() });
     const w1 = restSat(), w2 = addDays(restSat(), 28);
-    await expect(moveRestWeek(yara, w1, addDays(w1, 7))).rejects.toThrow();
+    await expect(moveRestWeek(await staffActor("confirmation_staff"), w1, addDays(w1, 7))).rejects.toThrow();
     await expect(moveRestWeek(owner, addDays(w1, 7), addDays(w1, 14))).rejects.toThrow("not_rest_week");
     await moveRestWeek(owner, w1, addDays(w1, 7));
     await skipRestWeek(owner, w2);

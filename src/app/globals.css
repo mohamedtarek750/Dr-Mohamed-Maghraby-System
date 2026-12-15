@@ -70,3 +70,30 @@ input[type="date"].input, input[type="time"].input { -webkit-appearance: none; a
 
 /* pages with their own bottom action bar (the visit form) hide the floating WhatsApp button */
 body:has([data-hide-fab]) .wa-fab { display: none; }
+
+/* Dark mode: the system only (staff dashboard and the patient's account), switched on by the "dark" class on <html>. */
+html.dark {
+  color-scheme: dark;
+  --color-crimson: #e8667a;
+  --color-crimson-dark: #f08797;
+  --color-ink: #ececee;
+  --color-ink-soft: #c7c7cc;
+  --color-muted: #9b9ba3;
+  --color-paper: #121216;
+  --color-blush: #3a1d24;
+  --color-line: #2e2e35;
+  --color-ok: #7fd6a4;
+  --color-ok-soft: #15301f;
+  --color-warn: #f1c46b;
+  --color-warn-soft: #33290f;
+  --color-err: #ff9d87;
+  --color-err-soft: #3b1c14;
+}
+html.dark body { background: #17171b; color: var(--color-ink); }
+html.dark .bg-white, html.dark .card, html.dark .input, html.dark .btn-secondary { background-color: #1f1f24; }
+html.dark .bg-white\/90, html.dark .bg-white\/95 { background-color: #1f1f24e6; }
+html.dark .btn-primary, html.dark .bg-crimson { background-color: #b52a41; color: #fff; }
+html.dark .btn-primary:hover { background: #c7344c; }
+html.dark .bg-red-50 { background-color: var(--color-err-soft); }
+html.dark img { opacity: .95; }
+html.dark .bg-ink { background-color: #2c2c33; }
