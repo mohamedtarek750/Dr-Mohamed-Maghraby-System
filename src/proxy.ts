@@ -9,7 +9,9 @@ const intl = createMiddleware(routing);
  * e-mails already sent, a deployment's own address) moves to the site's address (APP_URL), keeping its path.
  *
  * The staff address (STAFF_HOST, e.g. staff.example.com): opening it goes straight to the dashboard, and a dashboard
- * link opened on any other address moves there, so staff sign in at one place.
+ * link opened on any other address moves there, so staff sign in at one place. The staff address shows the dashboard
+ * only: any other page opened on it (the public pages, the patient sign-up and account) moves to the site's address,
+ * so nobody takes the patient sign-up there for a way to join the team.
  *
  * Local runs and previews: nothing changes. Only pages move; API routes (payment callbacks) and files answer everywhere.
  */
@@ -30,6 +32,7 @@ export default function proxy(req: NextRequest) {
     const rest = en ? pathname.slice(3) || "/" : pathname;
     if (host === STAFF_HOST) {
       if (rest === "/") return NextResponse.redirect(`https://${STAFF_HOST}${en ? "/en" : ""}/dashboard`, 307);
+      if (SITE_HOST && !isDashboard(pathname)) return NextResponse.redirect(`https://${SITE_HOST}${pathname}${search}`, 307);
     } else if (isDashboard(pathname)) {
       return NextResponse.redirect(`https://${STAFF_HOST}${pathname}${search}`, 307);
     }

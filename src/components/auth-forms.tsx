@@ -46,7 +46,7 @@ export function LoginForm({ staff = false, onDone, compact = false }: { staff?: 
       <Field label={L(locale, "البريد الإلكتروني", "Email")}>{(id) => <input id={id} type="email" className="input" autoComplete="email" value={email} onChange={(x) => setEmail(x.target.value)} required dir="ltr" />}</Field>
       <Field label={L(locale, "كلمة المرور", "Password")}>{(id) => <input id={id} type="password" className="input" autoComplete="current-password" value={password} onChange={(x) => setPassword(x.target.value)} required dir="ltr" />}</Field>
       <Submit pending={pending} className="w-full">{L(locale, "تسجيل الدخول", "Sign in")}</Submit>
-      {!compact && <p className="text-center text-sm"><Link href={staff ? "/account/forgot?staff=1" : "/account/forgot"} className="text-crimson underline">{L(locale, "نسيت كلمة المرور؟", "Forgot your password?")}</Link></p>}
+      {!compact && <p className="text-center text-sm"><Link href={staff ? "/dashboard/forgot" : "/account/forgot"} className="text-crimson underline">{L(locale, "نسيت كلمة المرور؟", "Forgot your password?")}</Link></p>}
     </form>
   );
 }
