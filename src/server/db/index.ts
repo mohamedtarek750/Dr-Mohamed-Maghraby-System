@@ -11,6 +11,8 @@ export const sql =
     max: process.env.VITEST ? 25 : 5,
     prepare: false,
     idle_timeout: 20,
+    // a sleeping database (the early-morning job, the first visitor of the day) can take several seconds to wake
+    connect_timeout: 30,
     onnotice: () => {},
   });
 g.__pg = sql;

@@ -19,6 +19,10 @@ export async function GET(req: Request) {
   const safe = async <T,>(what: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await fn(); } catch (e) { console.error(`cron: ${what} failed`, e); failed.push(what); return fallback; }
   };
+  // the database is usually asleep at this hour: wake it first (a few tries) so the first real step does not time out
+  for (let i = 0; i < 4; i++) {
+    try { await db.execute(sql`select 1`); break; } catch (e) { console.error("cron: waking the database", (e as Error)?.message); await new Promise((r) => setTimeout(r, 5_000)); }
+  }
   const expired = await safe("holds", () => sweepExpiredHolds(), 0 as Awaited<ReturnType<typeof sweepExpiredHolds>>);
   await safe("auth cleanup", () => cleanupAuth(), undefined);
   await safe("rate limits", () => db.execute(sql`delete from rate_limits where window_start < now() - interval '1 day'`), undefined);

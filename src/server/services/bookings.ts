@@ -118,9 +118,12 @@ export async function pendingTransfers(tx: Tx | typeof db, sessionId: string) {
  */
 export async function transferStrikes(tx: Tx | typeof db, accountId: string) {
   const [r] = (await tx.execute(sql`select count(*)::int as n from bookings b join users u on u.id = b.account_id
-    where b.account_id = ${accountId} and b.source = 'online' and b.hold_kind = 'transfer' and b.receipt_due_at is not null
-      and b.receipt_due_at <= now() and (b.receipt_at is null or b.receipt_at > b.receipt_due_at)
-      and b.status <> 'cancelled' and (u.transfer_reset_at is null or b.created_at > u.transfer_reset_at)`)) as unknown as { n: number }[];
+    where b.account_id = ${accountId} and b.source = 'online' and b.hold_kind = 'transfer' and (u.transfer_reset_at is null or b.created_at > u.transfer_reset_at)
+      and (
+        (b.receipt_due_at is not null and b.receipt_due_at <= now() and (b.receipt_at is null or b.receipt_at > b.receipt_due_at) and b.status <> 'cancelled')
+        -- a transfer the team rejected (no money arrived for the receipt sent) counts too
+        or exists (select 1 from booking_events e where e.booking_id = b.id and e.type = 'transfer_rejected')
+      )`)) as unknown as { n: number }[];
   return Number(r?.n ?? 0);
 }
 
@@ -801,6 +804,20 @@ export async function rejectRefund(actor: { id: string; perms: Set<string> }, re
 
 /** Marks expired holds (cosmetic: seat counting already ignores them). Sends expiry emails once. */
 export async function sweepExpiredHolds() {
+  // a receipt under review keeps its place only for a limited time: a fake receipt cannot hold a place forever.
+  // The place is released with the other ended holds below, and the Owner is told (the money can still be confirmed)
+  const tr = await getSetting("transfer");
+  if (tr.reviewReleaseHours > 0) {
+    const stale = await db.update(schema.bookings).set({ holdExpiresAt: new Date() })
+      .where(and(eq(schema.bookings.status, "awaiting_transfer"), sql`${schema.bookings.receiptAt} is not null`, eq(schema.bookings.holdExpiresAt, UNDER_REVIEW),
+        sql`${schema.bookings.receiptAt} <= now() - make_interval(hours => ${tr.reviewReleaseHours})`))
+      .returning({ id: schema.bookings.id, code: schema.bookings.code });
+    for (const r of stale) {
+      await db.insert(schema.staffAlerts).values({ kind: "review_released", bookingId: r.id,
+        message: `إيصال تحويل بقي قيد المراجعة أكثر من ${tr.reviewReleaseHours} ساعة دون تأكيد أو رفض (${r.code}) — تحرر المكان. إن وصل المال فأكّده من صفحة الحجز، وإلا فارفضه.` });
+      await db.insert(schema.bookingEvents).values({ bookingId: r.id, type: "review_released", fromStatus: "awaiting_transfer", toStatus: "awaiting_transfer", data: { hours: tr.reviewReleaseHours } });
+    }
+  }
   const rows = await db.update(schema.bookings).set({ status: "expired" })
     .where(and(inArray(schema.bookings.status, ["pending_payment", "awaiting_transfer"]), sql`${schema.bookings.holdExpiresAt} <= now()`))
     .returning({ id: schema.bookings.id, status: schema.bookings.status });

@@ -1,5 +1,5 @@
 import { ageFrom } from "@/lib/age";
-import { and, eq, isNull, ne, or, ilike, sql, desc } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, ilike, sql, desc } from "drizzle-orm";
 import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { normalizePhone } from "../auth/core";
@@ -83,11 +83,14 @@ export async function removeProfile(accountId: string, id: string) {
 /** Staff-created records with no account that share a phone number with a signed-up patient (never linked automatically). */
 /** Staff-created records (no account) whose phone matches an account's phone or one of its patient records. */
 export async function possibleMatches(limit = 50) {
+  // a record to merge into is offered only when the account has exactly one person with that phone: a family account
+  // often has several people on one parent's phone, and picking one of them would mix two people's files
   return db.execute(sql`select distinct on (p.id, u.id) p.id as profile_id, p.full_name, p.phone, u.id as user_id, u.email, u.name as account_name,
-      (select ap.id from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone and ap.anonymized = false limit 1) as account_profile_id
+      (select case when count(*) = 1 then min(ap.id::text)::uuid end from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone and ap.anonymized = false) as account_profile_id,
+      (select case when count(*) = 1 then min(ap.full_name) end from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone and ap.anonymized = false) as account_profile_name
     from patient_profiles p
     join users u on u.kind = 'patient' and u.active and (u.phone = p.phone or exists (select 1 from patient_profiles ap where ap.account_id = u.id and ap.phone = p.phone))
-    where p.account_id is null and p.anonymized = false and p.left_account_at is null limit ${limit}`) as unknown as Promise<{ profile_id: string; full_name: string; phone: string; user_id: string; email: string; account_name: string; account_profile_id: string | null }[]>;
+    where p.account_id is null and p.anonymized = false and p.left_account_at is null limit ${limit}`) as unknown as Promise<{ profile_id: string; full_name: string; phone: string; user_id: string; email: string; account_name: string; account_profile_id: string | null; account_profile_name: string | null }[]>;
 }
 
 /** Link a staff-created record to an account; if the account already has a record with the same phone, merge into it. */
@@ -95,8 +98,10 @@ export async function mergeIntoAccount(actor: { id: string; perms: Set<string> }
   await linkProfile(actor, profileId, userId);
   const [p] = await db.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, profileId));
   if (!p) return { mergedInto: null };
-  const [keep] = await db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.accountId, userId), eq(schema.patientProfiles.phone, p.phone), eq(schema.patientProfiles.anonymized, false), sql`${schema.patientProfiles.id} <> ${profileId}`)).limit(1);
-  if (!keep) return { mergedInto: null };
+  const same = await db.select().from(schema.patientProfiles).where(and(eq(schema.patientProfiles.accountId, userId), eq(schema.patientProfiles.phone, p.phone), eq(schema.patientProfiles.anonymized, false), sql`${schema.patientProfiles.id} <> ${profileId}`)).limit(2);
+  // several people on the account share that phone (e.g. a parent and children): only linked, never merged into a guess
+  if (same.length !== 1) return { mergedInto: null };
+  const keep = same[0];
   await mergeProfiles(actor, keep.id, profileId);
   return { mergedInto: keep.id };
 }
@@ -113,6 +118,13 @@ export async function linkProfile(actor: { id: string; perms: Set<string> }, pro
 export async function mergeProfiles(actor: { id: string; perms: Set<string> }, keepId: string, dropId: string) {
   if (!actor.perms.has("patients.link_account")) fail("forbidden", 403);
   if (keepId === dropId) fail("invalid_input");
+  const rows = await db.select().from(schema.patientProfiles).where(inArray(schema.patientProfiles.id, [keepId, dropId]));
+  const keep = rows.find((r) => r.id === keepId), drop = rows.find((r) => r.id === dropId);
+  if (!keep || !drop) fail("not_found", 404);
+  if (keep!.anonymized || drop!.anonymized) fail("invalid_input");
+  // two people's files are never mixed: the record that goes away is either a staff-made record with no account, or
+  // another record on the very same account
+  if (drop!.accountId && drop!.accountId !== keep!.accountId) fail("merge_different_accounts", 409);
   await db.transaction(async (tx) => {
     await tx.update(schema.bookings).set({ patientId: keepId }).where(eq(schema.bookings.patientId, dropId));
     await tx.update(schema.documents).set({ patientId: keepId }).where(eq(schema.documents.patientId, dropId));

@@ -230,3 +230,29 @@ the link to the account goes. Refused for the only person left and while a booki
   locked booking, the staff member sees the difference and confirms it once more (`transfer_amount_differs`), the
   team gets an alert, and money above the price opens a refund request (`transfer_more_than_price`). Less than owed
   confirms the booking with the rest still owed (payable online).
+### Remaining pre-launch fixes (December 2026)
+
+- **Paymob callbacks need an order number on record.** A Paymob payment saved without Paymob's order number cannot be
+  matched to a signed callback, so its callback is refused (`payment.order_unknown`); asking Paymob directly still
+  settles it. When the patient comes back from the payment page and the callback has not arrived, the return page asks
+  Paymob for that one payment (at most every 30 seconds) instead of waiting for the morning check.
+- **Staff edits.** Changing a staff member's email or switching them on/off follows "never someone above you"
+  (`guardNotAbove`); nobody but the Owner switches their own account off; the fields are validated.
+- **A patient's email fixed by the team is not confirmed by the team's word.** The new address gets a confirmation code
+  (booking and uploads wait until it is confirmed) and the old address is always told.
+- **Merging records.** A record from another account is never merged (`merge_different_accounts`). "Possible matches"
+  offers a merge only when the account has exactly one person with that phone (family accounts often share one), and
+  the confirmation names both records.
+- **Payment method edits** change only on/off and the instructions.
+- **A receipt under review holds its place for `transfer.reviewReleaseHours` (24, 0 = never).** Then the place is
+  released and the Owner is alerted (`review_released`); the money can still be confirmed later. A transfer the team
+  rejected counts as a missed window for the account.
+- **The database is woken before the daily job** (and the connection waits up to 30 seconds), so the first step no
+  longer times out at 5 AM.
+- **Contact hours may run past midnight** (e.g. 13:00 to 01:00) in every hold and review timer.
+- **Small security items.** The authenticator secret is stored encrypted with a key derived from `AUTH_SECRET`
+  (changing that secret means setting the app up again); each authenticator code works once; checks of the current
+  password, new payment requests and the public availability pages are rate-limited; meeting, map and social links
+  accept web addresses only; the waiting list needs a confirmed email.
+- The urgent check at payment time is covered by the hold added for card and wallet payments: a paid hold keeps its
+  place, so a later change of the urgent rule no longer sends it to "needs resolution".

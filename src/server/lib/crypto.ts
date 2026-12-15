@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomInt, scrypt as _scrypt, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, scrypt as _scrypt, timingSafeEqual } from "node:crypto";
 import { env } from "./env";
 
 function scrypt(pw: string, salt: Buffer): Promise<Buffer> {
@@ -47,4 +47,26 @@ export function verifyFileToken(fileId: string, token: string) {
   const [exp, sig] = token.split(".");
   if (!exp || !sig || Number(exp) < Date.now() / 1000) return false;
   return safeEqual(sig, sign(`file:${fileId}:${exp}`));
+}
+
+/**
+ * The authenticator-app secret is kept encrypted (AES-256-GCM with a key derived from AUTH_SECRET), so a copy of the
+ * database alone (a backup, a preview copy) cannot produce sign-in codes. Older plain values are still read.
+ * Changing AUTH_SECRET means staff set up the authenticator app again (or use a backup code).
+ */
+function totpKey() {
+  return createHash("sha256").update(`totp-secret:v1:${env.authSecret()}`).digest();
+}
+export function sealTotpSecret(secret: string) {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", totpKey(), iv);
+  const enc = Buffer.concat([c.update(secret, "utf8"), c.final()]);
+  return `enc:v1:${iv.toString("base64url")}:${c.getAuthTag().toString("base64url")}:${enc.toString("base64url")}`;
+}
+export function openTotpSecret(stored: string) {
+  if (!stored.startsWith("enc:v1:")) return stored;
+  const [, , iv, tag, enc] = stored.split(":");
+  const d = createDecipheriv("aes-256-gcm", totpKey(), Buffer.from(iv, "base64url"));
+  d.setAuthTag(Buffer.from(tag, "base64url"));
+  return Buffer.concat([d.update(Buffer.from(enc, "base64url")), d.final()]).toString("utf8");
 }

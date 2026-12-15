@@ -146,6 +146,8 @@
     "receipt_window_passed": "The time to upload the receipt has ended and the place was released. Contact the clinic on WhatsApp.",
     "transfer_too_late": "Manual transfer is not available for this appointment because booking closes before the receipt window would end. Pay by card or wallet and your booking is confirmed instantly.",
     "transfer_amount_differs": "The amount received differs from the amount owed. Check it and confirm again.",
-    "bookings_changed": "Bookings in these periods changed while saving (a new booking, a move or a cancellation). Nothing was saved; save again to see the current list."
+    "bookings_changed": "Bookings in these periods changed while saving (a new booking, a move or a cancellation). Nothing was saved; save again to see the current list.",
+    "cannot_deactivate_self": "You cannot switch off your own account. Ask the doctor.",
+    "merge_different_accounts": "Records from two different accounts cannot be merged: they may belong to two different people. Link the record to the right account first."
   }
 }

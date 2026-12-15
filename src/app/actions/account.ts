@@ -33,6 +33,7 @@ export async function requestEmailChangeAction(input: { email: string; password:
   return act(async () => {
     const v = await me();
     const email = normalizeEmail(z.string().email().parse(input.email));
+    await rateLimit(`pw:${v.user.id}`, 10, 900);
     if (!(await verifyPassword(input.password, v.user.passwordHash))) fail("bad_current_password");
     const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, v.user.kind), ne(schema.users.id, v.user.id)));
     if (taken) fail("email_taken");
@@ -60,6 +61,7 @@ export async function deleteAccountAction(input: { password: string }) {
   return act(async () => {
     const v = await me();
     if (v.user.kind !== "patient") fail("forbidden", 403);
+    await rateLimit(`pw:${v.user.id}`, 10, 900);
     if (!(await verifyPassword(input.password, v.user.passwordHash))) fail("bad_current_password");
     await anonymizeAccount(v.user.id, v.user.id);
     await clearSessionCookie();

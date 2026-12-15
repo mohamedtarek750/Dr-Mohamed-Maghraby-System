@@ -93,6 +93,12 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
   const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff"), isNull(schema.users.removedAt)));
   if (!u) fail("not_found", 404);
   await guardTargetUser(a, userId);
+  // changing someone's email or switching them on or off decides who can sign in to that account: never for someone
+  // who holds more than the actor (a new email plus "forgot password" would hand over their account)
+  const emailChanges = input.email != null && normalizeEmail(input.email) !== u!.email;
+  if (userId !== a.id && (emailChanges || (input.active != null && input.active !== u!.active))) await guardNotAbove(a, userId);
+  // nobody switches their own account off (it would lock them out with no one able to notice)
+  if (userId === a.id && input.active === false && !(await isOwner(a.id))) fail("cannot_deactivate_self", 403);
   if (input.roleId != null && input.roleId !== u!.roleId) {
     if (userId === a.id && !(await isOwner(a.id))) fail("cannot_change_own_permissions", 403);
     await guardRoleAssign(a, input.roleId);
@@ -423,8 +429,12 @@ export async function savePrice(a: Actor, branchId: string, visitType: string, p
 }
 export async function saveMethod(a: Actor, key: string, input: { enabled: boolean; instructionsAr?: string | null; instructionsEn?: string | null }) {
   need(a, "payment_methods.manage");
-  await db.update(schema.paymentMethods).set(input).where(eq(schema.paymentMethods.key, key));
-  await audit(a.id, "payment_method.changed", "payment_method", key, input);
+  // only these three fields: a method's kind, key and gateway setup are never changed from the dashboard
+  const text = (x: unknown) => (x == null ? null : String(x).slice(0, 2000));
+  const patch = { enabled: input.enabled === true, instructionsAr: text(input.instructionsAr), instructionsEn: text(input.instructionsEn) };
+  const [m] = await db.update(schema.paymentMethods).set(patch).where(eq(schema.paymentMethods.key, key)).returning({ key: schema.paymentMethods.key });
+  if (!m) fail("not_found", 404);
+  await audit(a.id, "payment_method.changed", "payment_method", key, patch);
 }
 const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage" };
 /** Settings only the Owner (the doctor) may change, whatever permissions others were given. */

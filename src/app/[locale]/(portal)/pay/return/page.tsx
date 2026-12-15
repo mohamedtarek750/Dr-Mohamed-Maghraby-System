@@ -17,8 +17,14 @@ export default async function PayReturn({ params, searchParams }: { params: Prom
   const v = await requirePatient(locale);
   const { ref } = await searchParams;
   if (!ref || !/^[0-9a-f-]{36}$/.test(ref)) redirect(locale === "en" ? "/en/account" : "/account");
-  const [row] = await db.select({ p: schema.payments, b: schema.bookings }).from(schema.payments).innerJoin(schema.bookings, eq(schema.bookings.id, schema.payments.bookingId)).where(eq(schema.payments.id, ref!));
+  const load = async () => (await db.select({ p: schema.payments, b: schema.bookings }).from(schema.payments).innerJoin(schema.bookings, eq(schema.bookings.id, schema.payments.bookingId)).where(eq(schema.payments.id, ref!)))[0];
+  let row = await load();
   if (!row || row.b.accountId !== v.user.id) redirect(locale === "en" ? "/en/account" : "/account");
+  // the gateway's callback has not arrived yet: ask the gateway directly (throttled), then show the real state
+  if (row!.p.status === "pending") {
+    const { reconcileOnePayment } = await import("@/server/services/payments");
+    if (await reconcileOnePayment(row!.p.id)) row = (await load()) ?? row;
+  }
   const prefix = locale === "en" ? "/en" : "";
   if (row!.p.status === "succeeded" && row!.b.status === "confirmed") redirect(`${prefix}/account/bookings/${row!.b.id}?paid=1`);
   return (

@@ -422,7 +422,7 @@ function TransferSheet({ t, onClose }: { t: Transfer; onClose: () => void }) {
 }
 function TransferLimitsSheet({ t, onClose }: { t: Transfer; onClose: () => void }) {
   const locale = useLocale(); const { v, setV, dirty } = useDirty(t); const { save, pending, view } = useSave();
-  const num = (label: string, k: "receiptWindowMin" | "reviewAlertMin" | "maxPendingPerPeriod" | "strikeLimit", min: number, max: number, hint?: string) => (
+  const num = (label: string, k: "receiptWindowMin" | "reviewAlertMin" | "reviewReleaseHours" | "maxPendingPerPeriod" | "strikeLimit", min: number, max: number, hint?: string) => (
     <label className="block"><span className="label">{label}</span>
       <input type="number" inputMode="numeric" min={min} max={max} className="input mt-1 text-xl font-bold" value={v[k]} onChange={(e) => setV({ ...v, [k]: Math.max(min, Math.min(max, Number(e.target.value) || 0)) })} />
       {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}</label>
@@ -431,6 +431,7 @@ function TransferLimitsSheet({ t, onClose }: { t: Transfer; onClose: () => void 
     <Sheet open title={L(locale, "حدود التحويل اليدوي", "Manual transfer limits")} onClose={onClose} dirty={dirty} footer={<SaveBar pending={pending} onCancel={onClose} onSave={() => save(() => S.saveTransferAction(v), onClose)} />}>
       {num(L(locale, "مهلة رفع الإيصال ورقم العملية (دقيقة)", "Time to upload the receipt and reference (minutes)"), "receiptWindowMin", 5, 240, L(locale, "يظهر للمريض قبل بيانات التحويل. بعد رفع الإيصال يبقى المكان محجوزًا حتى تؤكد أو ترفض.", "Shown to the patient before the transfer details. Once the receipt is uploaded the place is kept until you confirm or reject."))}
       {num(L(locale, "تنبيه المالك بإيصال لم يُراجَع بعد (دقيقة من مواعيد التواصل)", "Alert the Owner about an unreviewed receipt after (minutes of contact hours)"), "reviewAlertMin", 10, 2000)}
+      {num(L(locale, "تحرير مكان الإيصال الذي لم يُراجَع بعد (ساعة)", "Release the place of an unreviewed receipt after (hours)"), "reviewReleaseHours", 0, 240, L(locale, "0 = لا يتحرر أبدًا. يصلك تنبيه عند التحرير، ويمكن تأكيد المال بعده إن وصل.", "0 = never. You are alerted when it happens, and the money can still be confirmed afterwards."))}
       {num(L(locale, "أقصى عدد أماكن تنتظر التحويل أو المراجعة في الفترة", "Most places per period awaiting a transfer or under review"), "maxPendingPerPeriod", 0, 50, L(locale, "0 = لا يُعرض التحويل للمرضى أبدًا.", "0 = transfer is never offered to patients."))}
       {num(L(locale, "إيقاف التحويل لحساب بعد عدد مهل منتهية بلا إيصال", "Stop transfers for an account after this many missed receipt windows"), "strikeLimit", 0, 20, L(locale, "0 = لا يُوقف أبدًا. يمكن لمن لديه صلاحية تعديل المرضى إعادة السماح من ملف المريض.", "0 = never. Anyone who can edit patients can allow it again from the patient file."))}
       {view}
