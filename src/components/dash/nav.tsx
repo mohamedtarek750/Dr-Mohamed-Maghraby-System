@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { ArrowRight, ArrowLeft, Menu, X, LogOut, Home, Plus, Wallet, Phone, List, CalendarDays, Users, BarChart3, Undo2, Clock, Settings, FileText, ShieldCheck, History, Mail, UserRound, Repeat, Globe, TrendingUp, Receipt, Stethoscope } from "lucide-react";
 
@@ -7,10 +7,14 @@ const ICONS: Record<string, typeof Home> = { home: Home, plus: Plus, wallet: Wal
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { signOutAction } from "@/app/actions/auth";
 import { L, cn } from "@/lib/l";
+import { ThemeToggle } from "@/components/theme";
+import { CLINIVLY_URL, CLINIVLY_NAME } from "@/lib/brand";
 
 export function DashNav({ items, groups, name, banner, children }: { items: { href: string; label: string; icon: string; group: string }[]; groups: Record<string, string>; name: string; banner?: React.ReactNode; children: React.ReactNode }) {
   const locale = useLocale(); const path = usePathname(); const router = useRouter();
   const [open, setOpen] = useState(false);
+  useEffect(() => { document.body.style.overflow = open ? "hidden" : ""; return () => { document.body.style.overflow = ""; }; }, [open]);
+  useEffect(() => setOpen(false), [path]);
   const active = (h: string) => (h === "/dashboard" ? path === h : path.startsWith(h));
   const list = (
     <nav className="flex flex-col gap-4 p-3" aria-label="dashboard">
@@ -51,15 +55,17 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
           <span className="text-sm font-semibold">{name}</span>
         </div>
         <div className="flex items-center gap-1">
-          <Link href={path} locale={locale === "ar" ? "en" : "ar"} className="btn btn-ghost btn-sm">{locale === "ar" ? "English" : "العربية"}</Link>
+          <ThemeToggle dark={L(locale, "الوضع الليلي", "Dark mode")} light={L(locale, "الوضع النهاري", "Light mode")} />
+          <Link href={path} locale={locale === "ar" ? "en" : "ar"} replace className="btn btn-ghost btn-sm">{locale === "ar" ? "English" : "العربية"}</Link>
           <button className="btn btn-ghost btn-sm" onClick={async () => { await signOutAction(); router.replace("/dashboard/login"); router.refresh(); }}><LogOut size={16} /><span className="hidden sm:inline">{L(locale, "خروج", "Sign out")}</span></button>
         </div>
       </header>
-      {open && <div className="absolute inset-x-0 top-full z-40 h-[calc(100dvh-3.5rem)] overflow-y-auto bg-white lg:hidden">{list}</div>}
+      {open && <div className="absolute inset-x-0 top-full z-40 h-[calc(100dvh-100%)] overflow-y-auto overscroll-contain bg-white pb-[max(2rem,env(safe-area-inset-bottom))] lg:hidden">{list}</div>}
       </div>
       <div className="flex">
         <aside className={cn("sticky hidden w-64 shrink-0 overflow-y-auto border-e border-line bg-white lg:block", banner ? "top-[5.25rem] h-[calc(100dvh-5.25rem)]" : "top-14 h-[calc(100dvh-3.5rem)]")}>{list}</aside>
-        <main id="main" className="min-w-0 flex-1 px-3 py-5 sm:px-5"><div className="mx-auto max-w-5xl">{path !== "/dashboard" && <BackButton path={path} />}{children}</div></main>
+        <main id="main" className="min-w-0 flex-1 px-3 py-5 sm:px-5"><div className="mx-auto max-w-5xl">{path !== "/dashboard" && <BackButton path={path} />}{children}</div>
+          <p className="mt-10 text-center text-[11px] text-muted" dir="ltr">Created by <a href={CLINIVLY_URL} target="_blank" rel="noopener" className="font-semibold hover:text-crimson">{CLINIVLY_NAME}</a></p></main>
       </div>
     </>
   );

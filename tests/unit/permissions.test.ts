@@ -25,7 +25,9 @@ describe("default roles", () => {
 
   it("booking staff cannot open documents, finance or refunds; confirmation staff cannot change bookings", async () => {
     const yara = await staffActor("booking_staff");
-    for (const p of ["documents.view", "reports.financial", "payments.refund", "schedule.manage", "prices.manage", "policies.manage"]) expect(yara.perms.has(p as never)).toBe(false);
+    for (const p of ["documents.view", "reports.financial", "payments.refund", "prices.manage", "policies.manage"]) expect(yara.perms.has(p as never)).toBe(false);
+    // the clinic manager runs the whole schedule: fixed schedule, rest weeks and exceptions
+    for (const p of ["schedule.manage", "schedule.manage_exceptions"]) expect(yara.perms.has(p as never)).toBe(true);
     const jana = await staffActor("confirmation_staff");
     const s = await makeSession();
     const { patient } = await makePatient();
@@ -36,7 +38,7 @@ describe("default roles", () => {
     await expect(rescheduleBooking({ id: jana.id, isPatient: false, perms: jana.perms }, b.id, { sessionId: t.id, visitType: "regular" })).rejects.toThrow("forbidden");
     await expect(cancelByStaff(jana, b.id, "x")).rejects.toThrow("forbidden");
     await expect(savePrice(jana, s.branchId, "regular", 1, true)).rejects.toThrow("forbidden");
-    await expect(closeDate(yara, { branchId: s.branchId, date: s.date })).rejects.toThrow("forbidden");
+    await expect(closeDate(jana, { branchId: s.branchId, date: s.date })).rejects.toThrow("forbidden");
   });
 
   it("individual overrides switch a permission on or off for one user", async () => {

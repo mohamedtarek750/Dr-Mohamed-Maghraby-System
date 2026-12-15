@@ -6,7 +6,7 @@ import { availableMethods } from "@/server/services/payments";
 import { patientBookings } from "@/server/services/views";
 import { createPatientHold, displayStatus } from "@/server/services/bookings";
 import { fail } from "@/server/lib/errors";
-import { json } from "../../_lib";
+import { json, guardWrite } from "../../_lib";
 
 async function patient() {
   const v = await currentViewer();
@@ -29,6 +29,7 @@ export async function GET() {
 /** Create a seat hold (same service the web wizard uses). */
 export async function POST(req: Request) {
   return json(async () => {
+    guardWrite(req);
     const v = await patient();
     const d = z.object({
       sessionId: z.string().uuid(), visitType: z.enum(["regular", "urgent"]), patientId: z.string().uuid(), isFollowUp: z.boolean().default(false),

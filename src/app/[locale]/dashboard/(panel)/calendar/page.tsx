@@ -4,6 +4,7 @@ import { requireStaff } from "@/server/web/current";
 import { getClinic } from "@/server/services/clinic";
 import { ensureSessions, sessionsWithCounts } from "@/server/services/schedule";
 import { addDays, cairoDate, fmtShortDate, fmtTime12, weekdayOf } from "@/server/lib/time";
+import { occParts, occLabel } from "@/lib/occupancy";
 import { Occ } from "@/components/dash/kit";
 import { db, schema } from "@/server/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -59,8 +60,7 @@ export default async function Calendar({ params, searchParams }: { params: Promi
                     <p className="font-bold text-crimson">{locale === "en" ? branch?.nameEn : branch?.nameAr}</p>
                     <p className="font-semibold">{branch?.isOnline ? L(locale, "أونلاين — مواعيد مرنة", "Online — flexible") : `${fmtTime12(s.startTime, locale)} – ${fmtTime12(s.endTime, locale)}`}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "ع", "R")} />
-                      {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "م", "U")} />}
+                      {occParts(s, { isOnline: !!branch?.isOnline, releaseHours: c.policy.urgentReleaseHours }).map((x) => <Occ key={x.key} taken={occ ? x.taken : null} cap={x.cap} label={L(locale, ...occLabel(x.key, true) as [string, string])} />)}
                     </div>
                     {seenBy.get(s.id) && <p className="mt-1 text-ok">{L(locale, `تم الكشف ${seenBy.get(s.id)!.seen} من ${seenBy.get(s.id)!.booked}`, `${seenBy.get(s.id)!.seen} of ${seenBy.get(s.id)!.booked} seen`)}</p>}
                     <p className="mt-1 font-semibold text-crimson">{L(locale, "عرض المرضى ‹", "View patients ›")}</p>

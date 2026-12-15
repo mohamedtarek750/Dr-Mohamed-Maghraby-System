@@ -7,7 +7,6 @@ import { Reveal } from "@/components/motion";
 import { Link } from "@/i18n/navigation";
 import { L } from "@/lib/l";
 import { SocialLinks } from "@/components/social-links";
-import { fmtDate } from "@/server/lib/time";
 import { portrait } from "../page";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
@@ -37,7 +36,6 @@ export default async function About({ params }: { params: Promise<{ locale: stri
           <p className="mt-6 font-semibold">{L(locale, "تابع نصائح الدكتور ومحتواه التوعوي:", "Follow the doctor's tips and awareness content:")}</p>
           <SocialLinks identity={c.identity} className="mt-3" />
           <Link href="/book" className="btn btn-primary mt-6">{L(locale, "احجز موعدك", "Book an appointment")}</Link>
-          {bio && <p className="mt-6 text-xs text-muted">{L(locale, "آخر تحديث", "Last updated")}: {fmtDate(bio.updatedAt, locale)}</p>}
         </div>
       </div>
     </div>

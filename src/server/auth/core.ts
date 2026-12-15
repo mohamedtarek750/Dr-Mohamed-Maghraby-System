@@ -11,7 +11,7 @@ import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
 export type User = typeof schema.users.$inferSelect;
 export const PATIENT_SESSION_DAYS = 30;
 export const STAFF_IDLE_MIN = 30;
-export const CONSENT_VERSION = "2026-11-27";
+export const CONSENT_VERSION = "2026-12-15";
 
 export const passwordRule = (pw: string) => pw.length >= 10 && /[A-Za-z؀-ۿ]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9؀-ۿ]/.test(pw);
 const patientPasswordRule = (pw: string) => pw.length >= 8;
@@ -174,20 +174,23 @@ export async function signIn(input: { email: string; password: string; ip: strin
   // wrong passwords are limited per account AND network address (5), and per account from anywhere (30),
   // so guessing from many places is slowed while a correct sign-in is never blocked by someone else's attempts elsewhere
   const failKey = `signin-fail:${email}:${input.ip}`, acctKey = `signin-fail-acct:${email}`;
-  if ((await recentCount(failKey, 900)) >= 5 || (await recentCount(acctKey, 900)) >= 30) fail("too_many_attempts", 429);
+  if ((await recentCount(failKey, 900)) >= 5) fail("too_many_attempts", 429);
+  // many failures on the account from elsewhere never lock out the real owner: the password is still checked,
+  // only a wrong one is refused as "too many attempts"
+  const acctBusy = (await recentCount(acctKey, 900)) >= 30;
   const failed = async () => { await rateLimit(failKey, 1_000, 900).catch(() => {}); await rateLimit(acctKey, 1_000, 900).catch(() => {}); };
   const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email));
   if (!user || !user.active || (input.staff ? user.kind !== "staff" : user.kind !== "patient")) {
     await verifyPassword(input.password, "scrypt$AAAA$AAAA"); // equalise timing
     await failed();
-    fail("bad_credentials");
+    fail(acctBusy ? "too_many_attempts" : "bad_credentials", acctBusy ? 429 : 400);
   }
   const ok = await verifyPassword(input.password, user!.passwordHash);
   if (!ok) {
     await db.update(schema.users).set({ failedLogins: user!.failedLogins + 1 }).where(eq(schema.users.id, user!.id));
     await audit(user!.id, "auth.signin_failed", "user", user!.id);
     await failed();
-    fail("bad_credentials");
+    fail(acctBusy ? "too_many_attempts" : "bad_credentials", acctBusy ? 429 : 400);
   }
   await db.update(schema.users).set({ failedLogins: 0, lockedUntil: null }).where(eq(schema.users.id, user!.id));
   await clearSignInFailures(email);
@@ -285,7 +288,9 @@ export async function requestPasswordReset(emailRaw: string, ip: string) {
   await rateLimit(`code:${u.id}`, 8, 3600);
   const code = await issueCode(u.id, "reset_password");
   await codeEmail(u.email, code, "reset");
-  return { code: env.showCodesOnScreen() ? code : null };
+  // anyone may ask for any address: the code goes only to that inbox, never back to the screen (dev outbox shows it locally)
+  void code;
+  return { code: null };
 }
 export async function resetPassword(emailRaw: string, code: string, next: string) {
   const [u] = await db.select().from(schema.users).where(eq(schema.users.email, normalizeEmail(emailRaw)));

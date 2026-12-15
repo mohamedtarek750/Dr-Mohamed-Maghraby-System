@@ -184,22 +184,24 @@ export async function branchAvailability(branchId: string, now = new Date(), who
   const [urgent] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, "urgent")));
   const urgentOffered = !!urgent?.offered;
   const [br] = await db.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, branchId));
-  const onlineRules = br?.isOnline ? await getSetting("onlineRules") : null;
-  const releaseHours = onlineRules ? 0 : policy.urgentReleaseHours;
+  const online = !!br?.isOnline;
+  const releaseHours = online ? 0 : policy.urgentReleaseHours;
   const cycle = await getSetting("restCycle");
   // on a rest day only a one-off period added for that day is real; anything else there is never offered
   const list = (await sessionsWithCounts({ from, to, branchId })).filter((s) => s.exceptionId || !isRestDay(cycle, s.date));
   const days: Record<string, { state: "available" | "full" | "none"; periods: { id: string; startTime: string; endTime: string; startsAt: string; state: PeriodState }[] }> = {};
   for (let d = from; d <= to; d = addDays(d, 1)) days[d] = { state: "none", periods: [] };
-  const { onlineTier, onlinePlaces } = await import("./bookings");
-  const tier = onlineRules && who ? onlineTier(who.residence, who.nationality) : null;
+  // online: what this patient can actually book (their group, the places open to it now, the places left)
+  const seats = online ? await import("./online-seats") : null;
+  const seatCfg = online ? await getSetting("onlineSeats") : null;
+  const takenCats = seats ? await seats.takenByCategory(db, list.map((s) => s.id)) : null;
   for (const s of list) {
-    let st = periodState(s, policy.closeBeforeMin, urgentOffered, now, releaseHours, null);
-    if (onlineRules && tier && st !== "closed") {
-      // online: show only what this patient can actually book (their group, the places open to it now, the places left)
-      const first = onlinePlaces(onlineRules, tier, s.startsAt, now).filter((p) => p === "regular" || urgentOffered)
-        .find((p) => (p === "regular" ? s.takenRegular < s.capacityRegular : s.takenUrgent < s.capacityUrgent));
-      st = !first ? "full" : first === "urgent" && onlineRules.regularTiers[tier] ? "urgent_only" : "available";
+    let st = periodState(s, policy.closeBeforeMin, online || urgentOffered, now, releaseHours, null);
+    if (seats && seatCfg && st !== "closed") {
+      if (who) {
+        const o = seats.pickSeat(seatCfg, seats.ownCategories(who.residence, who.nationality), takenCats!.get(s.id) ?? {}, s.startsAt, now, s.capacityRegular + s.capacityUrgent);
+        st = !o ? "full" : o.visitType === "urgent" ? "urgent_only" : "available";
+      } else st = s.takenRegular + s.takenUrgent < s.capacityRegular + s.capacityUrgent ? "available" : "full";
     }
     days[s.date]?.periods.push({ id: s.id, startTime: s.startTime, endTime: s.endTime, startsAt: s.startsAt.toISOString(), state: st });
   }

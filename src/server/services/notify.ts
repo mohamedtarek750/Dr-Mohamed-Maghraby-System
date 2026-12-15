@@ -39,7 +39,8 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
   const { b, s, br } = row;
   // the doctor's questionnaire: in the confirmation, and again in the reminder while it is not sent
   let formLine: string | null = null;
-  if ((kind === "confirmed" || kind === "reminder" || kind === "rescheduled") && b.status === "confirmed" && s.startsAt > new Date()) {
+  const formsOn = (await (await import("./settings")).getSetting("clinicRules")).visitForms;
+  if (formsOn && (kind === "confirmed" || kind === "reminder" || kind === "rescheduled") && b.status === "confirmed" && s.startsAt > new Date()) {
     const [vf] = await db.select({ status: schema.visitForms.status }).from(schema.visitForms).where(eq(schema.visitForms.bookingId, b.id));
     if (vf?.status !== "submitted") formLine = `/account/bookings/${b.id}/form`;
   }

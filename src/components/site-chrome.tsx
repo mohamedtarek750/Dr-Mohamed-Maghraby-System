@@ -7,6 +7,7 @@ import { isTestMode } from "@/server/providers/payment";
 import { LocaleSwitch, MobileMenu } from "./site-client";
 import { L } from "@/lib/l";
 import { SocialLinks } from "./social-links";
+import { MadeBy } from "./made-by";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -98,6 +99,7 @@ export async function Footer({ locale }: { locale: string }) {
         <p>{t("footer.emergency")}</p>
         <p className="mt-1 text-muted">© {new Date().getFullYear()} {locale === "en" ? c.identity.doctorEn : c.identity.doctorAr}</p>
       </div>
+      <MadeBy className="border-t border-line" />
     </footer>
   );
 }

@@ -1,15 +1,15 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
-import { AlertTriangle, Check, ClipboardList, Search, Undo2, Users, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ClipboardList, Search, Undo2, UserX, Users, X } from "lucide-react";
 import { Link, useRouter } from "@/i18n/navigation";
-import { markSeenAction, readVisitFormAction } from "@/app/actions/staff";
+import { markSeenAction, readVisitFormAction, setNoShowAction } from "@/app/actions/staff";
 import { VisitFormAnswers } from "../visit-form-answers";
 import type { Answers, FormKind } from "@/lib/visit-forms";
 import { Alert, useErr } from "../ui/form";
 import { L, cn, fileNo } from "@/lib/l";
 
-type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean; with: string[] };
+type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; asks?: boolean; progress?: number | null; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean; with: string[] };
 type Period = { id: string; key: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
 
 const t12 = (t: string, locale: string) => {
@@ -19,7 +19,7 @@ const t12 = (t: string, locale: string) => {
 const hm = (iso: string, locale: string) => new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 
 /** The doctor's working screen: one period at a time, waiting patients on top, a single tap when each one is done. */
-export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms, initial }: { periods: Period[]; isToday: boolean; canMark: boolean; canOpenFile: boolean; canReadForms: boolean; initial?: string }) {
+export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms, initial, forms = true }: { periods: Period[]; isToday: boolean; canMark: boolean; canOpenFile: boolean; canReadForms: boolean; initial?: string; forms?: boolean }) {
   const locale = useLocale(); const err = useErr(); const router = useRouter();
   // open the period running now (or the next one), unless one was asked for
   const pick = () => {
@@ -32,6 +32,8 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
   const [sel, setSel] = useState(pick);
   const [q, setQ] = useState("");
   const [local, setLocal] = useState<Record<string, boolean>>({}); // marks not yet echoed back by the server
+  const [gone, setGone] = useState<Record<string, boolean>>({}); // "absent" marks not yet echoed back
+  const [showDone, setShowDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
   // the visit form opened beside the list (read on demand, so it is logged only when the doctor opens it)
@@ -51,9 +53,10 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
   const seen = (v: Visit) => (v.id in local ? local[v.id] : !!v.seenAt);
   const groups = useMemo(() => {
     const list = (period?.patients ?? []).filter((v) => !q.trim() || v.name.includes(q.trim()) || fileNo(v.fileNo).toLowerCase().includes(q.trim().toLowerCase()));
-    return { waiting: list.filter((v) => !seen(v) && !v.noShowAt), done: list.filter((v) => seen(v)), missed: list.filter((v) => !seen(v) && v.noShowAt) };
+    const absent = (v: Visit) => (v.id in gone ? gone[v.id] : !!v.noShowAt);
+    return { waiting: list.filter((v) => !seen(v) && !absent(v)), done: list.filter((v) => seen(v)), missed: list.filter((v) => !seen(v) && absent(v)) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period, q, local]);
+  }, [period, q, local, gone]);
 
   if (!periods.length) return <div className="card p-6 text-center text-muted">{L(locale, "لا توجد حجوزات مؤكدة في هذا اليوم.", "No confirmed bookings on this day.")}</div>;
   const total = period.patients.length, doneN = period.patients.filter(seen).length;
@@ -63,6 +66,14 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
     start(async () => {
       const r = await markSeenAction(v.id, on);
       if (!r.ok) { setLocal((x) => { const y = { ...x }; delete y[v.id]; return y; }); setError(r.error); return; }
+      router.refresh();
+    });
+  };
+  const markAbsent = (v: Visit, on: boolean) => {
+    setError(null); setGone((x) => ({ ...x, [v.id]: on }));
+    start(async () => {
+      const r = await setNoShowAction(v.id, on);
+      if (!r.ok) { setGone((x) => { const y = { ...x }; delete y[v.id]; return y; }); setError(r.error); return; }
       router.refresh();
     });
   };
@@ -87,7 +98,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
       <div className="grid grid-cols-3 gap-2 text-center">
         <div className="card p-3"><p className="text-xs text-muted">{L(locale, "حاجزون", "Booked")}</p><p className="text-2xl font-bold">{total}</p></div>
         <div className="card p-3"><p className="text-xs text-muted">{L(locale, "تم الكشف", "Seen")}</p><p className="text-2xl font-bold text-ok">{doneN}</p></div>
-        <div className="card p-3"><p className="text-xs text-muted">{L(locale, "ينتظرون", "Waiting")}</p><p className="text-2xl font-bold text-crimson">{total - doneN - period.patients.filter((v) => !seen(v) && v.noShowAt).length}</p></div>
+        <div className="card p-3"><p className="text-xs text-muted">{L(locale, "ينتظرون", "Waiting")}</p><p className="text-2xl font-bold text-crimson">{canMark ? groups.waiting.length : total - doneN - groups.missed.length}</p></div>
       </div>
 
       {total > 6 && (
@@ -104,7 +115,12 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
         {groups.waiting.map((v) => (
           <div key={v.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
             <Who v={v} canOpenFile={canOpenFile} />
-            {canMark && <button type="button" onClick={() => mark(v, true)} className="btn btn-primary min-w-36 text-base"><Check size={18} /> {L(locale, "تم الكشف", "Seen")}</button>}
+            {canMark && (
+              <div className="flex shrink-0 gap-2">
+                <button type="button" onClick={() => mark(v, true)} className="btn btn-primary min-w-24 text-base"><Check size={18} /> {L(locale, "تم", "Done")}</button>
+                <button type="button" onClick={() => markAbsent(v, true)} className="btn btn-secondary"><UserX size={16} /> {L(locale, "غائب", "Absent")}</button>
+              </div>
+            )}
           </div>
         ))}
         {!groups.waiting.length && <p className="p-4 text-sm text-muted">{q ? L(locale, "لا توجد نتائج.", "No results.") : L(locale, "لا أحد ينتظر في هذه الفترة.", "Nobody is waiting in this period.")}</p>}
@@ -112,8 +128,10 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
 
       {groups.done.length > 0 && (
         <section className="card divide-y divide-line bg-paper">
-          <h2 className="p-4 font-bold text-ok">{L(locale, `تم الكشف (${groups.done.length})`, `Seen (${groups.done.length})`)}</h2>
-          {groups.done.map((v) => (
+          <button type="button" onClick={() => setShowDone((x) => !x)} className="flex w-full items-center justify-between p-4 text-start font-bold text-ok" aria-expanded={showDone}>
+            {L(locale, `تم الكشف (${groups.done.length})`, `Seen (${groups.done.length})`)}<ChevronDown size={18} className={cn("transition-transform", showDone && "rotate-180")} />
+          </button>
+          {showDone && groups.done.map((v) => (
             <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-4 opacity-80">
               <Who v={v} canOpenFile={canOpenFile} seenAt={v.seenAt} />
               {canMark && <button type="button" onClick={() => mark(v, false)} className="btn btn-ghost btn-sm"><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>}
@@ -128,7 +146,12 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
           {groups.missed.map((v) => (
             <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-4">
               <Who v={v} canOpenFile={canOpenFile} />
-              {canMark && <button type="button" onClick={() => mark(v, true)} className="btn btn-secondary btn-sm"><Check size={14} /> {L(locale, "حضر وتم الكشف", "Came and was seen")}</button>}
+              {canMark && (
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => markAbsent(v, false)} className="btn btn-ghost btn-sm"><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>
+                  <button type="button" onClick={() => mark(v, true)} className="btn btn-secondary btn-sm"><Check size={14} /> {L(locale, "حضر وتم الكشف", "Came and was seen")}</button>
+                </div>
+              )}
             </div>
           ))}
         </section>
@@ -162,8 +185,10 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
           {v.visitType === "urgent" && <span className="chip bg-warn-soft text-warn">{L(locale, "مستعجل", "Urgent")}</span>}
           {v.visitType === "emergency" && <span className="chip bg-err-soft text-err">{L(locale, "طوارئ", "Emergency")}</span>}
           {v.time && <span className="chip bg-paper">{t12(v.time, locale)}</span>}
+          {canReadForms && v.asks && <Link href={`/dashboard/bookings/${v.id}`} className="chip bg-blush text-crimson">{L(locale, "لديه أسئلة للطبيب", "Has questions")}</Link>}
+          {canReadForms && v.progress != null && <span className="chip bg-paper text-ink-soft">{v.progress < 0 ? L(locale, "يشعر أنه أسوأ", "Feels worse") : L(locale, `تحسّن ${v.progress * 10}%`, `${v.progress * 10}% better`)}</span>}
           {v.with.length > 0 && <span className="chip gap-1 bg-paper text-ink-soft"><Users size={12} />{L(locale, `مع: ${v.with.join("، ")}`, `With: ${v.with.join(", ")}`)}</span>}
-          {v.form ? (
+          {!forms ? null : v.form ? (
             canReadForms
               ? <button type="button" onClick={() => openForm(v)} className={cn("chip gap-1", v.flagged ? "bg-err-soft text-err" : v.form === "submitted" ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn")}>
                   {v.flagged ? <AlertTriangle size={12} /> : <ClipboardList size={12} />}{v.flagged ? L(locale, "الاستمارة: تحتاج انتباه", "Form: needs attention") : v.form === "submitted" ? L(locale, "الاستمارة", "Form") : L(locale, "استمارة غير مكتملة", "Unfinished form")}

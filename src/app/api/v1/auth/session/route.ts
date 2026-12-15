@@ -2,11 +2,12 @@ import { z } from "zod";
 import { NextResponse } from "next/server";
 import { signIn } from "@/server/auth/core";
 import { clientIp, currentViewer, setSessionCookie, userAgent } from "@/server/web/current";
-import { json } from "../../_lib";
+import { json, guardWrite } from "../../_lib";
 
 /** Sign in (cookie session). Native apps can reuse the same cookie or the token in the response later. */
 export async function POST(req: Request) {
   return json(async () => {
+    guardWrite(req);
     const d = z.object({ email: z.string().email(), password: z.string().min(1).max(200) }).parse(await req.json());
     const r = await signIn({ ...d, staff: false, ip: await clientIp(), userAgent: await userAgent() });
     await setSessionCookie(r.token, r.user.kind);

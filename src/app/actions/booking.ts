@@ -33,24 +33,33 @@ export async function wizardStateAction() {
   return act(async () => {
     const v = await currentViewer();
     if (!v || v.user.kind !== "patient") return { signedIn: false as const, staff: v?.user.kind === "staff" };
-    return { signedIn: true as const, verified: !!v.user.emailVerifiedAt, profiles: (await myProfiles(v.user.id)).map(safeProfile), email: v.user.email };
+    return { signedIn: true as const, verified: !!v.user.emailVerifiedAt, profiles: await withVisited((await myProfiles(v.user.id)).map(safeProfile)), email: v.user.email };
   });
 }
 
-const ProfileInput = z.object({ fullName: z.string().trim().min(5).max(150), age: z.coerce.number().int().min(0).max(120).nullable().optional(), phone: z.string().max(30), gender: z.enum(["male", "female", ""]).nullable().optional() });
+/** Patients who already attended a visit: the booking form does not ask "first visit or follow-up?" for them. */
+async function withVisited<T extends { id: string }>(ps: T[]) {
+  const { cameBefore } = await import("@/server/services/bookings");
+  const { db } = await import("@/server/db");
+  return Promise.all(ps.map(async (p) => ({ ...p, visited: await cameBefore(db, p.id) })));
+}
+
+const ProfileInput = z.object({ fullName: z.string().trim().min(5).max(150), age: z.coerce.number().int().min(0).max(120).nullable().optional(), phone: z.string().max(30), gender: z.enum(["male", "female", ""]).nullable().optional(),
+  birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => d <= new Date().toISOString().slice(0, 10) && d >= "1900-01-01").nullable().optional(),
+  medications: z.string().trim().max(1500).nullable().optional() });
 
 export async function createProfileAction(input: z.infer<typeof ProfileInput>) {
   return act(async () => {
     const v = await patient();
     const d = ProfileInput.parse(input);
-    return safeProfile(await createProfile({ accountId: v.user.id, fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null, createdBy: v.user.id }));
+    return safeProfile(await createProfile({ accountId: v.user.id, fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null, birthDate: d.birthDate, medications: d.medications, createdBy: v.user.id }));
   });
 }
 export async function updateProfileAction(id: string, input: z.infer<typeof ProfileInput>) {
   return act(async () => {
     const v = await patient();
     const d = ProfileInput.parse(input);
-    const r = await updateProfile(v.user.id, z.string().uuid().parse(id), { fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null });
+    const r = await updateProfile(v.user.id, z.string().uuid().parse(id), { fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null, birthDate: d.birthDate, medications: d.medications });
     return r && typeof r === "object" && "id" in r ? safeProfile(r as Parameters<typeof safeProfile>[0]) : r;
   });
 }

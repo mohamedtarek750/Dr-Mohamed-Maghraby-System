@@ -75,7 +75,7 @@ export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwn
       "bookings.view", "bookings.view_occupancy", "bookings.create_manual", "bookings.confirm_transfer",
       "bookings.reschedule", "bookings.reschedule_past", "patients.link_account", "bookings.cancel", "bookings.edit_notes", "bookings.set_meeting_link",
       "patients.view", "patients.view_contact", "patients.create", "patients.edit", "documents.upload",
-      "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view",
+      "payments.view", "payments.record_manual", "payments.view_receipts", "schedule.view", "schedule.manage", "schedule.manage_exceptions",
       "expenses.manage", "patients.followup", "forms.fill",
     ],
   },

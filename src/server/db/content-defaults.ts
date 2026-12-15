@@ -66,79 +66,97 @@ Choose the clinic nearest to you or the online consultation, pick a day and peri
   },
   "legal.privacy": {
     ar: `## ما الذي نجمعه ولماذا
-نجمع الاسم والسن ورقم الهاتف والبريد الإلكتروني وبيانات الحجز والدفع لتنظيم مواعيدك والتواصل معك. وإذا رفعت روشتات أو تحاليل أو أشعة فإنها تُحفظ لاستخدام الطبيب المعالج فقط.
+نجمع الاسم وتاريخ الميلاد أو السن ورقم الهاتف والبريد الإلكتروني وبيانات الحجز والدفع لتنظيم مواعيدك والتواصل معك. وإذا رفعت روشتات أو تحاليل أو أشعة، أو كتبت أدويتك وأسئلتك للطبيب، فإنها تُحفظ لاستخدام الطبيب المعالج.
+
+## المسؤول عن بياناتك
+العيادة هي المسؤولة عن بياناتك والمتحكمة فيها. أما الشركة التي تقدّم النظام تقنيًا فتعالج البيانات نيابة عن العيادة ووفق تعليماتها فقط، ولا تستخدمها لأي غرض آخر.
 
 ## من يرى بياناتك
-- الملفات الطبية (الروشتات والتحاليل والأشعة): الطبيب فقط.
-- موظفو الحجز: بيانات الحجز والتواصل فقط.
-- لا أحد غير ذلك. لا نبيع بياناتك ولا نشاركها مع أي جهة إعلانية.
+- لا يرى بياناتك إلا الطبيب والفريق المصرّح له في العيادة، وكلٌّ بقدر ما يحتاجه عمله: الملفات الطبية للطبيب، وبيانات الحجز والتواصل لموظفي الحجز.
+- لا يستطيع أي مريض رؤية بيانات مريض آخر.
+- لا نبيع بياناتك ولا نشاركها مع أي جهة إعلانية.
 
-## موافقتك على معالجة البيانات الصحية
-البيانات الصحية بيانات شخصية حساسة وفق قانون حماية البيانات الشخصية المصري رقم 151 لسنة 2020. نطلب موافقتك الصريحة عند إنشاء الحساب ونسجل وقتها ونسخة السياسة التي وافقت عليها.
+## أين تُحفظ بياناتك
+تُحفظ بياناتك وملفاتك على خوادم مزوّد استضافة سحابية في مدينة فرانكفورت بألمانيا. يحمل المزوّد شهادات أمان دولية معتمدة، وتُشفَّر البيانات أثناء تخزينها وأثناء نقلها. لا تُفتح الملفات إلا عبر روابط مؤقتة بعد التحقق من الصلاحية، وكل فتح لملف مريض أو مستند يُسجَّل في سجل العمليات.
 
-## التخزين والأمان
-تُحفظ البيانات مشفّرة أثناء النقل، والملفات في مخزن خاص لا يُفتح إلا عبر روابط مؤقتة بعد التحقق من الصلاحية. كل فتح لملف مريض أو مستند يُسجَّل في سجل العمليات.
+## موافقتك
+البيانات الصحية بيانات شخصية حساسة وفق قانون حماية البيانات الشخصية المصري رقم 151 لسنة 2020. ولأن الخوادم خارج مصر، نطلب عند إنشاء الحساب موافقتك الصريحة على معالجة بياناتك الصحية وعلى نقلها وتخزينها خارج مصر، ونسجل وقت موافقتك ونسخة السياسة التي وافقت عليها.
 
 ## مدة الاحتفاظ
 نحتفظ بالبيانات طوال فترة استخدامك للخدمة. عند طلب الحذف نحذف بياناتك ونُبقي فقط على السجلات المالية بعد إخفاء هويتها، كما يلزم القانون.
 
 ## حقوقك
-لك حق الاطلاع على بياناتك وتصحيحها وطلب نسخة منها أو حذفها، من صفحة الإعدادات في حسابك أو بالتواصل معنا.
+لك حق الاطلاع على بياناتك وتصحيحها وتنزيل نسخة منها ومن ملفاتك أو حذفها، من صفحة الإعدادات في حسابك أو بالتواصل معنا.
 
 ## التواصل
 للاستفسار عن الخصوصية تواصل معنا على أرقام العيادة المعروضة في صفحة التواصل.`,
     en: `## What we collect and why
-We collect your name, age, phone number, email address, and booking and payment details to organise your appointments and contact you. Prescriptions, lab results or scans you upload are kept for the treating doctor's use only.
+We collect your name, date of birth or age, phone number, email address, and booking and payment details to organise your appointments and contact you. Prescriptions, lab results or scans you upload, and the medicines and questions you write for the doctor, are kept for the treating doctor's use.
+
+## Who is responsible for your data
+The clinic is responsible for your data and controls it. The company that provides the system technically processes the data on the clinic's behalf and on its instructions only, and uses it for nothing else.
 
 ## Who can see your data
-- Medical documents (prescriptions, lab results, scans): the doctor only.
-- Booking staff: booking and contact details only.
-- Nobody else. We do not sell your data or share it with advertisers.
+- Only the doctor and the clinic's authorised team, each as far as their work needs: medical files for the doctor, booking and contact details for booking staff.
+- No patient can see another patient's data.
+- We do not sell your data or share it with advertisers.
 
-## Your consent to processing health data
-Health data is sensitive personal data under Egypt's Personal Data Protection Law (Law 151 of 2020). We ask for your explicit consent when you create an account and record when you gave it and which policy version you accepted.
+## Where your data is kept
+Your data and files are kept on the servers of a cloud hosting provider in Frankfurt, Germany. The provider holds recognised international security certifications, and data is encrypted at rest and in transit. Files open only through short-lived links after your access is checked, and every time a patient file or document is opened it is recorded in the audit log.
 
-## Storage and security
-Data is encrypted in transit. Files are kept in a private store and open only through short-lived links after your access is checked. Every time a patient file or document is opened, it is recorded in the audit log.
+## Your consent
+Health data is sensitive personal data under Egypt's Personal Data Protection Law (Law 151 of 2020). Because the servers are outside Egypt, when you create an account we ask for your explicit consent to the processing of your health data and to its transfer and storage outside Egypt, and we record when you gave it and which policy version you accepted.
 
 ## Retention
 We keep your data while you use the service. When you ask for deletion we delete your data and keep only anonymised financial records, as the law requires.
 
 ## Your rights
-You can access, correct, export or delete your data from your account settings or by contacting us.
+You can access, correct, download (data and files) or delete your data from your account settings or by contacting us.
 
 ## Contact
 For privacy questions, contact us on the clinic numbers shown on the Contact page.`,
   },
   "legal.terms": {
     ar: `## استخدام الموقع
-هذا الموقع مخصص لحجز المواعيد مع د. محمد مغربي وإدارة حجوزاتك، ولا يقدم أي استشارة طبية.
+هذا الموقع مخصص لحجز المواعيد مع د. محمد مغربي وإدارة حجوزاتك وملفاتك، ولا يقدم أي استشارة طبية.
 
 ## الحساب
 أنت مسؤول عن صحة البيانات التي تدخلها وعن سرية كلمة المرور. يمكنك إضافة أكثر من مريض في حساب واحد (مثل طفل أو قريب مسن) بشرط أن تكون مخولًا بذلك.
 
 ## الحجز والدفع
-يتأكد الحجز بعد نجاح الدفع أو مراجعة التحويل. الأسعار المعروضة وقت الحجز هي التي تُطبق على حجزك. الدخول بأسبقية الحضور داخل الفترة.
+يتأكد الحجز بعد نجاح الدفع أو مراجعة التحويل. الأسعار المعروضة وقت الحجز هي التي تُطبق على حجزك. تفاصيل الحجز والإلغاء والاسترداد في صفحة سياسة الحجز.
 
 ## سوء الاستخدام
 يحق للعيادة إيقاف الحجز الأونلاين لأي حساب يسيء استخدام النظام، مثل حجز أماكن متكررة دون دفع.
 
+## بياناتك
+العيادة هي المسؤولة عن بياناتك. تُحفظ البيانات على خوادم في فرانكفورت بألمانيا لدى مزوّد يحمل شهادات أمان دولية، وتُشفَّر أثناء التخزين والنقل، ولا يراها إلا الطبيب والفريق المصرّح له. التفاصيل في سياسة الخصوصية.
+
+## مزوّد التقنية
+تقدّم النظامَ تقنيًا شركةٌ متخصصة نيابة عن العيادة. يقتصر دورها على تشغيل النظام وحفظ البيانات وتأمينها، ولا تقدّم أي خدمة طبية، ولا تتدخل في التشخيص أو العلاج أو في العلاقة بينك وبين العيادة، ولا تتحمل مسؤولية القرارات الطبية أو المواعيد أو المبالغ المدفوعة للعيادة. وفي كل الأحوال تقتصر مسؤوليتها على ما يفرضه القانون.
+
 ## التعديلات
-قد نحدّث هذه الشروط، ويظهر تاريخ آخر تحديث أعلى الصفحة.`,
+قد نحدّث هذه الشروط من وقت لآخر، وتسري النسخة المنشورة على الموقع.`,
     en: `## Using the site
-This site is for booking appointments with Dr. Mohamed Maghraby and managing your bookings. It gives no medical advice.
+This site is for booking appointments with Dr. Mohamed Maghraby and managing your bookings and files. It gives no medical advice.
 
 ## Your account
 You are responsible for the accuracy of the details you enter and for keeping your password secret. You can add more than one patient to one account (for example a child or an elderly relative) if you are authorised to do so.
 
 ## Booking and payment
-A booking is confirmed once the payment succeeds or the transfer is checked. The price shown when you book is the price applied to your booking. Entry is in order of arrival within the period.
+A booking is confirmed once the payment succeeds or the transfer is checked. The price shown when you book is the price applied to your booking. Booking, cancellation and refund details are in the booking policy.
 
 ## Misuse
 The clinic may stop online booking for any account that misuses the system, for example by repeatedly holding places without paying.
 
+## Your data
+The clinic is responsible for your data. It is kept on servers in Frankfurt, Germany, with a provider that holds international security certifications, encrypted at rest and in transit, and seen only by the doctor and the authorised team. Details are in the privacy policy.
+
+## Technology provider
+The system is provided technically by a specialist company on the clinic's behalf. Its role is limited to running the system and keeping the data safe. It provides no medical service, takes no part in diagnosis, treatment or your relationship with the clinic, and is not responsible for medical decisions, appointments or amounts paid to the clinic. In any case its liability is limited to what the law requires.
+
 ## Changes
-We may update these terms. The last-updated date is shown at the top of the page.`,
+We may update these terms from time to time; the version published on the site applies.`,
   },
   "legal.disclaimer": {
     ar: `## إخلاء المسؤولية الطبية

@@ -334,10 +334,22 @@ export type MergeInput = { branchId: string; date: string; sessionIds: string[];
  * Everybody booked in them moves to the new period, gets an e-mail, goes on the "Must inform" list and may move once
  * for free or cancel for a full refund until the period starts. The old periods stay closed on that date only.
  */
-export async function mergePeriods(a: Actor, input: MergeInput) {
+/**
+ * One date only: a period runs at another time (or with other places) that day, the weekly schedule stays as it is.
+ * The same mechanics as joining periods, with a single period: everyone booked moves with it and is told.
+ */
+export async function changePeriodForDay(a: Actor, input: Omit<MergeInput, "sessionIds"> & { sessionId: string }) {
+  const [src] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, input.sessionId));
+  if (!src) fail("not_found", 404);
+  if (src!.startTime === input.startTime && src!.endTime === input.endTime) fail("same_time");
+  return mergePeriods(a, { ...input, sessionIds: [input.sessionId] }, { single: true });
+}
+
+export async function mergePeriods(a: Actor, input: MergeInput, opts: { single?: boolean } = {}) {
   need(a, "schedule.manage_exceptions");
   const ids = [...new Set(input.sessionIds)];
-  if (ids.length < 2) fail("merge_needs_two");
+  if (opts.single ? ids.length !== 1 : ids.length < 2) fail("merge_needs_two");
+  const why = opts.single ? "day_change" : "merged";
   if (!isDate(input.date) || input.startTime >= input.endTime) fail("invalid_input");
   if (input.date < cairoDate()) fail("past_date");
   const startsAt = cairoToUtc(input.date, input.startTime), endsAt = cairoToUtc(input.date, input.endTime);
@@ -368,7 +380,7 @@ export async function mergePeriods(a: Actor, input: MergeInput) {
 
   await db.transaction(async (tx) => {
     const [ex] = await tx.insert(schema.scheduleExceptions).values({ branchId: input.branchId, date: input.date, kind: "extra", startTime: input.startTime, endTime: input.endTime,
-      capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, reason: "merged" }).returning();
+      capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent, reason: why }).returning();
     const fields = { status: "open", startTime: input.startTime, endTime: input.endTime, startsAt, endsAt, capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent,
       templateId: null, exceptionId: ex.id, meetingLink: sources.find((s) => s.meetingLink)?.meetingLink ?? null };
     // a merged period that starts when one of the old ones started takes over that row (one period per start time)
@@ -382,13 +394,13 @@ export async function mergePeriods(a: Actor, input: MergeInput) {
     for (const s of sources) {
       // the old period does not come back on this date: its weekly period is left out, its one-off period is removed
       if (s.templateId) {
-        await tx.insert(schema.scheduleExceptions).values({ branchId: s.branchId, date: s.date, kind: "removed", templateId: s.templateId, startTime: s.startTime, endTime: s.endTime, reason: "merged" });
+        await tx.insert(schema.scheduleExceptions).values({ branchId: s.branchId, date: s.date, kind: "removed", templateId: s.templateId, startTime: s.startTime, endTime: s.endTime, reason: why });
         await tx.delete(schema.scheduleExceptions).where(and(eq(schema.scheduleExceptions.branchId, s.branchId), eq(schema.scheduleExceptions.date, s.date), eq(schema.scheduleExceptions.kind, "keep"), eq(schema.scheduleExceptions.templateId, s.templateId)));
       }
       if (s.exceptionId) await tx.delete(schema.scheduleExceptions).where(and(eq(schema.scheduleExceptions.id, s.exceptionId), eq(schema.scheduleExceptions.kind, "extra")));
       for (const x of booked.filter((x) => x.session.id === s.id)) {
         await tx.update(schema.bookings).set({ sessionId: target.id, callStatus: "not_called", freeChangeUntil: target.startsAt }).where(eq(schema.bookings.id, x.booking.id));
-        await tx.insert(schema.bookingEvents).values({ bookingId: x.booking.id, type: "moved_by_schedule_change", data: { from: `${s.startTime}-${s.endTime}`, to: `${input.startTime}-${input.endTime}`, date: s.date, merged: true } });
+        await tx.insert(schema.bookingEvents).values({ bookingId: x.booking.id, type: "moved_by_schedule_change", data: { from: `${s.startTime}-${s.endTime}`, to: `${input.startTime}-${input.endTime}`, date: s.date, merged: !opts.single } });
         await addNotice(tx, x.booking.id, "time_changed", slot(s), after);
         moved.push({ bookingId: x.booking.id, before: slot(s) });
       }
@@ -404,11 +416,13 @@ export async function mergePeriods(a: Actor, input: MergeInput) {
     if (moved.length) {
       await tx.insert(schema.staffAlerts).values({
         kind: "schedule_moved",
-        message: `تم دمج فترات ${br?.nameAr ?? ""} يوم ${fmtDate(input.date, "ar")} (${label(sources)}) في فترة واحدة ${input.startTime}–${input.endTime}، ونُقل ${moved.length} مريض إليها. وصل كل مريض بريد بالموعد الجديد، وهم في قائمة «يجب الإبلاغ» في شاشة مكالمات التأكيد.`,
+        message: opts.single
+          ? `تغيّر وقت فترة ${br?.nameAr ?? ""} يوم ${fmtDate(input.date, "ar")} وحده من ${label(sources)} إلى ${input.startTime}–${input.endTime}، وانتقل معها ${moved.length} مريض. وصل كل مريض بريد بالموعد الجديد، وهم في قائمة «يجب الإبلاغ» في شاشة مكالمات التأكيد.`
+          : `تم دمج فترات ${br?.nameAr ?? ""} يوم ${fmtDate(input.date, "ar")} (${label(sources)}) في فترة واحدة ${input.startTime}–${input.endTime}، ونُقل ${moved.length} مريض إليها. وصل كل مريض بريد بالموعد الجديد، وهم في قائمة «يجب الإبلاغ» في شاشة مكالمات التأكيد.`,
       });
     }
   });
-  await audit(a.id, "schedule.periods_merged", "branch", input.branchId, { date: input.date, from: sources.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime })), to: { startTime: input.startTime, endTime: input.endTime, capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent }, moved: moved.length });
+  await audit(a.id, opts.single ? "schedule.period_changed_for_day" : "schedule.periods_merged", "branch", input.branchId, { date: input.date, from: sources.map((s) => ({ id: s.id, startTime: s.startTime, endTime: s.endTime })), to: { startTime: input.startTime, endTime: input.endTime, capacityRegular: input.capacityRegular, capacityUrgent: input.capacityUrgent }, moved: moved.length });
   for (const m of moved) {
     await notifyBooking(m.bookingId, "schedule_changed", {
       note: `دمجت العيادة فترات يوم ${fmtDate(input.date, "ar")} في فترة واحدة من ${fmtTime12(input.startTime, "ar")} إلى ${fmtTime12(input.endTime, "ar")}، ونُقل حجزك إليها (كان من ${fmtTime12(m.before.startTime, "ar")} إلى ${fmtTime12(m.before.endTime, "ar")}). إن لم يناسبك الموعد الجديد يمكنك نقله مرة واحدة مجانًا من صفحة حجوزاتك، أو إلغاؤه واسترداد المبلغ كاملًا بالتواصل معنا على واتساب، حتى بداية الموعد. / The clinic joined the periods of ${fmtDate(input.date, "en")} into one period from ${fmtTime12(input.startTime, "en")} to ${fmtTime12(input.endTime, "en")} and your booking moved to it (it was ${fmtTime12(m.before.startTime, "en")} – ${fmtTime12(m.before.endTime, "en")}). If the new time does not suit you, you can move it once for free from your bookings page, or contact us on WhatsApp to cancel it for a full refund, until the appointment starts.`,

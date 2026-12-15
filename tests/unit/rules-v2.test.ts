@@ -47,7 +47,8 @@ describe("online consultations", () => {
     expect(onlineTier("EG", "SA")).toBe("egypt");
     expect(onlineTier("AE", "EG")).toBe("egyptianAbroad");
     expect(onlineTier("DE", "DE")).toBe("foreignAbroad");
-    const s = await makeSession("online", 240, [13, 2]); // more than a week away: normal prices
+    await setSetting("onlineSeats", { ...DEFAULTS.onlineSeats, seats: { egyptian: 0, resident: 13, abroad: 0, foreign: 0, urgent: 2 } });
+    const s = await makeSession("online", 240, [13, 2]);
     const p = await makePatient();
     await expect(hold(p, s.id, "regular", { residenceCountry: "DE", nationality: "DE" })).rejects.toThrow("passport_required"); // living outside Egypt needs a passport
     const sharp = (await import("sharp")).default;
@@ -64,7 +65,7 @@ describe("online consultations", () => {
     expect((await hold(eg, s.id, "regular", { residenceCountry: "EG", nationality: "SA" })).price).toBe(3000);
     const ab = await makePatient(); // an Egyptian living abroad still needs one
     await expect(hold(ab, s.id, "regular", { residenceCountry: "SA", nationality: "EG" })).rejects.toThrow("passport_required");
-    // abroad patients take the shared place at their normal price; Egypt residents get the regular place
+    // patients abroad have no group of their own here, so they took the urgent places at their own price; Egypt residents get the regular place
     const { onlineQuote } = await import("@/server/services/bookings");
     expect(await onlineQuote(s.id, "EG", "EG")).toMatchObject({ available: true, visitType: "regular", urgentOnly: false, price: 3000 });
     const byCountry = await patientsByCountry();

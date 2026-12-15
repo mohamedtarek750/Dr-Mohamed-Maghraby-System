@@ -15,6 +15,7 @@ export default async function VisitFormPage({ params }: { params: Promise<{ loca
   setRequestLocale(locale);
   const v = await requirePatient(locale);
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
+  if (!(await (await import("@/server/services/settings")).getSetting("clinicRules")).visitForms) notFound(); // the doctor went back to paper forms
   const f = await formFor({ kind: "patient", userId: v.user.id }, id).catch((e) => { if (isServiceError(e)) notFound(); throw e; });
   const back = `/account/bookings/${id}`;
   const header = (

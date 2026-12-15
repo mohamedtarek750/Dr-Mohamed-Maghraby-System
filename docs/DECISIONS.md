@@ -52,6 +52,20 @@ Choices made during the build where the specification left room, or where a libr
 - **Calendar shows every branch together**, each card naming its branch.
 - **Home:** no attendance list (no-show is marked on the booking page when needed).
 
+## Round 9 (December 2026)
+
+- **Follow-up is worked out when read** (`FOLLOW_UP_SQL`, `followUpIds`): a visit is a follow-up when the patient has an earlier confirmed, not-missed visit in a period that was not cancelled, or when it was booked as one. Nothing stored changes; old bookings show the right form.
+- **Online places are groups** (`onlineSeats`: egyptian, resident, abroad, foreign, urgent), each with a number of places and a price. A patient takes the first free place of their own groups, then the urgent place. The urgent place never costs less than the patient's own price. `releaseHours` before the period, unused places open to the groups chosen in `releaseTo`, always at the booker's own group price. Saving the groups resizes every online template and future open period. The old `onlinePricing` and `onlineRules` settings are no longer read.
+- **Owner-only decisions** (`clinicRules`, `monthlyReport`, closing a branch or the online service). A branch closes only with no upcoming bookings left (`branch_has_bookings`).
+- **Clinic day**: «تم» and «غائب» on each waiting patient; the absent list is visible to booking and confirmation staff. The doctor can turn attendance marking and visit forms off.
+- **The clinic manager runs the whole schedule** (`schedule.manage`, `schedule.manage_exceptions`), including changing one period's time for a single day.
+- **Patient space** moved out of the marketing site (`(portal)` route group): home with pending forms, next visit, visit summary and medicines; visits with the patient's own progress rating (-1 = worse, 0–10 = 0–100 %); prescriptions per visit with missing ones marked; questions for the doctor; all files as one zip. The doctor sees ratings, questions and medicines (`forms.view`).
+- **Dark mode** is for the system only (patient space and dashboard): the `dark` class on `<html>`, stored per browser, removed on the public site.
+- **Settings in calm rows**: each setting opens a small dialog (patients and staff).
+- **Legal**: terms and privacy say where data is kept (Frankfurt, Germany), the consent to keeping it outside Egypt (Law 151 of 2020), that the clinic controls the data and the technology provider only processes it, and the provider's limited liability. Consent version `2026-12-15`. Uploaded files are stored in the database (Frankfurt); turning on blob storage would move new files elsewhere and the text would need changing.
+- **Monthly report** by e-mail to owner accounts on the 1st (Cairo) for the month before, once per month (`monthly_report_YYYY-MM` marker). Nationality is known only for online bookings; clinic patients count as Egyptian.
+- **Credit line** "Created by Clinivly" (`src/lib/brand.ts`) at the bottom of the site, the patient space and the dashboard.
+
 ## Assumptions to confirm with the owner (also in the README)
 
 | Item | Default used |

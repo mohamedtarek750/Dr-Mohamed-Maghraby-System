@@ -1,3 +1,4 @@
+import { FOLLOW_UP_SQL } from "./bookings";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { sendEmail } from "../providers/email";
@@ -18,8 +19,8 @@ export async function sendMorningDigest(date: string) {
       count(b.id) filter (where b.visit_type = 'regular')::int as regular,
       count(b.id) filter (where b.visit_type = 'urgent')::int as urgent,
       count(b.id) filter (where b.visit_type = 'emergency')::int as emergency,
-      count(b.id) filter (where b.is_follow_up)::int as follow_ups,
-      count(b.id) filter (where not b.is_follow_up)::int as first_visits
+      count(b.id) filter (where ${FOLLOW_UP_SQL("b")})::int as follow_ups,
+      count(b.id) filter (where b.id is not null and not ${FOLLOW_UP_SQL("b")})::int as first_visits
     from sessions s join branches br on br.id = s.branch_id
     left join bookings b on b.session_id = s.id and b.status = 'confirmed'
     where s.date = ${date} and s.status = 'open'
@@ -34,7 +35,7 @@ export async function sendMorningDigest(date: string) {
     ? rows.map((r) => `• ${r.name_ar}${r.is_online ? "" : ` (${t12(r.start_time)} – ${t12(r.end_time)})`}: ${Number(r.regular) + Number(r.urgent)} مريض — ${r.first_visits} كشف أول و${r.follow_ups} متابعة${Number(r.urgent) ? `، منهم ${r.urgent} مستعجل` : ""}${Number(r.emergency) ? `، و${r.emergency} طوارئ` : ""}`)
     : ["لا توجد فترات عمل اليوم."];
   const lines = emergencies ? [...periodLines, `• حالات طوارئ: ${emergencies}`] : periodLines;
-  const pts = (await db.execute(sql`select br.name_ar, br.is_online, s.start_time, b.visit_type, b.is_follow_up, b.appointment_time, b.call_by_phone, p.full_name
+  const pts = (await db.execute(sql`select br.name_ar, br.is_online, s.start_time, b.visit_type, ${FOLLOW_UP_SQL("b")} as is_follow_up, b.appointment_time, b.call_by_phone, p.full_name
     from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
     where s.date = ${date} and b.status = 'confirmed' and s.status in ('open', 'emergency')
     order by br.name_ar, s.start_time, b.appointment_time nulls last, b.visit_type, p.full_name`)) as unknown as { name_ar: string; is_online: boolean; start_time: string; visit_type: string; is_follow_up: boolean; appointment_time: string | null; call_by_phone: boolean; full_name: string }[];
@@ -77,7 +78,7 @@ async function ownerEmails() {
 /** Bookings + patients CSVs in one zip; AES-256 encrypted when BACKUP_ZIP_PASSWORD is set (never commit it). */
 export async function backupZip(date: string) {
   const bookings = (await db.execute(sql`
-    select b.code, s.date, s.start_time, br.name_ar as branch, b.visit_type, b.status, b.is_follow_up, b.no_show_at is not null as no_show,
+    select b.code, s.date, s.start_time, br.name_ar as branch, b.visit_type, b.status, ${FOLLOW_UP_SQL("b")} as is_follow_up, b.no_show_at is not null as no_show,
       'P-' || lpad(p.file_no::text, 5, '0') as file_no, p.full_name, p.phone, b.price, b.amount_paid, b.source, b.residence_country, b.created_at
     from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id join patient_profiles p on p.id = b.patient_id
     order by s.date desc, s.start_time`)) as unknown as Record<string, unknown>[];
@@ -169,4 +170,63 @@ export async function alertPhoneCalls(today: string) {
     n++;
   }
   return n;
+}
+
+/**
+ * Monthly report to the doctor (owner accounts, looked up when it is sent), on the 1st for the month before:
+ * visits that took place, online visits, patients who are not Egyptian and their nationalities, income and profit.
+ * Sent once per month even if the daily job runs again; can be turned off by the doctor.
+ */
+export async function sendMonthlyReport(today: string) {
+  if (!today.endsWith("-01")) return 0;
+  const { getSetting } = await import("./settings");
+  if (!(await getSetting("monthlyReport")).enabled) return 0;
+  const [y, mo] = today.split("-").map(Number);
+  const month = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`;
+  const markKey = `monthly_report_${month}`;
+  const [done] = await db.select().from(schema.settings).where(eq(schema.settings.key, markKey));
+  if (done) return 0;
+  const to = await ownerEmails();
+  if (!to.length) return 0;
+  const from = `${month}-01`, until = today;
+  const visits = (await db.execute(sql`
+    select b.visit_type, br.is_online, ${FOLLOW_UP_SQL("b")} as follow, br.name_ar as branch, b.patient_id, b.nationality
+    from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id
+    where b.status = 'confirmed' and b.no_show_at is null and s.status <> 'cancelled' and s.date >= ${from} and s.date < ${until} and s.starts_at <= now()`)) as unknown as
+    { visit_type: string; is_online: boolean; follow: boolean; branch: string; patient_id: string; nationality: string | null }[];
+  const missed = (await db.execute(sql`select count(*)::int as n from bookings b join sessions s on s.id = b.session_id
+    where b.no_show_at is not null and s.date >= ${from} and s.date < ${until}`)) as unknown as { n: number }[];
+  const { countryName } = await import("@/lib/countries");
+  const foreign = new Map<string, Set<string>>();
+  for (const v of visits) if (v.nationality && v.nationality !== "EG") (foreign.get(v.nationality) ?? foreign.set(v.nationality, new Set()).get(v.nationality)!).add(v.patient_id);
+  const byBranch = new Map<string, number>();
+  for (const v of visits) byBranch.set(v.branch, (byBranch.get(v.branch) ?? 0) + 1);
+  const { profitForYear } = await import("./business");
+  const p = (await profitForYear(Number(month.slice(0, 4)))).find((x) => x.month === month);
+  const egp = (n: number) => `${n.toLocaleString("en-US")} جنيه`;
+  const n = (k: string) => visits.filter((v) => v.visit_type === k).length;
+  const lines = [
+    `تقرير شهر ${month}`,
+    "",
+    `الحالات التي تم الكشف عليها: ${visits.length}`,
+    `• كشف أول: ${visits.filter((v) => !v.follow).length} — متابعة: ${visits.filter((v) => v.follow).length}`,
+    `• عادي: ${n("regular")} — مستعجل: ${n("urgent")} — طوارئ: ${n("emergency")}`,
+    ...[...byBranch].map(([b, c]) => `• ${b}: ${c}`),
+    `• حجزوا ولم يحضروا: ${Number(missed[0]?.n ?? 0)}`,
+    "",
+    `الاستشارات الأونلاين: ${visits.filter((v) => v.is_online).length}`,
+    "",
+    `مرضى غير مصريين: ${[...foreign.values()].reduce((s, x) => s + x.size, 0)}`,
+    ...[...foreign].sort((a, b) => b[1].size - a[1].size).map(([c, s]) => `• ${countryName(c, "ar")}: ${s.size}`),
+    "",
+    `الإيرادات: ${egp(p?.revenue ?? 0)}`,
+    `المبالغ المرتجعة: ${egp(p?.refunds ?? 0)}`,
+    `المرتبات: ${egp(p?.salaries ?? 0)} — الإيجار والأقساط: ${egp(p?.fixed ?? 0)} — مصاريف أخرى: ${egp(p?.other ?? 0)}`,
+    `صافي الربح: ${egp(p?.profit ?? 0)}`,
+    "",
+    `التفاصيل في لوحة التحكم: ${env.appUrl()}/dashboard/profit`,
+  ];
+  for (const e of to) await sendEmail({ to: e, subject: `التقرير الشهري — ${month}`, text: lines.join("\n") });
+  await db.insert(schema.settings).values({ key: markKey, value: { at: new Date().toISOString(), to: to.length } }).onConflictDoNothing();
+  return to.length;
 }

@@ -2,7 +2,6 @@ import { setRequestLocale } from "next-intl/server";
 import { getContent } from "@/server/services/clinic";
 import { JsonLd, pageMeta, parseFaq } from "@/lib/seo";
 import { L } from "@/lib/l";
-import { fmtDate } from "@/server/lib/time";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -27,7 +26,6 @@ export default async function Faq({ params }: { params: Promise<{ locale: string
           </details>
         ))}
       </div>
-      {faq && <p className="mt-6 text-xs text-muted">{L(locale, "آخر تحديث", "Last updated")}: {fmtDate(faq.updatedAt, locale)}</p>}
     </div>
   );
 }

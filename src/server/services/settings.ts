@@ -51,6 +51,28 @@ export type OnlineRules = {
   abroadSoonPriceDays: number;
 };
 
+/** The doctor's own rules for the clinic-day screen and the visit forms. Only the Owner changes them. */
+export type ClinicRules = {
+  /** the clinic-day screen shows the "Done" and "Absent" buttons (to the doctor and anyone given "visits.mark_seen") */
+  markAttendance: boolean;
+  /** patients fill a visit form before the visit; off = paper forms, nothing is asked or shown */
+  visitForms: boolean;
+};
+
+/** Online places are split into groups; each group has its own number of places in every online period and its own price. */
+export type SeatCat = "egyptian" | "resident" | "abroad" | "foreign" | "urgent";
+export const SEAT_CATS: SeatCat[] = ["egyptian", "resident", "abroad", "foreign", "urgent"];
+export type OnlineSeats = {
+  seats: Record<SeatCat, number>;
+  prices: Record<SeatCat, number>;
+  /** this many hours before the period, places nobody took open to other groups (0 = never) */
+  releaseHours: number;
+  /** who may take an opened place: urgent bookings (at the urgent price), patients abroad, non-Egyptians (at their own price) */
+  releaseTo: { urgent: boolean; abroad: boolean; foreign: boolean };
+};
+/** The monthly summary e-mailed to the doctor (Owner accounts only, read at sending time). */
+export type MonthlyReport = { enabled: boolean };
+
 export const DEFAULTS = {
   policy: {
     holdOnlineMin: 10, holdTransferMin: 120, bookingWindowDays: 30, closeBeforeMin: 60,
@@ -75,6 +97,13 @@ export const DEFAULTS = {
   transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59", receiptWindowMin: 20, reviewAlertMin: 120, maxPendingPerPeriod: 3, strikeLimit: 2 } as Transfer,
   restCycle: REST_CYCLE_DEFAULT as RestCycle,
   onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } as OnlinePricing,
+  clinicRules: { markAttendance: true, visitForms: true } as ClinicRules,
+  onlineSeats: {
+    seats: { egyptian: 0, resident: 1, abroad: 0, foreign: 0, urgent: 1 },
+    prices: { egyptian: 3000, resident: 3000, abroad: 5000, foreign: 10000, urgent: 4000 },
+    releaseHours: 48, releaseTo: { urgent: true, abroad: true, foreign: true },
+  } as OnlineSeats,
+  monthlyReport: { enabled: true } as MonthlyReport,
   onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: false, foreignAbroad: false }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "", abroadRegularOpenHours: 48, abroadSoonPriceDays: 7 } as OnlineRules,
 };
 type Defaults = typeof DEFAULTS;

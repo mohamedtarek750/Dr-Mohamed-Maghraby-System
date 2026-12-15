@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "@/i18n/navigation";
 import { useErr, Alert } from "../ui/form";
 import { useLocale } from "next-intl";
-import { CalendarX, CalendarPlus, Users, Pencil, Trash2, Plus, Combine } from "lucide-react";
+import { CalendarX, CalendarPlus, Users, Pencil, Trash2, Plus, Combine, Clock } from "lucide-react";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, useSave, useDirty, useToast, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
 import { AffectedList, type AffectedBooking } from "./affected-list";
@@ -18,16 +18,16 @@ const ONLINE_START = "20:30", ONLINE_END = "22:30";
 const dayName = (d: number, locale: string) => DAYS[d][locale === "en" ? 1 : 0];
 const dateLabel = (d: string, locale: string) => new Intl.DateTimeFormat(locale === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(d + "T12:00:00Z"));
 
-export function ScheduleManager({ branchId, isOnline, urgentOffered, templates, exceptions, canManage, canExceptions }: {
-  branchId: string; isOnline: boolean; urgentOffered: boolean; templates: Tpl[]; exceptions: Exc[]; canManage: boolean; canExceptions: boolean;
+export function ScheduleManager({ branchId, isOnline, urgentOffered, templates, exceptions, canManage, canExceptions, part }: {
+  branchId: string; isOnline: boolean; urgentOffered: boolean; templates: Tpl[]; exceptions: Exc[]; canManage: boolean; canExceptions: boolean; part?: "fixed" | "exceptions";
 }) {
   const locale = useLocale();
   const active = templates.filter((t) => t.active);
   return (
     <div className="space-y-4">
-      {canManage && (isOnline ? <OnlineDays branchId={branchId} templates={active} /> : <WeeklyClinic branchId={branchId} templates={active} urgentOffered={urgentOffered} />)}
-      {canExceptions && <SpecialDays branchId={branchId} isOnline={isOnline} urgentOffered={urgentOffered} exceptions={exceptions} canManage={canManage} />}
-      {!canManage && !canExceptions && <p className="text-muted">{L(locale, "ليست لديك صلاحية تعديل المواعيد.", "You cannot change the schedule.")}</p>}
+      {part !== "exceptions" && canManage && (isOnline ? <OnlineDays branchId={branchId} templates={active} /> : <WeeklyClinic branchId={branchId} templates={active} urgentOffered={urgentOffered} />)}
+      {part !== "fixed" && canExceptions && <SpecialDays branchId={branchId} isOnline={isOnline} urgentOffered={urgentOffered} exceptions={exceptions} canManage={canManage} />}
+      {part !== "fixed" && !canManage && !canExceptions && <p className="text-muted">{L(locale, "ليست لديك صلاحية تعديل المواعيد.", "You cannot change the schedule.")}</p>}
     </div>
   );
 }
@@ -40,7 +40,7 @@ function WeeklyClinic({ branchId, templates, urgentOffered }: { branchId: string
   return (
     <section className="card p-4 sm:p-5">
       <h2 className="text-lg font-bold">{L(locale, "مواعيد كل أسبوع", "Every week")}</h2>
-      <p className="mb-3 text-sm text-muted">{L(locale, "هذه المواعيد تتكرر كل أسبوع. اضغط «تعديل» لتغيير فترة، أو «إضافة فترة» لإضافة فترة جديدة في اليوم.", "These repeat every week. Tap “Edit” to change a period or “Add period” to add one.")}</p>
+      <p className="mb-3 text-sm text-muted">{L(locale, "هذه المواعيد تتكرر كل أسبوع تلقائيًا. «تعديل» هنا يغيّر كل الأسابيع القادمة. لتغيير يوم واحد فقط استخدم «الاستثناءات» بالأسفل.", "These repeat every week automatically. “Edit” here changes every coming week. To change one day only, use “Exceptions” below.")}</p>
       {del.view}
       <div className="divide-y divide-line">
         {ORDER.map((d) => {
@@ -135,6 +135,7 @@ function PeriodSheet({ branchId, weekday, tpl, urgentOffered, onClose }: { branc
         {bad && <p className="text-sm font-semibold text-err">{L(locale, "وقت النهاية يجب أن يكون بعد وقت البداية.", "The end time must be after the start time.")}</p>}
         <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.capacityRegular} onChange={(x) => setV({ ...v, capacityRegular: x })} />
         {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.capacityUrgent} onChange={(x) => setV({ ...v, capacityUrgent: x })} />}
+        {tpl && <p className="rounded-xl bg-warn-soft p-3 text-sm font-semibold text-warn">{L(locale, `هذا التعديل يغيّر فترة كل ${dayName(weekday, locale)} من التاريخ الذي تختاره. لتغيير يوم واحد فقط أغلق هذه النافذة واختر «تغيير وقت فترة ليوم واحد» من الاستثناءات.`, `This changes the period on every ${dayName(weekday, locale)} from the date you pick. For one day only, close this and choose “Change a period's time for one day” under Exceptions.`)}</p>}
         {tpl && (
           <div>
             <span className="label">{L(locale, "يبدأ التغيير من أي تاريخ؟", "Effective from which date?")}</span>
@@ -214,7 +215,7 @@ function OnlineDays({ branchId, templates }: { branchId: string; templates: Tpl[
 /* ---------- days different from usual ---------- */
 function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage }: { branchId: string; isOnline: boolean; urgentOffered: boolean; exceptions: Exc[]; canManage: boolean }) {
   const locale = useLocale();
-  const [open, setOpen] = useState<"close" | "extra" | "capacity" | "merge" | null>(null);
+  const [open, setOpen] = useState<"close" | "extra" | "capacity" | "merge" | "time" | null>(null);
   const rm = useSave();
   const Big = ({ icon, title, hint, onClick }: { icon: React.ReactNode; title: string; hint: string; onClick: () => void }) => (
     <button type="button" onClick={onClick} className="flex items-start gap-3 rounded-2xl border border-line bg-white p-4 text-start hover:border-crimson">
@@ -224,6 +225,8 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
   );
   const describe = (e: Exc) => e.kind === "keep" ? L(locale, `فترة ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} تبقى كما كانت (عليها حجوزات وقت تعديل الفترة)`, `Period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} left as it was (it had bookings when the period was edited)`)
     : e.kind === "closed" ? L(locale, `مغلق${e.reason ? ` — ${e.reason}` : ""}`, `Closed${e.reason ? ` — ${e.reason}` : ""}`)
+    : e.kind === "extra" && e.reason === "day_change" ? L(locale, `وقت مختلف لهذا اليوم فقط ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`, `Different time this day only ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`)
+    : e.kind === "removed" && e.reason === "day_change" ? L(locale, `الفترة المعتادة ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} نُقل وقتها هذا اليوم`, `Usual period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} runs at another time this day`)
     : e.kind === "extra" && e.reason === "merged" ? L(locale, `فترة واحدة بعد الدمج ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`, `Joined period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`)
     : e.kind === "removed" ? L(locale, `فترة ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} لا تُعقد هذا اليوم (دُمجت في فترة واحدة)`, `Period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)} not held this day (joined into one period)`)
     : e.kind === "extra" ? L(locale, `فترة إضافية ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`, `Extra period ${fmt12(e.startTime!, locale)} – ${fmt12(e.endTime!, locale)}`)
@@ -231,12 +234,13 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
   return (
     <section className="card space-y-3 p-4 sm:p-5">
       <div>
-        <h2 className="text-lg font-bold">{L(locale, "أيام مختلفة عن المعتاد", "Days that differ from usual")}</h2>
-        <p className="text-sm text-muted">{L(locale, "لإجازة أو يوم إضافي أو تغيير عدد الأماكن في يوم واحد فقط، بدون تغيير باقي الأسابيع.", "For a day off, an extra day, or different places on one day only.")}</p>
+        <h2 className="text-lg font-bold">{L(locale, "الاستثناءات", "Exceptions")}</h2>
+        <p className="text-sm text-muted">{L(locale, "تغيير يخص يومًا واحدًا أو فترة واحدة فقط. النظام الثابت لا يتغير، وتعود الأيام التالية كالمعتاد.", "A change for one day or one period only. The fixed schedule stays as it is and later days go back to usual.")}</p>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Big icon={<CalendarX size={20} />} title={L(locale, "إغلاق يوم (إجازة)", "Close a day (day off)")} hint={L(locale, "لن يستطيع أحد الحجز فيه", "Nobody can book it")} onClick={() => setOpen("close")} />
         {!isOnline && <Big icon={<CalendarPlus size={20} />} title={L(locale, "فترة إضافية ليوم واحد", "Extra period, one day")} hint={L(locale, "مثلًا عيادة يوم الخميس فقط هذا الأسبوع", "e.g. one Thursday only")} onClick={() => setOpen("extra")} />}
+        {!isOnline && <Big icon={<Clock size={20} />} title={L(locale, "تغيير وقت فترة ليوم واحد", "Change a period's time for one day")} hint={L(locale, "مثلًا فترة الأربعاء القادم فقط من ٤ بدل ٢، وينتقل المحجوزون معها", "e.g. next Wednesday only at 4 instead of 2; everyone booked moves with it")} onClick={() => setOpen("time")} />}
         {!isOnline && <Big icon={<Combine size={20} />} title={L(locale, "دمج فترات يوم واحد", "Join a day's periods")} hint={L(locale, "مثلًا فترتان تصبحان فترة واحدة من ٣ إلى ٦، وينتقل كل المحجوزين إليها", "e.g. two periods become one from 3 to 6, and everyone booked moves to it")} onClick={() => setOpen("merge")} />}
         {canManage && <Big icon={<Users size={20} />} title={L(locale, "تغيير عدد الأماكن ليوم", "Change places for a day")} hint={L(locale, "زيادة أو تقليل العدد في يوم معيّن", "More or fewer on one day")} onClick={() => setOpen("capacity")} />}
       </div>
@@ -256,6 +260,7 @@ function SpecialDays({ branchId, isOnline, urgentOffered, exceptions, canManage 
       )}
       {open === "close" && <CloseDaySheet branchId={branchId} onClose={() => setOpen(null)} />}
       {open === "extra" && <ExtraSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
+      {open === "time" && <DayTimeSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
       {open === "merge" && <MergeSheet branchId={branchId} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
       {open === "capacity" && <CapacitySheet branchId={branchId} isOnline={isOnline} urgentOffered={urgentOffered} onClose={() => setOpen(null)} />}
     </section>
@@ -329,6 +334,52 @@ function CapacitySheet({ branchId, isOnline, urgentOffered, onClose }: { branchI
           {urgentOffered && <Stepper label={L(locale, "مستعجل", "Urgent")} value={vals[s.id]?.u ?? s.capU} onChange={(x) => setVals({ ...vals, [s.id]: { ...vals[s.id], u: x } })} />}
         </div>
       ))}
+      {view}
+    </Sheet>
+  );
+}
+
+/** One date only: one period runs at another time that day; the weekly schedule is untouched. */
+function DayTimeSheet({ branchId, urgentOffered, onClose }: { branchId: string; urgentOffered: boolean; onClose: () => void }) {
+  const locale = useLocale();
+  const today = cairoToday();
+  const [date, setDate] = useState(""); const [list, setList] = useState<Sess[] | null>(null);
+  const [sel, setSel] = useState<Sess | null>(null);
+  const [v, setV] = useState({ startTime: "", endTime: "", capacityRegular: 0, capacityUrgent: 0 });
+  const { save, pending, view } = useSave();
+  const load = async (d: string) => {
+    setDate(d); setList(null); setSel(null);
+    const r = await S.sessionsForDateAction(branchId, d);
+    if (r.ok) setList((r.data as { sessions: Sess[] }).sessions);
+  };
+  const pick = (s: Sess) => { setSel(s); setV({ startTime: s.startTime, endTime: s.endTime, capacityRegular: s.capR, capacityUrgent: s.capU }); };
+  const bad = !sel || v.endTime <= v.startTime || (v.startTime === sel.startTime && v.endTime === sel.endTime);
+  return (
+    <Sheet open title={L(locale, "تغيير وقت فترة ليوم واحد", "Change a period's time for one day")} onClose={onClose} dirty={!!sel}
+      footer={<SaveBar pending={pending} disabled={bad} onCancel={onClose} onSave={() => save(() => S.changePeriodForDayAction({ branchId, date, sessionId: sel!.id, ...v }), onClose, L(locale, "تم التغيير لهذا اليوم فقط", "Changed for this day only"))} />}>
+      <div><span className="label">{L(locale, "اليوم", "Day")}</span><div className="mt-1"><DatePicker value={date || today} min={today} onChange={load} label={L(locale, "اليوم", "Day")} /></div></div>
+      {date && !list && <p className="text-muted">…</p>}
+      {list && !list.length && <p className="text-muted">{L(locale, "لا توجد فترات في هذا اليوم.", "No periods on this day.")}</p>}
+      {list && list.length > 0 && (
+        <div className="space-y-2">
+          <span className="label">{L(locale, "أي فترة؟", "Which period?")}</span>
+          {list.map((s) => (
+            <button key={s.id} type="button" onClick={() => pick(s)} className={cn("block w-full rounded-2xl border p-3 text-start", sel?.id === s.id ? "border-crimson bg-blush" : "border-line")}>
+              <b>{fmt12(s.startTime, locale)} – {fmt12(s.endTime, locale)}</b>
+              {s.takenR != null && <span className="ms-2 text-sm text-muted">{L(locale, `(محجوز ${s.takenR + (s.takenU ?? 0)})`, `(${s.takenR + (s.takenU ?? 0)} booked)`)}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {sel && <>
+        <div className="grid grid-cols-2 gap-3">
+          <TimeSelect label={L(locale, "تبدأ", "Starts")} value={v.startTime} onChange={(x) => setV({ ...v, startTime: x })} />
+          <TimeSelect label={L(locale, "تنتهي", "Ends")} value={v.endTime} onChange={(x) => setV({ ...v, endTime: x })} />
+        </div>
+        <Stepper label={L(locale, "عدد الكشف العادي", "Regular places")} value={v.capacityRegular} onChange={(x) => setV({ ...v, capacityRegular: x })} />
+        {urgentOffered && <Stepper label={L(locale, "عدد الكشف المستعجل", "Urgent places")} value={v.capacityUrgent} onChange={(x) => setV({ ...v, capacityUrgent: x })} />}
+        <p className="text-xs text-muted">{L(locale, "ينتقل كل المحجوزين مع الفترة ويصلهم بريد بالوقت الجديد، ويحق لكل منهم نقل الموعد مرة مجانًا. باقي الأسابيع لا تتغير.", "Everyone booked moves with the period and is e-mailed the new time; each may move once for free. Other weeks do not change.")}</p>
+      </>}
       {view}
     </Sheet>
   );

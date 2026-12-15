@@ -6,6 +6,7 @@ import { overview } from "@/server/services/admin";
 import { getClinic } from "@/server/services/clinic";
 import { overdueReviews } from "@/server/services/bookings";
 import { addDays, cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
+import { occParts, occLabel } from "@/lib/occupancy";
 import { Occ, Section, ActionButton } from "@/components/dash/kit";
 import { resolveAlertAction } from "@/app/actions/staff";
 import { L } from "@/lib/l";
@@ -97,8 +98,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
                 <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
                   <span><b>{locale === "en" ? br?.nameEn : br?.nameAr}</b> · {br?.isOnline ? L(locale, "أونلاين — مواعيد مرنة", "Online — flexible") : whenLabel(locale, { isOnline: false }, s)}</span>
                   <span className="flex gap-2">
-                    <Occ taken={occ ? s.takenRegular : null} cap={s.capacityRegular} label={L(locale, "عادي", "Regular")} />
-                    {s.capacityUrgent > 0 && <Occ taken={occ ? s.takenUrgent : null} cap={s.capacityUrgent} label={L(locale, "مستعجل", "Urgent")} />}
+                    {occParts(s, { isOnline: !!br?.isOnline, releaseHours: c.policy.urgentReleaseHours }).map((x) => <Occ key={x.key} taken={occ ? x.taken : null} cap={x.cap} label={L(locale, ...occLabel(x.key) as [string, string])} />)}
                     {v.perms.has("bookings.view") && <Link className="btn btn-secondary btn-sm border-crimson text-crimson" href={`/dashboard/period/${s.id}`}>{L(locale, "عرض المرضى", "View patients")}</Link>}
                   </span>
                   {(emBy.get(s.id) ?? []).length > 0 && (

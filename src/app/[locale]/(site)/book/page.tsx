@@ -5,6 +5,8 @@ import { daysText } from "@/components/branch-card";
 import { pageMeta } from "@/lib/seo";
 import { EmergencyNote } from "@/components/emergency-note";
 import { L } from "@/lib/l";
+import { Link } from "@/i18n/navigation";
+import { Home } from "lucide-react";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -21,6 +23,9 @@ export default async function BookPage({ params, searchParams }: { params: Promi
   const c = await getClinic();
   return (
     <>
+      <div className="mx-auto max-w-2xl px-4 pt-4">
+        <Link href="/" className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft hover:text-crimson"><Home size={16} aria-hidden />{L(locale, "الصفحة الرئيسية", "Home page")}</Link>
+      </div>
       <BookingWizard initialBranch={branch} again={again} policy={{ ...c.policy, receiptWindowMin: c.transfer.receiptWindowMin, whatsapp: c.transfer.whatsapp }}
         branches={c.branches.map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, addressAr: b.addressAr, addressEn: b.addressEn, isOnline: b.isOnline, prices: b.prices, daysText: daysText(b, locale) }))} />
       <div className="mx-auto max-w-2xl px-4 pb-4"><EmergencyNote locale={locale} number={c.contact.emergency} /></div>

@@ -1,3 +1,4 @@
+import { ageFrom } from "@/lib/age";
 import { and, eq, isNull, ne, or, ilike, sql, desc } from "drizzle-orm";
 import { db, schema } from "../db";
 import { fail } from "../lib/errors";
@@ -18,7 +19,7 @@ export function cleanName(raw: string) {
   return name;
 }
 
-export async function createProfile(input: { accountId: string | null; fullName: string; age?: number | null; phone: string; gender?: string | null; createdBy: string }) {
+export async function createProfile(input: { accountId: string | null; fullName: string; age?: number | null; phone: string; gender?: string | null; birthDate?: string | null; medications?: string | null; createdBy: string }) {
   const phone = normalizePhone(input.phone);
   if (!phone) fail("phone_invalid");
   const name = cleanName(input.fullName);
@@ -28,15 +29,18 @@ export async function createProfile(input: { accountId: string | null; fullName:
     if (Number(c?.n ?? 0) >= MAX_PROFILES) fail("too_many_profiles");
   }
   const [p] = await db.insert(schema.patientProfiles).values({
-    accountId: input.accountId, fullName: name, age: input.age ?? null, phone: phone!, gender: input.gender || null, createdBy: input.createdBy,
+    accountId: input.accountId, fullName: name, age: ageFrom(input.birthDate) ?? input.age ?? null, phone: phone!, gender: input.gender || null, createdBy: input.createdBy,
+    birthDate: input.birthDate || null, medications: input.medications || null,
   }).returning();
   return p;
 }
 
-export async function updateProfile(accountId: string, id: string, input: { fullName: string; age?: number | null; phone: string; gender?: string | null }) {
+export async function updateProfile(accountId: string, id: string, input: { fullName: string; age?: number | null; phone: string; gender?: string | null; birthDate?: string | null; medications?: string | null }) {
   const phone = normalizePhone(input.phone);
   if (!phone) fail("phone_invalid");
-  const [p] = await db.update(schema.patientProfiles).set({ fullName: cleanName(input.fullName), age: input.age ?? null, phone: phone!, gender: input.gender || null })
+  const [p] = await db.update(schema.patientProfiles).set({ fullName: cleanName(input.fullName), age: ageFrom(input.birthDate) ?? input.age ?? null, phone: phone!, gender: input.gender || null,
+      // left out = unchanged (older screens do not send them)
+      ...(input.birthDate !== undefined ? { birthDate: input.birthDate || null } : {}), ...(input.medications !== undefined ? { medications: input.medications || null } : {}) })
     .where(and(eq(schema.patientProfiles.id, id), eq(schema.patientProfiles.accountId, accountId))).returning();
   if (!p) fail("not_found", 404);
   return p;

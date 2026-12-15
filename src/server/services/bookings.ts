@@ -10,7 +10,8 @@ export function insideWindow(at: Date, open: string, close: string) {
   const t = cairoTime(at);
   return open <= close ? t >= open && t <= close : t >= open || t <= close;
 }
-import { getSetting, type OnlineRules } from "./settings";
+import { getSetting, type OnlineRules, type SeatCat } from "./settings";
+import { onlineOffer, categoryFree, ownCategories } from "./online-seats";
 import { takenSeats, effectiveCapacity, closedForRest } from "./schedule";
 import { notifyBooking } from "./notify";
 
@@ -108,6 +109,12 @@ export async function capacityNow(tx: Tx, s: typeof schema.sessions.$inferSelect
 }
 
 /** Throws `period_full` unless a seat is free (or overbooking is allowed). */
+/** A place kept for a booking is still free (online: in its own group). */
+async function seatStillFree(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, category: string | null, excludeBookingId: string) {
+  if (category) return categoryFree(tx, s, category, excludeBookingId);
+  return (await takenSeats(tx, s.id, vt, excludeBookingId)) < (await capacityNow(tx, s, vt, excludeBookingId));
+}
+
 async function assertSeat(tx: Tx, s: typeof schema.sessions.$inferSelect, vt: string, opts: { overbook?: boolean; excludeBookingId?: string } = {}) {
   const taken = await takenSeats(tx, s.id, vt, opts.excludeBookingId);
   const full = taken >= (await capacityNow(tx, s, vt, opts.excludeBookingId));
@@ -229,13 +236,20 @@ export async function createPatientHold(input: {
     const now = new Date();
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
     if (now >= closesAt) fail("period_closed");
-    if (branch.isOnline) await assertOnlinePlace(tx, s, input.visitType, input.residenceCountry, input.nationality);
-    else if (input.visitType === "urgent") {
-      const takenR = await takenSeats(tx, s.id, "regular");
-      if (takenR < (await capacityNow(tx, s, "regular"))) fail("urgent_only_when_full");
+    // online: the place and its price follow the patient's group (never what the browser asked for)
+    let visitType = input.visitType, price: number, seatCategory: string | null = null;
+    if (branch.isOnline) {
+      const o = await onlineOffer(tx, s, input.residenceCountry, input.nationality);
+      if (!o) fail("period_full", 409, { visitType: input.visitType });
+      visitType = o!.visitType; price = o!.price; seatCategory = o!.category;
+    } else {
+      if (input.visitType === "urgent") {
+        const takenR = await takenSeats(tx, s.id, "regular");
+        if (takenR < (await capacityNow(tx, s, "regular"))) fail("urgent_only_when_full");
+      }
+      price = await priceFor(tx, s.branchId, input.visitType);
+      await assertSeat(tx, s, input.visitType);
     }
-    const price = await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality, s.date);
-    await assertSeat(tx, s, input.visitType);
 
     let holdExpiresAt: Date;
     // transfer: a short window to send the receipt image and the transaction reference (then the place is held while staff review it)
@@ -245,7 +259,7 @@ export async function createPatientHold(input: {
 
     const status = input.holdKind === "transfer" ? "awaiting_transfer" : "pending_payment";
     const [b] = await tx.insert(schema.bookings).values({
-      code: bookingCode(), sessionId: s.id, visitType: input.visitType, patientId: patient!.id, accountId: input.accountId,
+      code: bookingCode(), sessionId: s.id, visitType, seatCategory, patientId: patient!.id, accountId: input.accountId,
       status, holdExpiresAt, holdKind: input.holdKind, price, source: "online", receiptDueAt: input.holdKind === "transfer" ? holdExpiresAt : null, deviceId: input.deviceId ?? null, holdIp: input.ip ?? null, isFollowUp: input.isFollowUp,
       consents: input.consents, createdBy: input.accountId,
       residenceCountry: branch.isOnline ? input.residenceCountry : null, nationality: branch.isOnline ? input.nationality : null, passportDocId: input.passportDocId ?? null,
@@ -307,10 +321,7 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
   // card/wallet payments do not hold a place while the patient is paying: the place is taken only now, if still free
   // (a transfer hold that is still live keeps its place)
   let seatFree = stillHeld && b.status === "awaiting_transfer";
-  if (!seatFree) {
-    const taken = await takenSeats(tx, s.id, b.visitType, b.id);
-    seatFree = taken < (await capacityNow(tx, s, b.visitType, b.id)) && s.status === "open";
-  }
+  if (!seatFree) seatFree = (await seatStillFree(tx, s, b.visitType, b.seatCategory, b.id)) && s.status === "open";
   // an older online checkout finished late while the patient already has another booking that day
   // (staff confirming a transfer or cash decide that themselves)
   const sameDay = seatFree && !actorId ? await sameDayBooking(tx, b.patientId, s.date, b.id) : null;
@@ -381,7 +392,8 @@ export async function reviveBooking(actorId: string, bookingId: string) {
     const expired = b.status === "expired" || ((b.status === "awaiting_transfer" || b.status === "pending_payment") && !holdActive(b));
     if (!expired) fail("invalid_status");
     const s = await lockSession(tx, b.sessionId);
-    await assertSeat(tx, s, b.visitType, { excludeBookingId: b.id });
+    if (b.seatCategory) { if (!(await categoryFree(tx, s, b.seatCategory, b.id))) fail("period_full", 409, { visitType: b.visitType }); }
+    else await assertSeat(tx, s, b.visitType, { excludeBookingId: b.id });
     const closesAt = new Date(s.startsAt.getTime() - policy.closeBeforeMin * 60_000);
     const exp = expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt > new Date() ? closesAt : s.startsAt);
     await tx.update(schema.bookings).set({ status: "awaiting_transfer", holdExpiresAt: exp, holdKind: "transfer" }).where(eq(schema.bookings.id, b.id));
@@ -416,12 +428,22 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
     if (!emergency && s.endsAt <= new Date()) fail("period_closed"); // never book into a period that is over
     const [sbr] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, s.branchId));
     const online = !!sbr?.isOnline && !emergency;
+    let visitType = input.visitType, seatCategory: string | null = null, price: number, full = false;
     if (online) {
       if (!input.residenceCountry || !input.nationality) fail("residence_required");
-      await assertOnlinePlace(tx, s, input.visitType, input.residenceCountry, input.nationality);
+      // the place and price follow the patient's group; with "overbook" staff may still add them to a full period
+      const o = await onlineOffer(tx, s, input.residenceCountry, input.nationality);
+      if (o) { visitType = o.visitType; seatCategory = o.category; price = o.price; }
+      else {
+        if (!actor.perms.has("bookings.overbook")) fail("period_full", 409, { visitType: input.visitType });
+        const cfg = await getSetting("onlineSeats", tx);
+        seatCategory = input.visitType === "urgent" ? "urgent" : ownCategories(input.residenceCountry, input.nationality)[0];
+        price = cfg.prices[seatCategory as SeatCat]; full = true;
+      }
+    } else {
+      price = emergency ? (input.payment?.amount ?? 0) : await priceFor(tx, s.branchId, input.visitType);
+      if (!emergency) full = (await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") })).full;
     }
-    const price = emergency ? (input.payment?.amount ?? 0) : online ? await onlineOrBranchPrice(tx, s.branchId, input.visitType, input.residenceCountry, input.nationality, s.date) : await priceFor(tx, s.branchId, input.visitType);
-    const { full } = emergency ? { full: false } : await assertSeat(tx, s, input.visitType, { overbook: actor.perms.has("bookings.overbook") });
     const [patient] = await tx.select().from(schema.patientProfiles).where(eq(schema.patientProfiles.id, input.patientId));
     if (!patient) fail("patient_not_found", 404);
     if (!input.allowSameDay && !emergency) { const dup = await sameDayBooking(tx, patient!.id, s.date); if (dup) fail("already_booked_that_day", 409, { code: dup }); }
@@ -435,7 +457,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
     if (confirmed && !actor.perms.has("payments.record_manual")) fail("forbidden", 403);
     const closesAt = emergency ? s.endsAt : s.startsAt;
     const [b] = await tx.insert(schema.bookings).values({
-      code: bookingCode(), sessionId: s.id, visitType: input.visitType, patientId: patient!.id, accountId: patient!.accountId,
+      code: bookingCode(), sessionId: s.id, visitType, seatCategory, patientId: patient!.id, accountId: patient!.accountId,
       status: confirmed ? "confirmed" : "awaiting_transfer",
       holdExpiresAt: confirmed ? null : expiryWithinHours(new Date(), policy.holdTransferMin, contact.open, contact.close, closesAt),
       holdKind: confirmed ? null : "transfer", price, amountPaid: confirmed ? amount : 0, source: "staff",
@@ -503,24 +525,33 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
     const [tb] = await tx.select({ isOnline: schema.branches.isOnline }).from(schema.branches).where(eq(schema.branches.id, tgt.branchId));
     // online: the place and price follow where the patient lives (a clinic patient moving online must say so first)
     const residence = b.residenceCountry ?? target.residenceCountry ?? null, nationality = b.nationality ?? target.nationality ?? null;
+    let targetPrice: number, overbooked = false, targetCategory: string | null = null;
     if (tb?.isOnline) {
       if (!residence || !nationality) fail("residence_required");
-      await assertOnlinePlace(tx, tgt, target.visitType, residence, nationality, { anyOrder: true, excludeBookingId: b.id });
+      const o = await onlineOffer(tx, tgt, residence, nationality, b.id);
+      if (o) { target.visitType = o.visitType; targetCategory = o.category; targetPrice = o.price; }
+      else {
+        if (actor.isPatient || !actor.perms.has("bookings.overbook")) fail("period_full", 409, { visitType: target.visitType });
+        const cfg = await getSetting("onlineSeats", tx);
+        targetCategory = target.visitType === "urgent" ? "urgent" : ownCategories(residence, nationality)[0];
+        targetPrice = cfg.prices[targetCategory as SeatCat]; overbooked = true;
+      }
+    } else {
+      targetPrice = await priceFor(tx, tgt.branchId, target.visitType);
+      overbooked = (await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") })).full;
     }
-    const targetPrice = await onlineOrBranchPrice(tx, tgt.branchId, target.visitType, residence, nationality, tgt.date);
-    const { full: overbooked } = await assertSeat(tx, tgt, target.visitType, { excludeBookingId: b.id, overbook: !actor.isPatient && actor.perms.has("bookings.overbook") });
     const diff = targetPrice - b.amountPaid;
 
     if (diff > 0 && actor.isPatient && !clinicClosed && !free) {
       const exp = new Date(Math.min(now.getTime() + policy.holdOnlineMin * 60_000, tgt.startsAt.getTime() - policy.closeBeforeMin * 60_000));
-      const [u] = await tx.update(schema.bookings).set({ pendingSessionId: tgt.id, pendingVisitType: target.visitType, pendingHoldExpiresAt: exp, pendingPrice: targetPrice })
+      const [u] = await tx.update(schema.bookings).set({ pendingSessionId: tgt.id, pendingVisitType: target.visitType, pendingSeatCategory: targetCategory, pendingHoldExpiresAt: exp, pendingPrice: targetPrice })
         .where(eq(schema.bookings.id, b.id)).returning();
       await logEvent(tx, b.id, "reschedule_pending_payment", b.status, b.status, actor.id, { to: tgt.id, difference: diff });
       return { kind: "needs_payment", booking: u, difference: diff };
     }
     const keepTime = !actor.isPatient && tb?.isOnline && target.appointmentTime ? { appointmentTime: target.appointmentTime, callByPhone: !!target.callByPhone } : { appointmentTime: null };
     const [u] = await tx.update(schema.bookings).set({
-      ...keepTime, overbooked, ...(tb?.isOnline ? { residenceCountry: residence, nationality } : {}), sessionId: tgt.id, visitType: target.visitType, price: free || target.scheduleChange || resolving ? b.price : targetPrice,
+      ...keepTime, overbooked, ...(tb?.isOnline ? { residenceCountry: residence, nationality } : {}), sessionId: tgt.id, visitType: target.visitType, seatCategory: targetCategory, price: free || target.scheduleChange || resolving ? b.price : targetPrice,
       // a move forced by a schedule change costs the patient nothing
       ...(resolving ? { status: "confirmed", confirmedAt: new Date() } : {}),
       rescheduleCount: b.rescheduleCount + (actor.isPatient && !clinicClosed && !free ? 1 : 0),
@@ -560,21 +591,18 @@ export async function completeRescheduleAfterPayment(tx: Tx, bookingId: string, 
   const s = await lockSession(tx, b.pendingSessionId);
   const held = !!b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > new Date();
   let ok = held;
-  if (!ok) {
-    const taken = await takenSeats(tx, s.id, b.pendingVisitType, b.id);
-    ok = taken < (await capacityNow(tx, s, b.pendingVisitType, b.id)) && s.status === "open";
-  }
+  if (!ok) ok = (await seatStillFree(tx, s, b.pendingVisitType, b.pendingSeatCategory, b.id)) && s.status === "open";
   if (!ok || b.status !== "confirmed") {
     // original booking untouched; refund the difference
-    await tx.update(schema.bookings).set({ pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null }).where(eq(schema.bookings.id, b.id));
+    await tx.update(schema.bookings).set({ pendingSessionId: null, pendingVisitType: null, pendingSeatCategory: null, pendingHoldExpiresAt: null, pendingPrice: null }).where(eq(schema.bookings.id, b.id));
     await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId, amount: paid, reason: "difference_paid_no_seat" });
     await tx.insert(schema.staffAlerts).values({ kind: "difference_no_seat", bookingId: b.id, message: `Difference paid but target seat no longer free (${b.code})` });
     await logEvent(tx, b.id, "reschedule_failed_after_payment", b.status, b.status, null, { paid });
     return "refund_opened" as const;
   }
   await tx.update(schema.bookings).set({
-    sessionId: s.id, visitType: b.pendingVisitType, price: b.pendingPrice ?? b.price, amountPaid: b.amountPaid + paid,
-    rescheduleCount: b.rescheduleCount + 1, pendingSessionId: null, pendingVisitType: null, pendingHoldExpiresAt: null, pendingPrice: null,
+    sessionId: s.id, visitType: b.pendingVisitType, seatCategory: b.pendingSeatCategory, price: b.pendingPrice ?? b.price, amountPaid: b.amountPaid + paid,
+    rescheduleCount: b.rescheduleCount + 1, pendingSessionId: null, pendingVisitType: null, pendingSeatCategory: null, pendingHoldExpiresAt: null, pendingPrice: null,
     meetingLink: null, callStatus: "not_called",
   }).where(eq(schema.bookings.id, b.id));
   await logEvent(tx, b.id, "rescheduled", "confirmed", "confirmed", b.accountId, { from: b.sessionId, to: s.id, paidDifference: paid });
@@ -734,7 +762,7 @@ export { ServiceError, gt };
 
 /** Mark (or unmark) a confirmed booking whose period has started as "did not come". */
 export async function setNoShow(actor: { id: string; perms: Set<string> }, bookingId: string, noShow: boolean) {
-  if (!actor.perms.has("bookings.reschedule")) fail("forbidden", 403);
+  if (!actor.perms.has("bookings.reschedule") && !actor.perms.has("visits.mark_seen")) fail("forbidden", 403);
   await db.transaction(async (tx) => {
     const b = await lockBooking(tx, bookingId);
     if (b.status !== "confirmed") fail("invalid_status");
@@ -766,6 +794,23 @@ export async function cameBefore(tx: Tx | typeof db, patientId: string) {
     where b.patient_id = ${patientId} and b.status = 'confirmed' and b.no_show_at is null and s.status <> 'cancelled' and s.starts_at <= now() limit 1`)) as unknown as unknown[];
   return rows.length > 0;
 }
+
+/**
+ * A visit is a follow-up when the patient already had a visit before it (confirmed, in a period that was not cancelled,
+ * starting earlier, not marked as "did not come"), or when it was booked as one. Worked out when read, never stored,
+ * so a booking made before the first visit, or answered wrongly in the booking form, still shows the right form.
+ */
+export const FOLLOW_UP_SQL = (b: string) => sql.raw(`(${b}.is_follow_up or exists (select 1 from bookings o join sessions os on os.id = o.session_id
+  where o.patient_id = ${b}.patient_id and o.id <> ${b}.id and o.status = 'confirmed' and o.no_show_at is null and os.status <> 'cancelled'
+    and os.starts_at < (select bs.starts_at from sessions bs where bs.id = ${b}.session_id)))`);
+
+/** The ids (of those given) that are follow-up visits. */
+export async function followUpIds(ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = (await db.execute(sql`select b.id from bookings b where b.id = any(${`{${ids.join(",")}}`}::uuid[]) and ${FOLLOW_UP_SQL("b")}`)) as unknown as { id: string }[];
+  return new Set(rows.map((r) => r.id));
+}
+export async function isFollowUpVisit(id: string) { return (await followUpIds([id])).has(id); }
 
 /** How many times this patient was marked as "did not come". */
 export async function noShowCount(tx: Tx | typeof db, patientId: string) {
@@ -855,17 +900,9 @@ export async function onlineQuote(sessionId: string, residence: string, national
     const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
     // an unknown period (e.g. one shown on a rest day) answers exactly like a full one
     if (!s || (await closedForRest(tx, s))) return { available: false as const };
-    const rules = await getSetting("onlineRules", tx);
-    const tier = onlineTier(residence, nationality);
-    for (const vt of onlinePlaces(rules, tier, s.startsAt)) {
-      if ((await takenSeats(tx, s.id, vt)) >= (await capacityNow(tx, s, vt))) continue;
-      const price = await onlineOrBranchPrice(tx, s.branchId, vt, residence, nationality, s.date).catch(() => null);
-      if (price == null) continue; // that kind of visit is switched off
-      const soon = abroadSoon(rules, tier, s.date);
-      return { available: true as const, visitType: vt, urgentOnly: vt === "urgent" && rules.regularTiers[tier], price,
-        soon, soonDays: rules.abroadSoonPriceDays, laterPrice: soon ? await onlineOrBranchPrice(tx, s.branchId, vt, residence, nationality, null) : null };
-    }
-    return { available: false as const };
+    const o = await onlineOffer(tx, s, residence, nationality);
+    if (!o) return { available: false as const };
+    return { available: true as const, visitType: o.visitType, urgentOnly: o.visitType === "urgent", price: o.price, soon: false, soonDays: 0, laterPrice: null as number | null };
   });
 }
 

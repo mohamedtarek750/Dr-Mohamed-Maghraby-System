@@ -8,7 +8,7 @@ export function LocaleSwitch({ label }: { label: string }) {
   const locale = useLocale();
   const pathname = usePathname();
   return (
-    <Link href={pathname} locale={locale === "ar" ? "en" : "ar"} className="btn btn-ghost btn-sm" hrefLang={locale === "ar" ? "en" : "ar"}>
+    <Link href={pathname} locale={locale === "ar" ? "en" : "ar"} replace className="btn btn-ghost btn-sm" hrefLang={locale === "ar" ? "en" : "ar"}>
       {label}
     </Link>
   );
@@ -22,7 +22,7 @@ export function MobileMenu({ items, label }: { items: { href: string; label: str
         {open ? <X size={22} /> : <Menu size={22} />}
       </button>
       {open && (
-        <div className="absolute inset-x-0 top-full border-b border-line bg-white shadow-sm">
+        <div className="absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] overflow-y-auto border-b border-line bg-white pb-[env(safe-area-inset-bottom)] shadow-sm">
           <nav className="mx-auto flex max-w-6xl flex-col px-4 py-2">
             {items.map((i) => (
               <Link key={i.href} href={i.href} onClick={() => setOpen(false)} className="rounded-lg px-3 py-3 text-ink hover:bg-paper">{i.label}</Link>

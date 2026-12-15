@@ -53,5 +53,6 @@ export async function GET(req: Request) {
   // weekly backup every Saturday (Cairo)
   const saturday = new Date(`${today}T12:00:00Z`).getUTCDay() === 6;
   const backups = saturday ? await safe("backup", () => D.sendWeeklyBackup(today), 0) : 0;
-  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, reconciled, emailsRetried, filesRemoved, failed });
+  const monthly = await safe("monthly report", () => D.sendMonthlyReport(today), 0);
+  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, monthly, reconciled, emailsRetried, filesRemoved, failed });
 }
