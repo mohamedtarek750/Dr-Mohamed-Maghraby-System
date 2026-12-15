@@ -165,9 +165,9 @@ export async function createPatientHold(input: {
   return db.transaction(async (tx) => {
     // unpaid holds are serialised per account
     await tx.execute(sql`select id from users where id = ${input.accountId} for update`);
-    // an unfinished card/wallet payment for the same person holds nothing: starting again simply replaces it
+    // starting again for the same person replaces an unfinished card/wallet checkout (and frees the place it kept)
     await tx.execute(sql`update bookings set status = 'expired', hold_expires_at = null where account_id = ${input.accountId} and patient_id = ${input.patientId} and status = 'pending_payment'`);
-    const active = sql`((b.status = 'awaiting_transfer' and b.hold_expires_at > now()) or b.pending_hold_expires_at > now())`;
+    const active = sql`((b.status in ('awaiting_transfer', 'pending_payment') and b.hold_expires_at > now()) or b.pending_hold_expires_at > now())`;
     // the usual limit applies per person; family members on the same account may each hold one, up to FAMILY_HOLDS in all
     const [mine] = (await tx.execute(sql`select count(*)::int as n, count(*) filter (where b.patient_id = ${input.patientId})::int as same
       from bookings b where b.account_id = ${input.accountId} and ${active}`)) as unknown as { n: number; same: number }[];
@@ -290,10 +290,24 @@ export async function confirmPaidBooking(tx: Tx, bookingId: string, paid: number
     await logEvent(tx, b.id, "confirmed", b.status, "confirmed", actorId, { paid, closedDay: true });
     return "confirmed" as const;
   }
+  // a gateway payment (no staff member) that lands after the period started, or for a day that is now a rest day,
+  // is never confirmed by itself: the money is kept on record, a full refund is opened and staff decide
+  if (!actorId) {
+    const started = s.startsAt <= new Date();
+    if (started || (await closedForRest(tx, s))) {
+      await tx.update(schema.bookings).set({ status: "needs_resolution", amountPaid: b.amountPaid + paid, holdExpiresAt: null }).where(eq(schema.bookings.id, b.id));
+      await logEvent(tx, b.id, "paid_needs_resolution", b.status, "needs_resolution", null, { paid, reason: started ? "period_started" : "day_closed" });
+      await tx.insert(schema.staffAlerts).values({ kind: "paid_no_seat", bookingId: b.id, message: started
+        ? `وصل دفع أونلاين بعد بداية الفترة (${b.code}) — انقلوا الموعد مجانًا أو أرجعوا المبلغ`
+        : `وصل دفع أونلاين ليوم لم يعد متاحًا للحجز (${b.code}) — انقلوا الموعد مجانًا أو أرجعوا المبلغ` });
+      await tx.insert(schema.refunds).values({ bookingId: b.id, paymentId, amount: b.amountPaid + paid, reason: started ? "paid_after_period_started" : "paid_for_unavailable_day" });
+      return "needs_resolution" as const;
+    }
+  }
   const stillHeld = holdActive(b);
-  // card/wallet payments do not hold a place while the patient is paying: the place is taken only now, if still free
-  // (a transfer hold that is still live keeps its place)
-  let seatFree = stillHeld && b.status === "awaiting_transfer";
+  // a hold that is still live (card/wallet checkout or transfer) already keeps its place; an ended one takes it only if still free
+  // (a card/wallet hold counts only while its period is open: a day the clinic closed never confirms by itself)
+  let seatFree = stillHeld && (b.status === "awaiting_transfer" || s.status === "open");
   if (!seatFree) seatFree = (await seatStillFree(tx, s, b.visitType, b.seatCategory, b.id)) && s.status === "open";
   // an older online checkout finished late while the patient already has another booking that day
   // (staff confirming a transfer or cash decide that themselves)
@@ -621,6 +635,8 @@ export async function completeRescheduleAfterPayment(tx: Tx, bookingId: string, 
   const held = !!b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > new Date();
   let ok = held;
   if (!ok) ok = (await seatStillFree(tx, s, b.pendingVisitType, b.pendingSeatCategory, b.id)) && s.status === "open";
+  // never move into a period that already started, or into a day that is now a rest day
+  if (ok && (s.startsAt <= new Date() || (await closedForRest(tx, s)))) ok = false;
   if (!ok || b.status !== "confirmed") {
     // original booking untouched; refund the difference
     await tx.update(schema.bookings).set({ pendingSessionId: null, pendingVisitType: null, pendingSeatCategory: null, pendingHoldExpiresAt: null, pendingPrice: null }).where(eq(schema.bookings.id, b.id));

@@ -39,6 +39,8 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   const canCancel = closedByClinic || (b.status === "confirmed" && s.startsAt.getTime() - policy.cancelCutoffHours * 3600_000 > now.getTime()) || ((b.status === "pending_payment" || b.status === "awaiting_transfer") && holdActive(b));
   const pendingDiff = b.pendingSessionId && b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > now ? (b.pendingPrice ?? 0) - b.amountPaid : 0;
   const methods = (await availableMethods({ online: br.isOnline })).filter((m) => m.channel === "gateway").map((m) => ({ key: m.key, name: en ? m.nameEn : m.nameAr }));
+  // money still owed on a confirmed booking (e.g. the team moved it to a dearer period): payable online before the visit
+  const balance = b.status === "confirmed" && !b.complimentary && pendingDiff <= 0 && s.startsAt > now && methods.length ? Math.max(0, b.price - b.amountPaid) : 0;
   const receipts = await db.select().from(schema.documents).where(and(eq(schema.documents.bookingId, b.id), eq(schema.documents.docType, "receipt")));
   const visit = b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit");
   const waMsg = [
@@ -149,6 +151,14 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         <div className="card space-y-3 p-5">
           <h2 className="font-bold">{L(locale, "أكمل الدفع", "Complete payment")}</h2>
           <Countdown until={b.holdExpiresAt!.toISOString()} />
+          <PayAgain bookingId={b.id} methods={methods} />
+        </div>
+      )}
+
+      {balance > 0 && (
+        <div className="card space-y-3 p-5">
+          <h2 className="font-bold">{L(locale, `باقي المبلغ: ${money(balance, locale)}`, `Amount still due: ${money(balance, locale)}`)}</h2>
+          <p className="text-sm text-ink-soft">{L(locale, "حجزك مؤكد، ويمكنك دفع المبلغ المتبقي أونلاين قبل موعدك.", "Your booking is confirmed; you can pay the remaining amount online before your appointment.")}</p>
           <PayAgain bookingId={b.id} methods={methods} />
         </div>
       )}

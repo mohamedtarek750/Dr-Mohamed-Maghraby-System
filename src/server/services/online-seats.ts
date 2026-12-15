@@ -18,7 +18,7 @@ export async function takenByCategory(tx: DbOrTx, sessionIds: string[], excludeB
     select session_id as sid, c, count(*)::int as n from (
       select b.session_id, ${sql.raw(KIND("b.seat_category", "b.visit_type"))} as c from bookings b
         where b.session_id = any(${ids}::uuid[]) and b.id <> ${ex}
-          and (b.status = 'confirmed' or (b.status = 'awaiting_transfer' and b.hold_expires_at > now()))
+          and (b.status = 'confirmed' or (b.status in ('awaiting_transfer', 'pending_payment') and b.hold_expires_at > now()))
       union all
       select b.pending_session_id, ${sql.raw(KIND("b.pending_seat_category", "b.pending_visit_type"))} from bookings b
         where b.pending_session_id = any(${ids}::uuid[]) and b.id <> ${ex} and b.pending_hold_expires_at > now()

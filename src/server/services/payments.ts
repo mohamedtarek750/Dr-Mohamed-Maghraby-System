@@ -32,7 +32,8 @@ export async function availableMethods(opts: { online: boolean; atCheckout?: boo
   });
 }
 
-/** Start a gateway payment for a booking hold, or for a reschedule difference. Amount always computed on the server. */
+/** Start a gateway payment for a booking hold, a reschedule difference, or the rest of a confirmed booking's price
+ *  (e.g. after the team moved it to a dearer period). Amount always computed on the server. */
 export async function startGatewayPayment(accountId: string, bookingId: string, methodKey: string) {
   const [row] = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles, u: schema.users })
     .from(schema.bookings)
@@ -42,16 +43,23 @@ export async function startGatewayPayment(accountId: string, bookingId: string, 
     .innerJoin(schema.users, eq(schema.users.id, schema.bookings.accountId))
     .where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.accountId, accountId)));
   if (!row) fail("not_found", 404);
-  const { b, br, p, u } = row!;
-  let purpose: "booking" | "difference";
+  const { b, s, br, p, u } = row!;
+  const now = new Date();
+  let purpose: "booking" | "difference" | "balance";
   let amount: number;
-  if (b.status === "pending_payment" && holdActive(b)) { purpose = "booking"; amount = b.price - b.amountPaid; }
-  else if (b.status === "confirmed" && b.pendingSessionId && b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > new Date()) {
-    purpose = "difference"; amount = (b.pendingPrice ?? 0) - b.amountPaid;
+  /** the moment the place kept for this payment ends: the gateway's checkout stops then too */
+  let expiresAt: Date | undefined;
+  const movePending = !!b.pendingSessionId && !!b.pendingHoldExpiresAt && b.pendingHoldExpiresAt > now;
+  if (b.status === "pending_payment" && holdActive(b)) { purpose = "booking"; amount = b.price - b.amountPaid; expiresAt = b.holdExpiresAt!; }
+  else if (b.status === "confirmed" && movePending) {
+    purpose = "difference"; amount = (b.pendingPrice ?? 0) - b.amountPaid; expiresAt = b.pendingHoldExpiresAt!;
+  } else if (b.status === "confirmed" && !movePending && !b.complimentary && b.price > b.amountPaid && s.startsAt > now) {
+    // money still owed on a confirmed booking (moved to a dearer period, or part of the price not yet received)
+    purpose = "balance"; amount = b.price - b.amountPaid;
   } else fail("hold_expired");
   if (amount! <= 0) fail("invalid_amount");
   if (purpose! === "booking") {
-    // places are not held during card/wallet payment: refuse before taking money if the period filled up meanwhile
+    // the hold keeps the place while the patient pays; still check before taking money (e.g. capacity was lowered meanwhile)
     const { capacityNow } = await import("./bookings");
     const free = await db.transaction(async (tx) => {
       const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
@@ -70,7 +78,7 @@ export async function startGatewayPayment(accountId: string, bookingId: string, 
   const integrationIds = methods.filter((x) => x.key === m!.key).map((x) => Number(process.env[x.integrationEnv || ""] || 0)).filter(Boolean);
   const res = await provider.createCheckout({
     paymentId: pay.id, bookingCode: b.code, amount: amount!, currency: b.currency, methodKeys: [m!.key], integrationIds,
-    customer: { name: p.fullName, email: u.email, phone: p.phone }, description: br.nameEn,
+    customer: { name: p.fullName, email: u.email, phone: p.phone }, description: br.nameEn, expiresAt,
   });
   await db.update(schema.payments).set({ providerRef: res.providerRef }).where(eq(schema.payments.id, pay.id));
   return { paymentId: pay.id, redirectUrl: res.redirectUrl };
@@ -114,6 +122,8 @@ export async function processGatewayResult(r: GatewayResult, from?: "mock" | "pa
     return confirmPaidBooking(tx, pay.bookingId, pay.amount, null, pay.id);
   });
   if (outcome === "confirmed") { await notifyBooking(pay.bookingId, "confirmed"); if (pay.purpose === "booking") await notifyStaff(pay.bookingId, "paid"); }
+  // the rest of a confirmed booking's price arrived: the booking stays as it is, the team hears about the money
+  if (outcome === "already_confirmed" && pay.purpose === "balance") await notifyStaff(pay.bookingId, "paid").catch(() => {});
   if (outcome === "moved") await notifyBooking(pay.bookingId, "rescheduled");
   if (outcome === "needs_resolution") await autoRefundNoSeat(pay.bookingId, pay.id);
   if (outcome === "already_confirmed" || outcome === "paid_after_cancel") {
@@ -125,6 +135,8 @@ export async function processGatewayResult(r: GatewayResult, from?: "mock" | "pa
 
 /** Mock checkout: simulates the gateway calling our webhook server-to-server with a signed body. */
 export async function mockCheckoutOutcome(accountId: string, paymentId: string, outcome: "succeed" | "fail" | "pending") {
+  // test payments exist only while the site runs in test mode: once Paymob is on, an old test payment can never be completed
+  if (!mockPaymentsOn()) fail("not_found", 404);
   const [row] = await db.select({ p: schema.payments, b: schema.bookings }).from(schema.payments)
     .innerJoin(schema.bookings, eq(schema.bookings.id, schema.payments.bookingId)).where(eq(schema.payments.id, paymentId));
   if (!row || row.b.accountId !== accountId || row.p.provider !== "mock") fail("not_found", 404);
@@ -138,9 +150,13 @@ export async function mockCheckoutOutcome(accountId: string, paymentId: string, 
     const { MockPaymentProvider } = await import("../providers/payment");
     const h = new Headers({ "x-mock-signature": mockSignature(payload) });
     const parsed = new MockPaymentProvider().parseWebhook(body, new URLSearchParams(), h);
-    if (parsed) await processGatewayResult(parsed);
+    if (parsed) await processGatewayResult(parsed, "mock");
   }
   return row!.b.id;
+}
+/** Test payments are allowed only in test mode, and on the live site only while ALLOW_MOCK_PAYMENTS=true. */
+export function mockPaymentsOn() {
+  return env.paymentProvider() === "mock" && (!env.isProd() || env.allowMock());
 }
 function internalBase() {
   if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;

@@ -18,7 +18,7 @@ const SUBJECTS: Record<Kind, [string, string]> = {
   schedule_changed: ["تغيير في موعدك", "A change to your appointment"],
   meeting_link: ["رابط موعدك الأونلاين", "Your online appointment link"],
   reminder: ["تذكير بموعدك", "Appointment reminder"],
-  no_seat_refund: ["اكتمل الموعد قبل إتمام دفعك — سنرد المبلغ كاملًا", "The period filled before your payment completed — full refund"],
+  no_seat_refund: ["لم يعد الموعد متاحًا عند إتمام دفعك — سنرد المبلغ كاملًا", "The appointment was no longer available when your payment completed — full refund"],
   extra_payment_refund: ["وصلنا منك مبلغ لا يحتاجه حجزك — سنرده لك", "We received a payment your booking does not need — we will return it"],
 };
 
@@ -70,8 +70,8 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
     }
     if (kind === "no_seat_refund") {
       out.unshift(l === "ar"
-        ? "حجز مريض آخر المكان الأخير في هذه الفترة قبل اكتمال دفعك بلحظات، لذلك لم يُؤكَّد حجزك. نعتذر عن ذلك.\nسيتواصل معك فريق العيادة لإرجاع المبلغ كاملًا لك."
-        : "Another patient took the last place in this period moments before your payment completed, so your booking was not confirmed. We apologise.\nThe clinic team will contact you to return the full amount.");
+        ? "لم يعد هذا الموعد متاحًا عند اكتمال دفعك (اكتمل أو انتهى وقت الحجز فيه)، لذلك لم يُؤكَّد حجزك. نعتذر عن ذلك.\nسيتواصل معك فريق العيادة لنقل موعدك أو لإرجاع المبلغ كاملًا لك."
+        : "This appointment was no longer available when your payment completed (it filled up or its booking time had ended), so your booking was not confirmed. We apologise.\nThe clinic team will contact you to move your appointment or return the full amount.");
       out.push((l === "ar" ? "احجز موعدًا آخر: " : "Book another time: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/book`);
     }
     if (kind === "extra_payment_refund") {

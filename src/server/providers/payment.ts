@@ -11,6 +11,8 @@ export type CheckoutInput = {
   integrationIds: number[];
   customer: { name: string; email: string; phone: string };
   description: string;
+  /** When the place kept for this payment is released: the payment link should stop working then too. */
+  expiresAt?: Date;
 };
 export type CheckoutResult = { redirectUrl: string; providerRef?: string };
 export type GatewayResult = {
@@ -97,6 +99,8 @@ export class PaymobPaymentProvider implements PaymentProvider {
           phone_number: i.customer.phone || "NA", country: "EG", city: "NA", street: "NA", building: "NA", floor: "NA", apartment: "NA",
         },
         special_reference: i.paymentId,
+        // the checkout stops accepting payment when the place kept for it ends (seconds; Paymob's minimum is about a minute)
+        ...(i.expiresAt ? { expiration: Math.max(60, Math.floor((i.expiresAt.getTime() - Date.now()) / 1000)) } : {}),
         notification_url: `${env.appUrl()}/api/webhooks/paymob`,
         redirection_url: `${env.appUrl()}/pay/return?ref=${encodeURIComponent(i.paymentId)}`,
         extras: { booking_code: i.bookingCode },

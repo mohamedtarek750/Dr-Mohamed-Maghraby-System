@@ -42,7 +42,7 @@ async function bookingPolicyText(locale: string) {
 - You may be asked to upload your passport to show you live outside Egypt.`;
   const ar = `## الحجز
 - يمكن الحجز حتى ${p.bookingWindowDays} يومًا مقدمًا، ويُغلق الحجز الأونلاين قبل بداية الفترة بـ ${p.closeBeforeMin} دقيقة.
-- عند الدفع بالبطاقة أو المحفظة لا يُحجز المكان إلا بعد نجاح الدفع؛ وإذا اكتملت الفترة قبل إتمام دفعك يتواصل معك فريق العيادة لإرجاع المبلغ كاملًا. رابط الدفع صالح ${p.holdOnlineMin} دقيقة.
+- عند الدفع بالبطاقة أو المحفظة يُحجز لك المكان ${p.holdOnlineMin} دقيقة ورابط الدفع صالح طوال هذه المدة؛ وإذا اكتمل دفعك بعدها ولم يعد الموعد متاحًا يتواصل معك فريق العيادة لنقل موعدك أو لإرجاع المبلغ كاملًا.
 - الدفع بتحويل إنستاباي أو فودافون كاش متاح من ${c.transfer.windowOpen} إلى ${c.transfer.windowClose}، وعليك رفع صورة الإيصال ورقم العملية خلال ${c.transfer.receiptWindowMin} دقيقة للاحتفاظ بمكانك. بعد رفعهما يبقى مكانك محجوزًا حتى يراجع الفريق التحويل، وإن لم يصلا في المهلة يتحرر المكان. خارج هذه الساعات يتاح الدفع الإلكتروني فقط.
 - الكشف المستعجل متاح بعد اكتمال الكشف العادي، وحتى قبل الموعد بـ ${p.urgentReleaseHours} ساعة.
 - حجوزات الطوارئ لا تتم من الموقع، بل بالاتصال أو واتساب على ${c.contact.emergency}.
@@ -60,7 +60,7 @@ ${onlineAr}
 - إذا ألغت العيادة الموعد أو غيّرت وقت فترتك يمكنك النقل مجانًا، أو التواصل معنا على واتساب لإلغائه واسترداد المبلغ كاملًا.`;
   const en = `## Booking
 - You can book up to ${p.bookingWindowDays} days ahead. Online booking closes ${p.closeBeforeMin} minutes before the period starts.
-- With card or wallet payment the place is booked only once the payment succeeds; if the period fills up before your payment completes, the clinic team contacts you to return the full amount. The payment link is valid for ${p.holdOnlineMin} minutes.
+- With card or wallet payment your place is kept for ${p.holdOnlineMin} minutes and the payment link is valid for that time; if your payment completes later and the appointment is no longer available, the clinic team contacts you to move it or return the full amount.
 - InstaPay / Vodafone Cash transfers are available from ${c.transfer.windowOpen} to ${c.transfer.windowClose}; upload your receipt and the transaction reference within ${c.transfer.receiptWindowMin} minutes to keep your seat. Once uploaded, your place stays held until the team checks the transfer; if they do not arrive in time, the place is released. Outside those hours, online payment only.
 - Urgent visits open once regular places are full, until ${p.urgentReleaseHours} hours before the appointment.
 - Emergency appointments are not booked on the site: call or WhatsApp ${c.contact.emergency}.

@@ -187,3 +187,22 @@ database and in the staff views for what was already entered). A prescription is
 and one uploaded on its own can be filed under a visit of the same person. A patient can take a person off their
 account: with no bookings the record is deleted; with bookings the clinic keeps the file (`left_account_at`) and only
 the link to the account goes. Refused for the only person left and while a booking is in progress.
+
+### Ready for Paymob (December 2026)
+
+- **A card or wallet checkout keeps its place.** A `pending_payment` booking whose hold has not ended counts as taken,
+  like a transfer hold (`takenSeats`, `takenSeatsSql`, `takenByCategory`, and the per-account/phone/device/address hold
+  limits). Two patients can no longer both pay for the last place: the second one is told the period is full before
+  paying. The hold lasts `policy.holdOnlineMin` minutes, and the Paymob intention is created with the same `expiration`,
+  so the payment link stops working when the place is released. **Check in Paymob's test mode that the intention accepts
+  `expiration` as written.** A payment that still lands after the hold ended is confirmed only if a place is free.
+- **A late gateway payment never confirms a past period or a rest day.** A callback (or the daily check) that arrives
+  after the period started, or for a day that is now a rest day, sets the booking to `needs_resolution` with a full
+  refund request and a staff alert (`paid_after_period_started`, `paid_for_unavailable_day`). Staff confirming a
+  transfer or cash are not affected. A paid move into such a period is refused the same way.
+- **The rest of a confirmed booking's price can be paid online** (payment purpose `balance`): when the team moves a
+  booking to a dearer period, or part of the price was not received, the patient's booking page offers the remaining
+  amount before the visit. Courtesy visits and bookings with a move waiting for payment are excluded.
+- **Test payments only in test mode.** `mockCheckoutOutcome` and `/api/webhooks/mock` refuse unless
+  `PAYMENT_PROVIDER=mock` (and, on the live site, `ALLOW_MOCK_PAYMENTS=true`), so a test payment left from the trial can
+  never be completed after the switch to Paymob.
