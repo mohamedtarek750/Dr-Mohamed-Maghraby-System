@@ -171,3 +171,19 @@ monthly report, weekly backup) are for owners and on by default; day-to-day aler
 the work and are on by default, and an owner may switch them on for themselves. Choices are per person
 (`users.email_prefs`), set on "My account". Sign-in codes and security notices are not optional.
 
+### One address, two accounts; the developer role (December 2026)
+
+An e-mail address is unique per kind of account (`users_email_kind_uq`), so the same person can hold a patient account
+and a staff account. They are separate rows with separate passwords; each sign-in page (and each password reset) opens
+only its own kind. The `developer` role is for whoever maintains the system: it stores no permissions and always
+resolves to the manager's current list (`FOLLOWS` in `permissions.ts`), its list is not editable, and a grant to
+someone holding it is refused and ignored. Day-to-day alerts start switched off for it.
+
+### The patient's account stands apart from the public site (December 2026)
+
+Booking (`/account/book`) and the payment pages live inside the patient layout; `/book` sends a signed-in patient
+there, and sign-out lands on the sign-in page. The patient no longer types current medicines (the field stays in the
+database and in the staff views for what was already entered). A prescription is uploaded on the visit it belongs to,
+and one uploaded on its own can be filed under a visit of the same person. A patient can take a person off their
+account: with no bookings the record is deleted; with bookings the clinic keeps the file (`left_account_at`) and only
+the link to the account goes. Refused for the only person left and while a booking is in progress.

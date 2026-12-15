@@ -2,7 +2,7 @@ import { setRequestLocale } from "next-intl/server";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { requireStaff } from "@/server/web/current";
 import { db, schema } from "@/server/db";
-import { PERMISSIONS, AREA_NAMES } from "@/server/lib/permissions";
+import { PERMISSIONS, AREA_NAMES, FOLLOWS } from "@/server/lib/permissions";
 import { UsersManager } from "@/components/dash/users-manager";
 import { L } from "@/lib/l";
 
@@ -18,7 +18,13 @@ export default async function Users({ params }: { params: Promise<{ locale: stri
   // non-owners only see (and can hand out) permissions they hold themselves
   const grantable = PERMISSIONS.filter(([, key]) => meOwner || v.perms.has(key));
   // the same rule the server enforces: only the owner hands out the owner role, and nobody hands out a role holding more than they do
-  const permsOf = (roleId: string) => rp.filter((x) => x.roleId === roleId).map((x) => x.permission);
+  // a role that follows another (the developer follows the manager) has exactly that role's permissions
+  const lead = (r: { id: string; key: string }) => roles.find((x) => x.key === FOLLOWS[r.key]);
+  const permsOf = (roleId: string) => {
+    const r = roles.find((x) => x.id === roleId);
+    const from = r && FOLLOWS[r.key] ? lead(r)?.id : roleId;
+    return rp.filter((x) => x.roleId === from).map((x) => x.permission);
+  };
   const assignable = roles.filter((r) => meOwner || (!r.isOwner && permsOf(r.id).every((p) => (v.perms as Set<string>).has(p)))).map((r) => r.id);
   return (
     <div className="space-y-4">
@@ -28,7 +34,7 @@ export default async function Users({ params }: { params: Promise<{ locale: stri
       </div>
       <UsersManager assignable={assignable} meOwner={meOwner} meId={v.user.id} canSalary={v.perms.has("expenses.manage")} canUsers={v.perms.has("users.manage")} canRoles={v.perms.has("roles.manage")} areas={AREA_NAMES}
         perms={grantable.map(([area, key, ar, en]) => ({ area, key, ar, en }))}
-        roles={roles.map((r) => ({ id: r.id, nameAr: r.nameAr, nameEn: r.nameEn, isOwner: r.isOwner, isSystem: r.isSystem, perms: permsOf(r.id) }))}
+        roles={roles.map((r) => ({ id: r.id, nameAr: r.nameAr, nameEn: r.nameEn, isOwner: r.isOwner, isSystem: r.isSystem, perms: permsOf(r.id), follows: FOLLOWS[r.key] ? { nameAr: lead(r)?.nameAr ?? "", nameEn: lead(r)?.nameEn ?? "" } : null }))}
         users={users.map((u) => ({ id: u.id, name: u.name, email: u.email, roleId: u.roleId, active: u.active, totp: u.totpEnabled, mustChange: u.mustChangePassword,
           overrides: ov.filter((o) => o.userId === u.id).map((o) => ({ permission: o.permission, granted: o.granted })) }))} />
     </div>

@@ -9,6 +9,7 @@ import { fmtDate } from "@/server/lib/time";
 import { STATUS } from "@/lib/status";
 import { L } from "@/lib/l";
 import { ProgressRate } from "@/components/portal";
+import { VisitRxUpload } from "@/components/account-extra";
 
 /** Every visit that took place, newest first, with the patient's own progress rating and the prescription of each. */
 export default async function Visits({ params }: { params: Promise<{ locale: string }> }) {
@@ -44,6 +45,7 @@ export default async function Visits({ params }: { params: Promise<{ locale: str
                 {rx.length ? rx.map(({ d: doc }) => (
                   <a key={doc.id} href={`/api/v1/me/files/${doc.id}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><FileText size={16} aria-hidden />{L(locale, "الروشتة", "Prescription")}</a>
                 )) : <span className="inline-flex items-center gap-1 text-xs font-semibold text-warn"><AlertCircle size={14} aria-hidden />{L(locale, "لا توجد روشتة لهذه الزيارة", "No prescription for this visit")}</span>}
+                <VisitRxUpload bookingId={r.b.id} patientId={r.p.id} more={rx.length > 0} />
               </div>
             </li>
           );

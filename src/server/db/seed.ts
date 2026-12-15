@@ -369,7 +369,7 @@ export async function seed() {
   for (const [email, roleKey, name] of staff) {
     if (!email) continue;
     const e = email.trim().toLowerCase();
-    const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, e));
+    const [exists] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, e), eq(schema.users.kind, "staff")));
     if (exists) continue;
     const [role] = await db.select().from(schema.roles).where(eq(schema.roles.key, roleKey));
     const hash = pw ? await hashPassword(pw) : null;

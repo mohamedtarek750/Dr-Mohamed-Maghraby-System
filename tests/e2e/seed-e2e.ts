@@ -10,7 +10,7 @@ async function main() {
   for (const [email, roleKey] of USERS) {
     const [role] = await db.select().from(schema.roles).where(eq(schema.roles.key, roleKey));
     await db.insert(schema.users).values({ kind: "staff", email, name: `E2E ${roleKey}`, roleId: role.id, passwordHash: hash, mustChangePassword: false, emailVerifiedAt: new Date() })
-      .onConflictDoUpdate({ target: schema.users.email, set: { passwordHash: hash, mustChangePassword: false, active: true, failedLogins: 0, lockedUntil: null } });
+      .onConflictDoUpdate({ target: [schema.users.email, schema.users.kind], set: { passwordHash: hash, mustChangePassword: false, active: true, failedLogins: 0, lockedUntil: null } });
   }
   await db.execute(sql`delete from rate_limits`);
   // e2e runs at any hour: open the manual-transfer window all day on the test database

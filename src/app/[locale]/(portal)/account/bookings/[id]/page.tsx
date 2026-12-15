@@ -81,7 +81,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         <div className="mt-4 flex flex-wrap gap-2">
           {br.mapUrl && <a href={br.mapUrl} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MapPin size={16} />{L(locale, "الخريطة", "Map")}</a>}
           {b.status === "confirmed" && <a href={`/api/bookings/${b.id}/ics`} className="btn btn-secondary btn-sm"><CalendarPlus size={16} />{L(locale, "أضف إلى التقويم", "Add to calendar")}</a>}
-          {bookAgain && <Link href={`/book?branch=${br.slug}&date=${s.date}&period=${s.id}&after=${p.id}`} className="btn btn-secondary btn-sm"><UserPlus size={16} />{L(locale, "احجز لشخص آخر في الموعد نفسه", "Book another person for the same time")}</Link>}
+          {bookAgain && <Link href={`/account/book?branch=${br.slug}&date=${s.date}&period=${s.id}&after=${p.id}`} className="btn btn-secondary btn-sm"><UserPlus size={16} />{L(locale, "احجز لشخص آخر في الموعد نفسه", "Book another person for the same time")}</Link>}
         </div>
         {br.isOnline && b.status === "confirmed" && (
           <div className="mt-4 rounded-xl bg-paper p-4 text-sm">

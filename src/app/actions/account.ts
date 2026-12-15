@@ -34,7 +34,7 @@ export async function requestEmailChangeAction(input: { email: string; password:
     const v = await me();
     const email = normalizeEmail(z.string().email().parse(input.email));
     if (!(await verifyPassword(input.password, v.user.passwordHash))) fail("bad_current_password");
-    const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, email), ne(schema.users.id, v.user.id)));
+    const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, v.user.kind), ne(schema.users.id, v.user.id)));
     if (taken) fail("email_taken");
     await rateLimit(`code:${v.user.id}`, 8, 3600);
     const code = await issueCode(v.user.id, "change_email", email);

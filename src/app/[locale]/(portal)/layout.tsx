@@ -12,8 +12,11 @@ import { THEME_INIT, ThemeScope, ThemeToggle } from "@/components/theme";
 
 export const metadata = { robots: { index: false, follow: false } };
 
-/** The patient's own space: no marketing pages, just their visits, files and settings. */
-export default async function AccountLayout({ children, params }: { children: React.ReactNode; params: Promise<{ locale: string }> }) {
+/**
+ * The patient's own space, apart from the public site: their visits, files, settings, booking and payment.
+ * Nothing here leads back to the pages that introduce the clinic.
+ */
+export default async function PortalLayout({ children, params }: { children: React.ReactNode; params: Promise<{ locale: string }> }) {
   const { locale } = await params;
   setRequestLocale(locale);
   const v = await requirePatient(locale, "/account");
@@ -44,7 +47,7 @@ export default async function AccountLayout({ children, params }: { children: Re
         </div>
       </header>
       <PortalNav items={items} />
-      <main id="main" className="mx-auto w-full max-w-4xl flex-1 px-4 py-6">
+      <main id="main" className="mx-auto w-full max-w-4xl flex-1 px-4 pb-24 pt-6 sm:pb-6">
         {!v.user.emailVerifiedAt && (
           <Link href="/account/verify" className="mb-4 block rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm font-semibold text-warn">
             {L(locale, "أكّد بريدك الإلكتروني لإتمام الحجز ←", "Verify your email to complete bookings →")}

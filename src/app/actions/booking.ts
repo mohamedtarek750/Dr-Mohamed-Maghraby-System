@@ -6,7 +6,7 @@ import { act, clientIp, currentViewer } from "@/server/web/current";
 import { fail } from "@/server/lib/errors";
 import { db, schema } from "@/server/db";
 import { branchAvailability } from "@/server/services/schedule";
-import { createProfile, myProfiles, updateProfile } from "@/server/services/patients";
+import { createProfile, myProfiles, removeProfile, updateProfile } from "@/server/services/patients";
 /** Only these fields ever reach the patient's browser (never staff notes or internal flags). */
 const safeProfile = (p: { id: string; fullName: string; age: number | null; phone: string; gender: string | null; fileNo?: number }) =>
   ({ id: p.id, fullName: p.fullName, age: p.age, phone: p.phone, gender: p.gender });
@@ -61,6 +61,13 @@ export async function updateProfileAction(id: string, input: z.infer<typeof Prof
     const d = ProfileInput.parse(input);
     const r = await updateProfile(v.user.id, z.string().uuid().parse(id), { fullName: d.fullName, age: d.age ?? null, phone: d.phone, gender: d.gender || null, birthDate: d.birthDate, medications: d.medications });
     return r && typeof r === "object" && "id" in r ? safeProfile(r as Parameters<typeof safeProfile>[0]) : r;
+  });
+}
+/** Take a person off the account (the clinic keeps the file of anyone who has bookings). */
+export async function removeProfileAction(id: string) {
+  return act(async () => {
+    const v = await patient();
+    return removeProfile(v.user.id, z.string().uuid().parse(id));
   });
 }
 
@@ -149,6 +156,7 @@ export async function uploadPatientDocumentAction(form: FormData) {
     if (bookingId) {
       const [b] = await db.select().from(schema.bookings).where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.accountId, v.user.id)));
       if (!b) fail("forbidden", 403);
+      if (b!.patientId !== patientId) fail("visit_not_yours"); // a paper is filed under a visit of the same person
     }
     await assertPatientCanUpload(v.user);
     // a transfer receipt for a held place: needs the transaction reference, and must arrive inside the receipt window
@@ -170,6 +178,15 @@ export async function uploadPatientDocumentAction(form: FormData) {
     }
     const doc = await addDocument({ patientId, bookingId, fileId, docType, title: String(form.get("title") || "").slice(0, 120) || undefined, uploadedBy: v.user.id });
     return { documentId: doc.id };
+  });
+}
+
+/** A prescription the patient uploaded on its own: file it under the visit it was written at. */
+export async function linkPrescriptionAction(documentId: string, bookingId: string) {
+  return act(async () => {
+    const v = await patient();
+    const { filePrescriptionUnderVisit } = await import("@/server/services/documents");
+    await filePrescriptionUnderVisit(v.user.id, z.string().uuid().parse(documentId), z.string().uuid().parse(bookingId));
   });
 }
 

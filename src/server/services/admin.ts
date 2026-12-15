@@ -3,10 +3,10 @@ import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
 import { hashPassword, randomToken, sha256 } from "../lib/crypto";
-import { normalizeEmail, permissionsOf } from "../auth/core";
+import { normalizeEmail, permissionsOf, rolePermissions } from "../auth/core";
 import { sendEmail } from "../providers/email";
 import { env } from "../lib/env";
-import { ALL_PERMISSIONS, type Permission } from "../lib/permissions";
+import { ALL_PERMISSIONS, FOLLOWS, type Permission } from "../lib/permissions";
 import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, takenSeats } from "./schedule";
 import { cairoDate, cairoToUtc, addDays } from "../lib/time";
 import { getSetting, setSetting, type SettingKey, DEFAULTS } from "./settings";
@@ -38,8 +38,7 @@ async function guardRoleAssign(a: Actor, roleId: string) {
   if (await isOwner(a.id)) return;
   const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, roleId));
   if (!r || r.isOwner) fail("forbidden", 403);
-  const perms = await db.select({ p: schema.rolePermissions.permission }).from(schema.rolePermissions).where(eq(schema.rolePermissions.roleId, roleId));
-  if (perms.some((x) => !a.perms.has(x.p))) fail("role_above_yours", 403);
+  if ((await rolePermissions(r!)).some((p) => !a.perms.has(p))) fail("role_above_yours", 403);
 }
 async function guardPermission(a: Actor, permission: string) {
   if (await isOwner(a.id)) return;
@@ -51,8 +50,9 @@ export async function inviteStaff(a: Actor, input: { email: string; name: string
   need(a, "users.manage");
   await guardRoleAssign(a, input.roleId);
   const email = normalizeEmail(input.email);
-  const [exists] = await db.select().from(schema.users).where(eq(schema.users.email, email));
-  if (exists && !(exists.kind === "staff" && exists.removedAt)) fail("email_taken");
+  // a patient account on the same address is a separate account and does not stand in the way
+  const [exists] = await db.select().from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, "staff")));
+  if (exists && !exists.removedAt) fail("email_taken");
   const token = randomToken();
   const invite = { name: input.name, roleId: input.roleId, inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) };
   // someone removed earlier comes back as a new invitation on the same record, so their old actions stay under their name
@@ -102,7 +102,7 @@ export async function updateStaff(a: Actor, userId: string, input: { name?: stri
   if (input.name != null) patch.name = input.name;
   if (input.email != null) {
     const e = normalizeEmail(input.email);
-    const [t] = await db.select().from(schema.users).where(and(eq(schema.users.email, e), ne(schema.users.id, userId)));
+    const [t] = await db.select().from(schema.users).where(and(eq(schema.users.email, e), eq(schema.users.kind, "staff"), ne(schema.users.id, userId)));
     if (t) fail("email_taken");
     patch.email = e;
     // an invitation not yet accepted: the old link (sent to the wrong address) stops working and a new one goes to the new address
@@ -152,6 +152,10 @@ export async function setUserOverride(a: Actor, userId: string, permission: Perm
   need(a, "roles.manage");
   await guardTargetUser(a, userId, { notSelf: true });
   await guardPermission(a, permission);
+  if (mode === "grant") {
+    const [t] = await db.select({ key: schema.roles.key }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(eq(schema.users.id, userId));
+    if (t && FOLLOWS[t.key]) fail("role_follows_another", 409);
+  }
   await db.delete(schema.userPermissionOverrides).where(and(eq(schema.userPermissionOverrides.userId, userId), eq(schema.userPermissionOverrides.permission, permission)));
   if (mode !== "inherit") await db.insert(schema.userPermissionOverrides).values({ userId, permission, granted: mode === "grant" });
   { const { forgetPermissions } = await import("../auth/core"); forgetPermissions(); } // after the change, so no old copy is cached again
@@ -171,6 +175,7 @@ export async function setRolePermission(a: Actor, roleId: string, permission: Pe
   const [r] = await db.select().from(schema.roles).where(eq(schema.roles.id, roleId));
   if (!r) fail("not_found", 404);
   if (r!.isOwner) fail("forbidden", 403); // Owner always has everything
+  if (FOLLOWS[r!.key]) fail("role_follows_another", 409); // it has what the role it follows has, nothing of its own
   await guardPermission(a, permission);
   const { forgetPermissions } = await import("../auth/core"); forgetPermissions();
   if (on) await db.insert(schema.rolePermissions).values({ roleId, permission }).onConflictDoNothing();

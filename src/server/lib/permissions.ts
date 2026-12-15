@@ -93,4 +93,12 @@ export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwn
     key: "confirmation_staff", nameAr: "موظفة التأكيد", nameEn: "Confirmation staff", isOwner: false,
     perms: ["bookings.view", "bookings.view_occupancy", "bookings.set_call_status", "patients.view", "patients.view_contact", "schedule.view"],
   },
+  // the person who maintains the system: holds no permissions of their own (see FOLLOWS)
+  { key: "developer", nameAr: "مطوّر النظام", nameEn: "System developer", isOwner: false, perms: [] },
 ];
+
+/**
+ * A role that always has exactly what another role has, read at the moment of use: the developer can do what the
+ * manager can do today and nothing else. Its own permissions cannot be edited, and nobody holding it is given extras.
+ */
+export const FOLLOWS: Record<string, string> = { developer: "booking_staff" };

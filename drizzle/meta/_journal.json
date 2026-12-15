@@ -113,6 +113,13 @@
       "when": 1797358945809,
       "tag": "0015_staff_removed_email_prefs",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797360322657,
+      "tag": "0016_email_per_kind_profile_left",
+      "breakpoints": true
     }
   ]
 }

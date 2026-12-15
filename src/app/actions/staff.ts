@@ -317,7 +317,7 @@ export async function fixPatientEmailAction(profileId: string, email: string) {
     if (!p?.accountId) fail("not_found", 404);
     const [u] = await db.select().from(schema.users).where(eq(schema.users.id, p!.accountId!));
     if (!u || u.kind !== "patient") fail("not_found", 404);
-    const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, e));
+    const [taken] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.email, e), eq(schema.users.kind, "patient")));
     if (taken && taken.id !== u!.id) fail("email_taken");
     // an email the patient already confirmed is a working address, not a typo: only a manager may replace it
     if (u!.emailVerifiedAt && !a.perms.has("users.manage")) fail("forbidden", 403);

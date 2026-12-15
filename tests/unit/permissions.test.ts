@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor, CONSENTS } from "./helpers";
-import { DEFAULT_ROLES, ALL_PERMISSIONS } from "@/server/lib/permissions";
+import { DEFAULT_ROLES, ALL_PERMISSIONS, FOLLOWS } from "@/server/lib/permissions";
 import { createPatientHold, createManualBooking, rescheduleBooking, cancelByStaff, cancelByPatient, approveRefund } from "@/server/services/bookings";
 import { patientBooking, patientBookings } from "@/server/services/views";
 import { updateStaff, inviteStaff, resetStaffPassword, setRolePermission, updateTemplate, closeDate, savePrice } from "@/server/services/admin";
@@ -17,7 +17,9 @@ describe("default roles", () => {
   it("each default role has exactly the permissions of section 4", async () => {
     for (const r of DEFAULT_ROLES) {
       const a = await staffActor(r.key);
-      expect([...a.perms].sort()).toEqual([...r.perms].sort());
+      // a role that follows another (the developer follows the manager) has that role's list
+      const list = FOLLOWS[r.key] ? DEFAULT_ROLES.find((x) => x.key === FOLLOWS[r.key])!.perms : r.perms;
+      expect([...a.perms].sort()).toEqual([...list].sort());
     }
     const owner = await staffActor("owner");
     expect(owner.perms.size).toBe(ALL_PERMISSIONS.length);

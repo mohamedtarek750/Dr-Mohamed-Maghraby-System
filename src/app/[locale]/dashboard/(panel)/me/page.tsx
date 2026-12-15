@@ -6,14 +6,15 @@ import { L } from "@/lib/l";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { emailChoices } from "@/server/lib/staff-emails";
+import { FOLLOWS } from "@/server/lib/permissions";
 import { EmailChoices } from "@/components/dash/email-choices";
 
 export default async function Me({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
   setRequestLocale(locale);
   const v = await requireStaff(locale);
-  const [role] = v.user.roleId ? await db.select({ isOwner: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, v.user.roleId)) : [];
-  const choices = emailChoices(v.user.emailPrefs, !!role?.isOwner, (p) => (v.perms as Set<string>).has(p));
+  const [role] = v.user.roleId ? await db.select({ isOwner: schema.roles.isOwner, key: schema.roles.key }).from(schema.roles).where(eq(schema.roles.id, v.user.roleId)) : [];
+  const choices = emailChoices(v.user.emailPrefs, !!role?.isOwner, (p) => (v.perms as Set<string>).has(p), !!(role && FOLLOWS[role.key]));
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <h1 className="text-2xl font-bold">{L(locale, "حسابي", "My account")}</h1>

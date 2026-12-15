@@ -30,14 +30,15 @@ export const STAFF_EMAILS: {
 ];
 
 /** The kinds offered to one person and whether each is on (their own choice, else the default). */
-export function emailChoices(prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has) {
+export function emailChoices(prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has, quiet = false) {
   return STAFF_EMAILS.flatMap((k) => {
     // an owner holds every permission but does not do the front-desk work: those alerts start off for them
     const offered = k.ownerOnly ? isOwner : isOwner || !!k.needs?.(has);
     if (!offered) return [];
-    const standard = k.ownerOnly ? true : !isOwner;
+    // "quiet": someone who is on the team to look after the system, not to do the daily work (the developer)
+    const standard = k.ownerOnly ? true : !isOwner && !quiet;
     return [{ ...k, standard, on: prefs?.[k.key] ?? standard }];
   });
 }
-export const wantsEmail = (kind: StaffEmailKind, prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has) =>
-  emailChoices(prefs, isOwner, has).some((c) => c.key === kind && c.on);
+export const wantsEmail = (kind: StaffEmailKind, prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has, quiet = false) =>
+  emailChoices(prefs, isOwner, has, quiet).some((c) => c.key === kind && c.on);
