@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "alzheimers-symptoms-beyond-memory-loss",
   category: "neurology",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "LZIks3f6M3g", title: "الزهايمر مش مجرد نسيان!.. ليه المريض بيشوف هلاوس وتصرفاته بتتغير فجأة؟", publishedAt: "2026-05-18", durationSec: 101 },
   ar: {
     question: "ما أعراض الزهايمر غير النسيان؟",

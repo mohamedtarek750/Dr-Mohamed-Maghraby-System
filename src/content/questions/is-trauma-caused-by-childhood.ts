@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "is-trauma-caused-by-childhood",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "النصف الثاني من الفيديو يتناول الفرق بين الطبيب ومدرب الحياة والمعالج، ولم يُدرج هنا لأن له سؤالًا مستقلًا بفيديو آخر.",
   video: { id: "YNzImWlBnXk", title: "هل التروما سببها طفولتنا ؟", publishedAt: null, durationSec: null },
   ar: {

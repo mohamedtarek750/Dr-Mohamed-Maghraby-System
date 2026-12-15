@@ -3,10 +3,10 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "psychiatrist-vs-life-coach",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
   sensitive: true,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "Ba_D1hGBTS4", title: "تعبان نفسياً؟.. ليه لازم تروح لدكتور مش لايف كوتش؟.. السر في كيمياء المخ!", publishedAt: "2026-05-15", durationSec: 94 },
   ar: {
     question: "لماذا الطبيب النفسي وليس مدرب الحياة؟",

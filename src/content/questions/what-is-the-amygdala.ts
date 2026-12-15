@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "what-is-the-amygdala",
   category: "neurology",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "أبعاد اللوزة بالملليمتر مأخوذة من النص الآلي وتُراجَع. والدكتور يسميها في الفيديو «اللوزة المخية».",
   video: { id: "3dpWloQGd10", title: "اسرار اللوزة الدماغية | الجزء الأول", publishedAt: "2026-08-06", durationSec: 329 },
   ar: {

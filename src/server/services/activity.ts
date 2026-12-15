@@ -1,3 +1,4 @@
+import { QUESTIONS } from "@/content/questions";
 import { and, desc, eq, gte, inArray, isNull, like, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db, schema } from "../db";
 import { PERMISSIONS } from "../lib/permissions";
@@ -16,7 +17,7 @@ export const GROUPS: Record<string, { name: T; exact?: string[]; prefix?: string
   bookings: { name: ["الحجوزات", "Bookings"], prefix: ["booking."], exact: ["session.meeting_link", "bookings.exported"] },
   money: { name: ["المدفوعات والمصاريف", "Payments and expenses"], prefix: ["payment.", "refund.", "expense.", "recurring_expense.", "employee."], exact: ["report.financial_exported", "backup.downloaded"] },
   staff: { name: ["الموظفون والصلاحيات", "Staff and permissions"], prefix: ["user.", "permission.", "role."] },
-  settings: { name: ["إعدادات العيادة والموقع", "Clinic and site settings"], prefix: ["settings."], exact: ["content.changed"] },
+  settings: { name: ["إعدادات العيادة والموقع", "Clinic and site settings"], prefix: ["settings."], exact: ["content.changed", "question.hidden", "question.shown"] },
   patients: { name: ["ملفات المرضى", "Patient records"], prefix: ["patient.", "document."] },
   access: { name: ["الدخول والحساب", "Sign-in and account"], prefix: ["auth.", "account."] },
 };
@@ -83,6 +84,8 @@ const A: Record<string, T> = {
   "permission.role_changed": ["تغيير صلاحية وظيفة", "Role permission changed"], "permission.user_override": ["صلاحية خاصة لموظف", "Personal permission set"],
   "role.created": ["إنشاء وظيفة", "Role created"], "role.deleted": ["حذف وظيفة", "Role deleted"],
   "content.changed": ["تعديل نص في الموقع", "Site text changed"],
+  "question.hidden": ["إخفاء سؤال من «أسئلة وإجابات»", "Question taken off the site"],
+  "question.shown": ["إظهار سؤال في «أسئلة وإجابات»", "Question put back on the site"],
   "patient.edited": ["تعديل بيانات مريض", "Patient details edited"], "patient.email_fixed": ["تصحيح بريد مريض", "Patient e-mail corrected"],
   "patient.blocked": ["منع مريض من الحجز أونلاين", "Patient blocked"], "patient.unblocked": ["السماح لمريض بالحجز أونلاين", "Patient unblocked"],
   "patient.deleted": ["حذف ملف مريض", "Patient record deleted"], "patient.linked": ["ربط ملف بحساب مريض", "Record linked to an account"],
@@ -188,6 +191,7 @@ function detail(r: Row, n: Names, locale: string): string {
     case "expense.deleted": return `${egp(d.amount)} · ${str(d.date)}`;
     case "patient.email_fixed": return `${str(d.from)} ${i ? "→" : "←"} ${str(d.to)}`;
     case "content.changed": return str(r.entityId);
+    case "question.hidden": case "question.shown": return QUESTIONS.find((q) => q.slug === r.entityId)?.ar.question ?? str(r.entityId);
     case "account.email_choice": { const k = STAFF_EMAILS.find((x) => x.key === d.kind); return `${k ? (i ? k.en : k.ar) : str(d.kind)}: ${d.on ? t("تشغيل", "on") : t("إيقاف", "off")}`; }
   }
   // other settings: the fields whose value changed, as they are stored

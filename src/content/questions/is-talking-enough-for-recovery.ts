@@ -3,10 +3,10 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "is-talking-enough-for-recovery",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
   sensitive: true,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "الكلمة الأخيرة في النص الآلي غير واضحة («الإحباط والانتكاس»)، وتُراجَع.",
   video: { id: "UQ7UzgGaBSw", title: "ليه الكلام والفضفضة مش كفاية؟.. سيكولوجية التعافي الكيميائي.", publishedAt: "2026-05-01", durationSec: 61 },
   ar: {

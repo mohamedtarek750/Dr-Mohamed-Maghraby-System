@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
+import { QUESTIONS } from "@/content/questions";
 import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
@@ -436,7 +437,7 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   if (!m) fail("not_found", 404);
   await audit(a.id, "payment_method.changed", "payment_method", key, patch);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage", questions: "content.manage" };
 /** Settings only the Owner (the doctor) may change, whatever permissions others were given. */
 const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport"];
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {
@@ -450,6 +451,17 @@ export async function saveContent(a: Actor, key: string, ar: string, en: string)
   need(a, "content.manage");
   await db.insert(schema.contentBlocks).values({ key, ar, en }).onConflictDoUpdate({ target: schema.contentBlocks.key, set: { ar, en, version: sql`${schema.contentBlocks.version} + 1`, updatedAt: new Date() } });
   await audit(a.id, "content.changed", "content", key);
+}
+
+/** Take a question page off the site, or put it back. The text and the video stay as they are. */
+export async function setQuestionHidden(a: Actor, slug: string, hidden: boolean) {
+  need(a, "content.manage");
+  if (!QUESTIONS.some((q) => q.slug === slug)) fail("not_found", 404);
+  const cur = new Set((await getSetting("questions")).hidden);
+  if (cur.has(slug) === hidden) return;
+  if (hidden) cur.add(slug); else cur.delete(slug);
+  await setSetting("questions", { hidden: [...cur].sort() });
+  await audit(a.id, hidden ? "question.hidden" : "question.shown", "question", slug);
 }
 
 /* ---------------- Reports ---------------- */

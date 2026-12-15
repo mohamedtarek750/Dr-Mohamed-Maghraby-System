@@ -11,6 +11,7 @@ import { JsonLd, pageMeta } from "@/lib/seo";
 import { clinicJsonLd } from "@/lib/jsonld";
 import { L } from "@/lib/l";
 import { listQuestions } from "@/lib/questions";
+import { shownQuestions } from "@/server/web/questions";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -29,7 +30,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
   const content = await getContent(["home.hero"]);
   const en = locale === "en";
   const hero = content["home.hero"];
-  const questions = listQuestions(false).slice(0, 6); // published only, newest first
+  const questions = listQuestions(false, await shownQuestions()).slice(0, 6); // published only, newest first
   const glance = c.branches.map((b) => `${en ? b.nameEn : b.nameAr}: ${daysText(b, locale)}.`);
   return (
     <>

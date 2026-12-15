@@ -4,7 +4,8 @@
  *
  * status: every question starts as "draft". A draft is never shown on the live site, in the sitemap or in llms.txt.
  * It goes live only when the owner changes status to "published" after the doctor has reviewed the text, and only
- * if every field below is filled in (see isComplete in src/lib/questions.ts).
+ * if both languages are written and reviewedAt is set (see isComplete in src/lib/questions.ts). The clinic can also
+ * take any question off the site from the dashboard ("أسئلة وإجابات"), without touching these files.
  *
  * needsTranscript: true while the video has no written text to work from. The answer is never written without it.
  *
@@ -31,7 +32,8 @@ export type Question = {
   reviewedAt: string | null;
   /** a note for the doctor's review (Arabic); shown on the draft page only, never on a live page */
   reviewNote?: string;
-  /** the video on the doctor's official YouTube channel; one video serves one question only */
+  /** the video on the doctor's official YouTube channel; one video serves one question only.
+   *  publishedAt / durationSec are the real values from YouTube, or null when not known (never guessed) */
   video: { id: string; title: string; publishedAt: string | null; durationSec: number | null };
   ar: QuestionText;
   en: QuestionText;

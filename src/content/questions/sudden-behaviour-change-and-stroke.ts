@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "sudden-behaviour-change-and-stroke",
   category: "neurology",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "غُيّر السؤال عن «ما علامات الجلطة الدماغية؟» لأن الفيديو لا يعدّد علامات الجلطة، بل يروي حالة واحدة. نهاية النص الآلي غير واضحة: يُراجَع أن الرنين أظهر جلطة فعلًا.",
   video: { id: "MS5XKNL9bsg", title: "تغيير الشخصية المفاجئ مش دايماً نفسية.. ليه العياط أو التصرفات الغريبة ممكن تكون جلطة؟", publishedAt: "2026-05-19", durationSec: 103 },
   ar: {

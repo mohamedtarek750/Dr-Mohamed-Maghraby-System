@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "will-i-take-psychiatric-medication-for-life",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "غُيّر السؤال عن «هل الأدوية النفسية تغيّر كيمياء المخ؟» لأن الدكتور يجيب في الفيديو عن مدة العلاج وهل يضر الدواء أو يلغي الشخصية.",
   video: { id: "-WCI22kx7KM", title: "الأدوية النفسية بتصلح كيمياء المخ ولا بتلعب فيها؟", publishedAt: "2026-03-02", durationSec: 157 },
   ar: {

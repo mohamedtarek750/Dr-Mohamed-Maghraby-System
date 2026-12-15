@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "anxiety-disorder",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "54PXt3zxRRk", title: "اضطراب القلق العام", publishedAt: "2026-02-22", durationSec: 318 },
   ar: {
     question: "ما هو اضطراب القلق؟",

@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "when-to-see-a-psychiatrist",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "N6G-PkrFVpc", title: "إمتى تروح لدكتور نفسي؟ علامات ماينفعش تتجاهلها", publishedAt: "2026-02-25", durationSec: 108 },
   ar: {
     question: "متى أحتاج إلى طبيب نفسي؟",

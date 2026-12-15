@@ -3,10 +3,10 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "bipolar-disorder",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
   sensitive: true,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "4O-jUvU_wjc", title: "ما هو اضطراب ثنائي القطب؟", publishedAt: "2026-08-20", durationSec: 466 },
   ar: {
     question: "ما هو اضطراب ثنائي القطب؟",

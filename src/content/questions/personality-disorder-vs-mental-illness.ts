@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "personality-disorder-vs-mental-illness",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "المطابقة متوسطة: الفيديو يذكر اضطراب الشخصية في جملة واحدة (الشخصية النرجسية) ثم يشرح اضطراب القلق مثالًا للمرض النفسي. يقرر الدكتور هل يكفي ذلك لهذا السؤال.",
   video: { id: "ZEl9NTW3wkg", title: "الفرق بين اضطراب الشخصية والمرض النفسي.. مين فيهم محتاج دواء؟", publishedAt: "2026-05-04", durationSec: 95 },
   ar: {

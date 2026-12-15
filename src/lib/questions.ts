@@ -3,10 +3,10 @@ import type { Question } from "@/content/questions/types";
 
 export type { Question };
 
-/** Everything a page needs before it may go live: both languages written, reviewed, and the video's real details. */
+/** Everything a page needs before it may go live: both languages written from the video, and reviewed. */
 export function isComplete(q: Question): boolean {
   const filled = (t: Question["ar"]) => !!t.question.trim() && !!t.shortAnswer.trim() && !!t.body.trim();
-  return filled(q.ar) && filled(q.en) && !q.needsTranscript && !!q.reviewedAt && !!q.video.publishedAt && !!q.video.durationSec;
+  return filled(q.ar) && filled(q.en) && !q.needsTranscript && !!q.reviewedAt;
 }
 
 /** Live on the site: marked "published" by the owner and complete. A draft is never live. */

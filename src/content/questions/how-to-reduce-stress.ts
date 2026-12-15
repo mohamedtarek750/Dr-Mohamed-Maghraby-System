@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "how-to-reduce-stress",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "نسبة الخمسين في المئة قالها الدكتور في الفيديو، وتُراجَع قبل النشر.",
   video: { id: "ENCF3w7L93k", title: "طرق تقليل التوتر", publishedAt: null, durationSec: null },
   ar: {

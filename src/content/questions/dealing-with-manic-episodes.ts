@@ -3,10 +3,10 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "dealing-with-manic-episodes",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
   sensitive: true,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "هذا المقطع مقتطع من فيديو «ما هو اضطراب ثنائي القطب؟» الطويل، فمحتواه يتكرر في صفحة ذلك السؤال. يقرر الدكتور هل يُنشر السؤالان أم يُكتفى بأحدهما.",
   video: { id: "xpZAGLhNjSM", title: "كيفية التعامل مع نوبات الهوس", publishedAt: null, durationSec: null },
   ar: {

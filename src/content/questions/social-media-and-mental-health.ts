@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "social-media-and-mental-health",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   reviewNote: "النص الآلي ينقطع عند «يُخصَّص لها مثلًا نصف ساعة في…». يُراجَع المقدار الذي ذكره الدكتور، وكذلك نسبة السبعين في المئة.",
   video: { id: "creCHb8gNcM", title: "هل السوشيال ميديا بتأثر بالسلب على الحالة النفسية او المخ ؟", publishedAt: "2026-04-05", durationSec: 63 },
   ar: {

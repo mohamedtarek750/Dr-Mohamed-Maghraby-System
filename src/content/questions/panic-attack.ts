@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "panic-attack",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "JyDqXZKnnds", title: "بتحس إنك بتموت وأنت سليم؟.. السر اللي مبيظهرش في رسم القلب وعلاجه في إيدك!", publishedAt: null, durationSec: null },
   ar: {
     question: "ما هي نوبة الهلع؟",

@@ -4,6 +4,7 @@ import { Link } from "@/i18n/navigation";
 import { JsonLd, pageMeta } from "@/lib/seo";
 import { questionsHubJsonLd } from "@/lib/jsonld";
 import { CATEGORIES, isLive, listQuestions, pendingQuestions } from "@/lib/questions";
+import { shownQuestions } from "@/server/web/questions";
 import { L } from "@/lib/l";
 
 const title = (locale: string) => L(locale, "أسئلة وإجابات مع د. محمد مغربي", "Questions & answers with Dr. Mohamed Maghraby");
@@ -13,15 +14,16 @@ const description = (locale: string) => L(locale,
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
-  return pageMeta(locale, "/questions", title(locale), description(locale), { noindex: !listQuestions().some(isLive) });
+  return pageMeta(locale, "/questions", title(locale), description(locale), { noindex: !listQuestions(undefined, await shownQuestions()).some(isLive) });
 }
 
 export default async function Questions({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
   setRequestLocale(locale);
   const en = locale === "en";
-  const items = listQuestions();
-  const pending = pendingQuestions();
+  const all = await shownQuestions();
+  const items = listQuestions(undefined, all);
+  const pending = pendingQuestions(undefined, all);
   if (!items.length && !pending.length) notFound();
   const live = items.filter(isLive);
   return (

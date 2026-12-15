@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "when-anxiety-and-ocd-need-medication",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "7I-al7muvj8", title: "الوسواس القهرى", publishedAt: null, durationSec: null },
   ar: {
     question: "متى يحتاج القلق والوسواس القهري إلى علاج دوائي؟",

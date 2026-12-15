@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { QUESTIONS } from "@/content/questions";
 import type { Question } from "@/content/questions/types";
+import { questionJsonLd } from "@/lib/jsonld";
 import { clockDuration, findQuestion, isComplete, isLive, isoDuration, listQuestions, pendingQuestions, plainText, relatedQuestions } from "@/lib/questions";
 
 const dir = path.resolve(import.meta.dirname, "../../src/content/questions");
@@ -59,9 +60,20 @@ describe("questions section", () => {
   });
 
   it("published but incomplete stays hidden", () => {
-    const all = [make("no-review", { reviewedAt: null }), make("no-date", { video: { id: "x", title: "t", publishedAt: null, durationSec: 60 } }), make("no-english", { en: { question: "Q?", shortAnswer: "", body: "" } })];
+    const all = [make("no-review", { reviewedAt: null }), make("no-english", { en: { question: "Q?", shortAnswer: "", body: "" } }), make("no-text-yet", { needsTranscript: true })];
     expect(all.some(isLive)).toBe(false);
     expect(listQuestions(false, all)).toEqual([]);
+  });
+
+  it("a page may go live without the video's date and length; its structured data then leaves the video out, never guessing", () => {
+    const yt = { watch: "https://www.youtube.com/watch?v=x", embed: "e", thumb: "t", transcript: "نص" };
+    const full = make("full"), bare = make("bare", { video: { id: "x", title: "t", publishedAt: null, durationSec: null } });
+    expect(isLive(bare)).toBe(true);
+    const types = (q: Question) => (questionJsonLd(q, "ar", { home: "الرئيسية", hub: "أسئلة" }, { ...yt, duration: q.video.durationSec ? isoDuration(q.video.durationSec) : null })["@graph"] as { "@type": string }[]).map((n) => n["@type"]);
+    expect(types(full)).toEqual(["MedicalWebPage", "VideoObject", "BreadcrumbList"]);
+    expect(types(bare)).toEqual(["MedicalWebPage", "BreadcrumbList"]);
+    const page = questionJsonLd(bare, "ar", { home: "h", hub: "q" }, { ...yt, duration: null })["@graph"][0] as Record<string, unknown>;
+    expect(page.video).toBeUndefined();
   });
 
   it("related questions leave out the page itself and prefer the same category", () => {

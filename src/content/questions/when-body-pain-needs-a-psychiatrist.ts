@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "when-body-pain-needs-a-psychiatrist",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "c7fKLafe9xs", title: "إمتى وجع جسمك يبقى محتاج دكتور نفسي؟", publishedAt: "2026-03-07", durationSec: 102 },
   ar: {
     question: "متى يحتاج ألم الجسم إلى طبيب نفسي؟",

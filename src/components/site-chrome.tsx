@@ -9,6 +9,7 @@ import { L } from "@/lib/l";
 import { SocialLinks } from "./social-links";
 import { MadeBy } from "./made-by";
 import { listQuestions } from "@/lib/questions";
+import { shownQuestions } from "@/server/web/questions";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -27,11 +28,12 @@ export async function Header({ locale }: { locale: string }) {
   const t = await getTranslations("nav");
   const clinic = await getClinic();
   const viewer = await currentViewer();
+  const hasQuestions = listQuestions(undefined, await shownQuestions()).length > 0;
   const items = [
     { href: "/about", label: t("about") },
     { href: "/branches", label: t("branches") },
     { href: "/online", label: t("online") },
-    ...(listQuestions().length ? [{ href: "/questions", label: t("questions") }] : []),
+    ...(hasQuestions ? [{ href: "/questions", label: t("questions") }] : []),
     { href: "/faq", label: t("faq") },
     { href: "/contact", label: t("contact") },
   ];
@@ -63,6 +65,7 @@ export async function Header({ locale }: { locale: string }) {
 export async function Footer({ locale }: { locale: string }) {
   const t = await getTranslations();
   const c = await getClinic();
+  const hasQuestions = listQuestions(undefined, await shownQuestions()).length > 0;
   const legal = [
     ["/legal/privacy", L(locale, "سياسة الخصوصية", "Privacy policy")],
     ["/legal/terms", L(locale, "شروط الاستخدام", "Terms of use")],
@@ -89,7 +92,7 @@ export async function Footer({ locale }: { locale: string }) {
           <ul className="mt-3 space-y-1 text-sm">
             {c.branches.map((b) => <li key={b.id}><Link href={`/branches/${b.slug}`} className="text-ink-soft hover:text-crimson">{locale === "en" ? b.nameEn : b.nameAr}</Link></li>)}
           </ul>
-          {listQuestions().length > 0 && <p className="mt-4 text-sm"><Link href="/questions" className="font-bold hover:text-crimson">{t("nav.questions")}</Link></p>}
+          {hasQuestions && <p className="mt-4 text-sm"><Link href="/questions" className="font-bold hover:text-crimson">{t("nav.questions")}</Link></p>}
         </div>
         <div>
           <p className="font-bold">{t("footer.legal")}</p>

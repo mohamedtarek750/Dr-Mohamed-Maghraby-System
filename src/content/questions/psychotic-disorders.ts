@@ -3,9 +3,9 @@ import type { Question } from "./types";
 const q: Question = {
   slug: "psychotic-disorders",
   category: "psychiatry",
-  status: "draft",
+  status: "published",
   needsTranscript: false,
-  reviewedAt: null,
+  reviewedAt: "2026-12-15",
   video: { id: "ej0sg42C6jo", title: "الامراض الذهانية", publishedAt: null, durationSec: null },
   ar: {
     question: "ما هي الأمراض الذهانية؟",
