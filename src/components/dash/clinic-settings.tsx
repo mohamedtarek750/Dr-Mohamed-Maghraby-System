@@ -8,11 +8,12 @@ import { L, money } from "@/lib/l";
 
 type Branch = { id: string; slug: string; nameAr: string; nameEn: string; addressAr: string; addressEn: string; landmarksAr: string; landmarksEn: string; mapUrl: string | null; isOnline: boolean; active: boolean; sort: number };
 type Price = { branchId: string; visitType: string; price: number; offered: boolean };
+export type GatewayStatus = { live: boolean; mockAllowed: boolean; keys: { key: string; set: boolean }[]; callbackUrl: string; returnUrl: string };
 type Method = { key: string; nameAr: string; nameEn: string; enabled: boolean; instant: boolean; channel: string; instructionsAr: string | null; instructionsEn: string | null; configured: boolean };
 
 export function ClinicSettings(p: {
   branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity; onlinePricing: OnlinePricing; onlineRules: OnlineRules; onlineSeats: OnlineSeats; clinicRules: ClinicRules;
-  monthlyReport: MonthlyReport; openBookings: Record<string, number>;
+  monthlyReport: MonthlyReport; openBookings: Record<string, number>; gatewayStatus: GatewayStatus;
   can: { branches: boolean; prices: boolean; methods: boolean; policies: boolean; contact: boolean; content: boolean; owner: boolean };
 }) {
   const locale = useLocale();
@@ -31,7 +32,7 @@ export function ClinicSettings(p: {
       {tab === "prices" && <Prices branches={p.branches} prices={p.prices} online={p.onlinePricing} rules={p.onlineRules} seats={p.onlineSeats} />}
       {tab === "doctor" && <DoctorRules rules={p.clinicRules} report={p.monthlyReport} branches={p.branches} open={p.openBookings} />}
       {tab === "branches" && <Branches branches={p.branches} />}
-      {tab === "methods" && <Methods methods={p.methods} transfer={p.transfer} />}
+      {tab === "methods" && <Methods methods={p.methods} transfer={p.transfer} status={p.gatewayStatus} />}
       {tab === "policies" && <Policies policy={p.policy} />}
       {tab === "contact" && <ContactTab contact={p.contact} identity={p.identity} canContact={p.can.contact} canContent={p.can.content} />}
     </div>
@@ -252,7 +253,35 @@ function BranchSheet({ b, sort, onClose }: { b: Branch | null; sort: number; onC
 }
 
 /* ---------------- Payment methods (switches save immediately) ---------------- */
-function Methods({ methods, transfer }: { methods: Method[]; transfer: Transfer }) {
+function GatewayReady({ s }: { s: GatewayStatus }) {
+  const locale = useLocale();
+  const missing = s.keys.filter((k) => !k.set).length;
+  const copy = (t: string) => { void navigator.clipboard?.writeText(t); };
+  const Url = ({ label, url }: { label: string; url: string }) => (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-muted">{label}</span>
+      <code dir="ltr" className="rounded bg-paper px-2 py-0.5 text-xs break-all">{url}</code>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => copy(url)}>{L(locale, "نسخ", "Copy")}</button>
+    </div>
+  );
+  return (
+    <div className="space-y-2 rounded-xl border border-line p-3">
+      <p className="text-sm font-semibold">
+        {s.live
+          ? (missing ? L(locale, "الدفع الحقيقي مفعّل لكن ينقصه مفاتيح — لن يعمل حتى تُضاف.", "Live payments are on but keys are missing — they will not work until added.")
+            : L(locale, "الدفع الحقيقي مفعّل وجاهز.", "Live payments are on and ready."))
+          : L(locale, "وضع التجربة: لا يُخصم أي مبلغ حقيقي.", "Test mode: no real money is charged.")}
+      </p>
+      <ul className="grid gap-1 text-sm sm:grid-cols-2">
+        {s.keys.map((k) => <li key={k.key} className={k.set ? "text-ok" : "text-muted"}>{k.set ? "✓" : "—"} <span dir="ltr">{k.key}</span></li>)}
+      </ul>
+      <Url label={L(locale, "عنوان إشعار العمليات:", "Transaction processed callback:")} url={s.callbackUrl} />
+      <Url label={L(locale, "عنوان العودة بعد الدفع:", "Transaction response callback:")} url={s.returnUrl} />
+    </div>
+  );
+}
+
+function Methods({ methods, transfer, status }: { methods: Method[]; transfer: Transfer; status: GatewayStatus }) {
   const locale = useLocale();
   const { save, pending, view } = useSave();
   const [tr, setTr] = useState(false);
@@ -286,6 +315,7 @@ function Methods({ methods, transfer }: { methods: Method[]; transfer: Transfer 
       <section className="card space-y-2 p-4 sm:p-5">
         <h2 className="text-lg font-bold">{L(locale, "الدفع الإلكتروني (Paymob)", "Online payment (Paymob)")}</h2>
         <p className="text-sm text-muted">{L(locale, "الطريقة تظهر للمرضى فقط إذا كانت مفعّلة هنا ومُعدّة في حساب Paymob.", "A method shows to patients only when on here and set up in Paymob.")}</p>
+        <GatewayReady s={status} />
         {gateway.map((m) => <Toggle key={m.key} label={locale === "en" ? m.nameEn : m.nameAr} checked={m.enabled} disabled={pending} onChange={(v) => on(m, v)}
           hint={!m.configured ? L(locale, "غير مُعدّة بعد في Paymob", "Not set up in Paymob yet") : !m.instant ? L(locale, "غير فورية", "Not instant") : undefined} />)}
       </section>

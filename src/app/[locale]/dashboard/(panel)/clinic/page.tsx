@@ -32,6 +32,12 @@ export default async function Clinic({ params }: { params: Promise<{ locale: str
         methods={methods.map((m) => ({ key: m.key, nameAr: m.nameAr, nameEn: m.nameEn, enabled: m.enabled, instant: m.instant, channel: m.channel, instructionsAr: m.instructionsAr, instructionsEn: m.instructionsEn,
           configured: !m.integrationEnv || !!process.env[m.integrationEnv] || env.paymentProvider() === "mock" }))}
         policy={s.policy} contact={s.contact} transfer={s.transfer} identity={s.identity} onlinePricing={s.onlinePricing} onlineRules={s.onlineRules} onlineSeats={s.onlineSeats} clinicRules={s.clinicRules} monthlyReport={s.monthlyReport} openBookings={open}
+        gatewayStatus={{
+          live: env.paymentProvider() === "paymob", mockAllowed: env.allowMock(),
+          keys: ["PAYMOB_SECRET_KEY", "PAYMOB_PUBLIC_KEY", "PAYMOB_HMAC_SECRET", "PAYMOB_API_KEY", ...methods.filter((m) => m.enabled && m.integrationEnv).map((m) => m.integrationEnv!)]
+            .map((k) => ({ key: k, set: !!process.env[k] })),
+          callbackUrl: `${env.appUrl()}/api/webhooks/paymob`, returnUrl: `${env.appUrl()}/pay/return`,
+        }}
         can={{ branches: has("branches.manage"), prices: has("prices.manage"), methods: has("payment_methods.manage"), policies: has("policies.manage"), contact: has("contact.manage"), content: has("content.manage"), owner }} />
     </div>
   );

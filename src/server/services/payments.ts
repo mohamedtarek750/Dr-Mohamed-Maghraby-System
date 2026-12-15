@@ -83,6 +83,11 @@ export async function processGatewayResult(r: GatewayResult, from?: "mock" | "pa
   const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.id, r.paymentId)).catch(() => []);
   if (!pay) return "rejected_unknown";
   if (from && pay.provider !== from) return "rejected_unknown"; // a callback can only settle a payment started with that gateway
+  // Paymob signs its own order number, not our reference: the callback must be for the order made for this payment
+  if (pay.providerRef?.startsWith("order:") && (r.orderId || from === "paymob") && pay.providerRef !== `order:${r.orderId ?? ""}`) {
+    await audit(null, "payment.order_mismatch", "payment", pay.id, { got: r.orderId ?? null });
+    return "rejected_unknown";
+  }
   if (pay.status === "succeeded") return "ignored_duplicate";
   // a declined (or timed-out) attempt can still be followed by a successful retry on the same checkout:
   // only the very same failed transaction is a duplicate
@@ -165,7 +170,7 @@ export async function recordManualPayment(actor: { id: string; perms: Set<string
 /** Safety net: card/wallet payments still "pending" 20+ minutes later (the gateway's callback never reached us).
  *  Ask the gateway directly and apply the real result; anything still unknown is flagged to the doctor. */
 export async function reconcileGatewayPayments() {
-  const rows = (await db.execute(sql`select id from payments where channel = 'gateway' and status = 'pending'
+  const rows = (await db.execute(sql`select id from payments where channel = 'gateway' and provider = 'paymob' and status = 'pending'
     and created_at < now() - interval '20 minutes' and created_at > now() - interval '3 days'`)) as unknown as { id: string }[];
   const provider = paymentProvider();
   if (!provider.inquire || !process.env.PAYMOB_API_KEY) return { checked: 0, fixed: 0, unknown: 0 };
