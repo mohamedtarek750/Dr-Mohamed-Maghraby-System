@@ -175,7 +175,7 @@ export function PasswordChange({ staff }: { staff?: boolean }) {
         {(id) => <input id={id} type="password" dir="ltr" className="input" autoComplete="new-password" value={f.next} onChange={(x) => setF({ ...f, next: x.target.value })} required />}
       </Field>
       <Submit pending={pending} className="w-full">{L(locale, "تغيير كلمة المرور", "Change password")}</Submit>
-      <p className="text-center text-sm"><Link href={staff ? "/account/forgot?staff=1" : "/account/forgot"} className="font-semibold text-crimson">{L(locale, "نسيت كلمة المرور؟", "Forgot your password?")}</Link></p>
+      <p className="text-center text-sm"><Link href={staff ? "/dashboard/forgot" : "/account/forgot"} className="font-semibold text-crimson">{L(locale, "نسيت كلمة المرور؟", "Forgot your password?")}</Link></p>
     </form>
   );
 }
