@@ -8,6 +8,9 @@ import { displayStatus } from "@/server/services/bookings";
 import { fmtDate, fmtDayMonthYear } from "@/server/lib/time";
 import { STATUS } from "@/lib/status";
 import { L, money } from "@/lib/l";
+import { env } from "@/server/lib/env";
+import { getClinic } from "@/server/services/clinic";
+import { PatientCard, ProgressChart, VisitChecklist } from "@/components/portal-home";
 
 /** The patient's home: what needs doing, the next visit, and a short history. */
 export default async function AccountHome({ params }: { params: Promise<{ locale: string }> }) {
@@ -17,6 +20,15 @@ export default async function AccountHome({ params }: { params: Promise<{ locale
   const d = await portalData(v.user.id);
   const en = locale === "en";
   const many = d.profiles.length > 1;
+  const c = await getClinic();
+  // the next confirmed visit gets a "get ready" list; its form then leaves the "forms waiting" box
+  const ready = d.upcoming.find((r) => r.b.status === "confirmed" && r.s.startsAt > new Date()) ?? null;
+  const forms = d.pendingForms.filter((r) => r.b.id !== ready?.b.id);
+  // the code on the card opens the patient's file in the staff dashboard (staff sign-in needed); it holds the file number only
+  const staffBase = process.env.STAFF_HOST?.trim() ? `https://${process.env.STAFF_HOST.trim()}` : env.appUrl();
+  const QR = (await import("qrcode")).default;
+  const cards = await Promise.all(d.cardHolders.map(async (p) => ({ p, qr: await QR.toDataURL(`${staffBase}/dashboard/patients?q=P-${String(p.fileNo).padStart(5, "0")}`, { margin: 0, width: 224, errorCorrectionLevel: "M" }) })));
+  const charts = d.profiles.map((p) => ({ p, points: d.progressOf(p.id) })).filter((x) => x.points.length >= 2);
   const Booking = ({ r }: { r: PortalRow }) => {
     const st = displayStatus(r.b, r.s.startsAt);
     return (
@@ -37,12 +49,14 @@ export default async function AccountHome({ params }: { params: Promise<{ locale
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">{L(locale, "مرحبًا، ", "Hello, ")}{v.user.name || v.user.email}</h1>
 
-      {d.pendingForms.length > 0 && (
+      {ready && <VisitChecklist locale={locale} r={ready} formSent={d.formSent?.get(ready.b.id) ?? null} followUp={d.follow.has(ready.b.id)} mapUrl={ready.br.mapUrl} link={ready.b.meetingLink || ready.s.meetingLink} />}
+
+      {forms.length > 0 && (
         <section className="card space-y-3 border-crimson/30 bg-blush/40 p-5" aria-labelledby="todo">
           <h2 id="todo" className="flex items-center gap-2 font-bold"><ClipboardList size={20} className="text-crimson" aria-hidden />{L(locale, "استمارات تنتظرك", "Forms waiting for you")}</h2>
           <p className="text-sm text-ink-soft">{L(locale, "املأ الاستمارة قبل موعدك ليطّلع عليها الطبيب.", "Fill in the form before your visit so the doctor can read it.")}</p>
           <ul className="space-y-2">
-            {d.pendingForms.map((r) => (
+            {forms.map((r) => (
               <li key={r.b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3 text-sm">
                 <span>{fmtDate(r.s.date, locale)} · {en ? r.br.nameEn : r.br.nameAr}{many && ` · ${r.p.fullName}`}</span>
                 <Link href={`/account/bookings/${r.b.id}/form`} className="btn btn-primary btn-sm">{L(locale, "املأ الاستمارة", "Fill in the form")}</Link>
@@ -75,7 +89,18 @@ export default async function AccountHome({ params }: { params: Promise<{ locale
           {stat(L(locale, "آخر زيارة", "Last visit"), d.last ? fmtDayMonthYear(d.last.s.date, locale) : "—")}
         </div>
         {d.visits.length > 0 && <Link href="/account/visits" className="mt-2 inline-block text-sm font-semibold text-crimson">{L(locale, "كل الزيارات ←", "All visits →")}</Link>}
+        {charts.length > 0 && <div className="mt-4 space-y-3">{charts.map(({ p, points }) => <ProgressChart key={p.id} locale={locale} points={points} name={many ? p.fullName : undefined} />)}</div>}
       </section>
+
+      {cards.length > 0 && (
+        <section aria-labelledby="card">
+          <h2 id="card" className="mb-3 text-lg font-bold">{L(locale, cards.length > 1 ? "بطاقات المرضى" : "بطاقتك", cards.length > 1 ? "Patient cards" : "Your card")}</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {cards.map(({ p, qr }) => <PatientCard key={p.id} locale={locale} name={p.fullName} no={p.fileNo} qr={qr} doctor={en ? c.identity.doctorEn : c.identity.doctorAr} />)}
+          </div>
+          <p className="mt-2 text-xs text-muted">{L(locale, "اعرض البطاقة عند الاستقبال ليفتح الفريق ملفك مباشرة. الرمز يحمل رقم الملف فقط.", "Show the card at the desk so the team opens your file at once. The code holds the file number only.")}</p>
+        </section>
+      )}
 
     </div>
   );

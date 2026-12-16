@@ -120,6 +120,13 @@
       "when": 1797360322657,
       "tag": "0016_email_per_kind_profile_left",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797431897606,
+      "tag": "0017_patient_notices",
+      "breakpoints": true
     }
   ]
 }

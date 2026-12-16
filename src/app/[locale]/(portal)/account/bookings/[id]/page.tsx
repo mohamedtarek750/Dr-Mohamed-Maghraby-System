@@ -1,13 +1,14 @@
 import { whenLabel } from "@/lib/when";
 import { notFound } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
-import { CalendarPlus, ClipboardList, MapPin, UserPlus } from "lucide-react";
+import { CalendarPlus, ClipboardList, MapPin, Receipt, UserPlus } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { requirePatient } from "@/server/web/current";
 import { patientBooking } from "@/server/services/views";
 import { displayStatus, holdActive, isFollowUpVisit } from "@/server/services/bookings";
 import { getClinic } from "@/server/services/clinic";
 import { availableMethods } from "@/server/services/payments";
+import { hasReceipt } from "@/server/services/receipts";
 import { db, schema } from "@/server/db";
 import { and, eq } from "drizzle-orm";
 import { fmtDate, fmtTime12 } from "@/server/lib/time";
@@ -42,6 +43,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   // money still owed on a confirmed booking (e.g. the team moved it to a dearer period): payable online before the visit
   const balance = b.status === "confirmed" && !b.complimentary && pendingDiff <= 0 && s.startsAt > now && methods.length ? Math.max(0, b.price - b.amountPaid) : 0;
   const receipts = await db.select().from(schema.documents).where(and(eq(schema.documents.bookingId, b.id), eq(schema.documents.docType, "receipt")));
+  const paidReceipt = await hasReceipt(b.id);
   const visit = b.visitType === "emergency" ? L(locale, "طوارئ", "Emergency") : b.visitType === "urgent" ? L(locale, "كشف مستعجل", "Urgent visit") : L(locale, "كشف عادي", "Regular visit");
   const waMsg = [
     `السلام عليكم، أرغب في تأكيد حجز بالتحويل.`,
@@ -83,6 +85,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         <div className="mt-4 flex flex-wrap gap-2">
           {br.mapUrl && <a href={br.mapUrl} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MapPin size={16} />{L(locale, "الخريطة", "Map")}</a>}
           {b.status === "confirmed" && <a href={`/api/bookings/${b.id}/ics`} className="btn btn-secondary btn-sm"><CalendarPlus size={16} />{L(locale, "أضف إلى التقويم", "Add to calendar")}</a>}
+          {paidReceipt && <a href={`${en ? "/en" : ""}/account/bookings/${b.id}/receipt`} className="btn btn-secondary btn-sm"><Receipt size={16} />{L(locale, "إيصال الدفع", "Payment receipt")}</a>}
           {bookAgain && <Link href={`/account/book?branch=${br.slug}&date=${s.date}&period=${s.id}&after=${p.id}`} className="btn btn-secondary btn-sm"><UserPlus size={16} />{L(locale, "احجز لشخص آخر في الموعد نفسه", "Book another person for the same time")}</Link>}
         </div>
         {br.isOnline && b.status === "confirmed" && (
@@ -127,6 +130,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
           <h2 className="text-lg font-bold">{L(locale, "وصل إيصالك وهو قيد المراجعة", "Your receipt arrived and is under review")}</h2>
           <p className="text-sm text-ink-soft">{L(locale, "مكانك محجوز لك حتى يراجع فريق العيادة التحويل ويؤكده. سنرسل لك رسالة عند التأكيد.", "Your place is kept for you until the clinic team checks and confirms the transfer. We will message you when it is confirmed.")}</p>
           {b.transferRef && <p className="text-sm">{L(locale, "رقم العملية:", "Transaction reference:")} <b dir="ltr">{b.transferRef}</b></p>}
+          {receipts.length > 0 && <p className="flex flex-wrap gap-2">{receipts.map((d, i) => <a key={d.id} href={`/api/v1/me/files/${d.id}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm">{receipts.length > 1 ? L(locale, `الصورة المرفوعة ${i + 1}`, `Uploaded image ${i + 1}`) : L(locale, "عرض الصورة التي رفعتها", "Open the image you uploaded")}</a>)}</p>}
         </div>
       )}
 

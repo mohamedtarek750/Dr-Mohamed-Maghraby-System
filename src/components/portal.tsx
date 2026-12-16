@@ -1,11 +1,11 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
-import { Home, CalendarCheck, Pill, FolderOpen, Settings, MessageCircleQuestion, TrendingUp } from "lucide-react";
+import { Home, CalendarCheck, Pill, FolderOpen, Settings, MessageCircleQuestion, TrendingUp, Bell } from "lucide-react";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { Alert, useErr } from "./ui/form";
 import { Sheet } from "./dash/ui";
-import { saveProgressAction, saveQuestionsAction } from "@/app/actions/account";
+import { markNoticesSeenAction, saveProgressAction, saveQuestionsAction } from "@/app/actions/account";
 import { L, cn } from "@/lib/l";
 
 const ICONS = { home: Home, visits: CalendarCheck, rx: Pill, files: FolderOpen, settings: Settings };
@@ -41,6 +41,22 @@ export function PortalNav({ items }: { items: PortalItem[] }) {
         })}
       </nav>
     </>
+  );
+}
+
+/** The bell in the account header, with the number of messages not opened yet. Opening the page clears the number. */
+export function NoticeBell({ count, label }: { count: number; label: string }) {
+  const path = usePathname();
+  const here = path.startsWith("/account/notifications");
+  const [cleared, setCleared] = useState(0);
+  useEffect(() => { if (here && count > 0) { setCleared(count); void markNoticesSeenAction(); } }, [here, count]);
+  const n = here ? 0 : Math.max(0, count - cleared);
+  return (
+    <Link href="/account/notifications" aria-label={n ? `${label} (${n})` : label} aria-current={here ? "page" : undefined}
+      className={cn("relative grid h-10 w-10 place-items-center rounded-full", here ? "bg-blush text-crimson" : "text-ink-soft hover:bg-paper")}>
+      <Bell size={20} aria-hidden />
+      {n > 0 && <span className="absolute end-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-crimson px-1 text-[10px] font-bold leading-none text-white">{n > 9 ? "9+" : n}</span>}
+    </Link>
   );
 }
 

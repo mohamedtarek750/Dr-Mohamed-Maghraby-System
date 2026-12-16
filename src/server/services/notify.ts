@@ -45,7 +45,8 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
     if (vf?.status !== "submitted") formLine = `/account/bookings/${b.id}/form`;
   }
   const [sa, se] = kind === "meeting_link" && row.b.callByPhone ? ["موعد مكالمتك مع الطبيب", "Your call with the doctor"] : SUBJECTS[kind];
-  const lines = (l: "ar" | "en") => {
+  // `inAccount`: the copy kept in the patient's account, without web addresses (the page links to the booking itself)
+  const lines = (l: "ar" | "en", inAccount = false) => {
     const name = l === "ar" ? br.nameAr : br.nameEn;
     const when = `${fmtDate(s.date, l)} — ${whenLabel(l, br, s, b)}`;
     const out = [
@@ -56,7 +57,7 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
     if (extra?.amount != null) out.push(l === "ar" ? `المبلغ: ${extra.amount} جنيه` : `Amount: ${extra.amount} EGP`);
     if (kind === "confirmed" || kind === "rescheduled" || kind === "reminder") {
       if (!br.isOnline) out.push(l === "ar" ? "الدخول بأسبقية الحضور داخل الفترة." : "Entry is in order of arrival within the period.");
-      if (br.mapUrl) out.push((l === "ar" ? "الخريطة: " : "Map: ") + br.mapUrl);
+      if (br.mapUrl && !inAccount) out.push((l === "ar" ? "الخريطة: " : "Map: ") + br.mapUrl);
     }
     if ((kind === "confirmed" || kind === "meeting_link" || kind === "reminder") && br.isOnline && b.status === "confirmed") {
       if (b.callByPhone) {
@@ -65,25 +66,31 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
           : `The consultation is a phone call: the clinic team will call you at ${t} Cairo time on ${row.p.phone}, then the doctor joins the call. Please be available on that number.`);
       } else {
         const link = b.meetingLink || s.meetingLink;
-        if (link) out.push((l === "ar" ? "رابط الجلسة: " : "Session link: ") + link);
+        if (link) out.push(inAccount ? (l === "ar" ? "رابط الجلسة موجود في صفحة الحجز." : "The session link is on the booking page.") : (l === "ar" ? "رابط الجلسة: " : "Session link: ") + link);
       }
     }
     if (kind === "no_seat_refund") {
       out.unshift(l === "ar"
         ? "لم يعد هذا الموعد متاحًا عند اكتمال دفعك (اكتمل أو انتهى وقت الحجز فيه)، لذلك لم يُؤكَّد حجزك. نعتذر عن ذلك.\nسيتواصل معك فريق العيادة لنقل موعدك أو لإرجاع المبلغ كاملًا لك."
         : "This appointment was no longer available when your payment completed (it filled up or its booking time had ended), so your booking was not confirmed. We apologise.\nThe clinic team will contact you to move your appointment or return the full amount.");
-      out.push((l === "ar" ? "احجز موعدًا آخر: " : "Book another time: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/book`);
+      if (!inAccount) out.push((l === "ar" ? "احجز موعدًا آخر: " : "Book another time: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/book`);
     }
     if (kind === "extra_payment_refund") {
       out.unshift(l === "ar"
         ? "وصلنا منك دفع لهذا الحجز لم يكن مطلوبًا (دفع مكرر، أو حجز ملغى، أو حجز قديم ولك حجز آخر في نفس اليوم). لم يتغير شيء في مواعيدك.\nسيتواصل معك فريق العيادة لإرجاع المبلغ."
         : "We received a payment this booking did not need (a repeated payment, a cancelled booking, or an old booking while you already have another one that day). Your appointments did not change.\nThe clinic team will contact you to return the money.");
     }
-    if (formLine) out.push(l === "ar" ? `املأ استمارة الزيارة قبل موعدك ليطّلع عليها الطبيب: ${env.appUrl()}${formLine}` : `Please fill in the visit form before your appointment so the doctor can read it: ${env.appUrl()}/en${formLine}`);
+    if (formLine && inAccount) out.push(l === "ar" ? "املأ استمارة الزيارة قبل موعدك ليطّلع عليها الطبيب." : "Please fill in the visit form before your appointment so the doctor can read it.");
+    else if (formLine) out.push(l === "ar" ? `املأ استمارة الزيارة قبل موعدك ليطّلع عليها الطبيب: ${env.appUrl()}${formLine}` : `Please fill in the visit form before your appointment so the doctor can read it: ${env.appUrl()}/en${formLine}`);
     if (extra?.note) out.push(extra.note);
-    out.push((l === "ar" ? "تفاصيل الحجز: " : "Booking details: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/account/bookings/${b.id}`);
+    if (!inAccount) out.push((l === "ar" ? "تفاصيل الحجز: " : "Booking details: ") + `${env.appUrl()}${l === "en" ? "/en" : ""}/account/bookings/${b.id}`);
     return out.join("\n");
   };
+  // the same message stays in the patient's account, whatever happens to the e-mail
+  if (u.kind === "patient") {
+    await db.insert(schema.patientNotices).values({ accountId: u.id, bookingId: b.id, kind, titleAr: sa, titleEn: se, textAr: lines("ar", true), textEn: lines("en", true) })
+      .catch((e) => console.error("[notice] not saved", e instanceof Error ? e.message : e));
+  }
   await sendEmail({ to: u.email, subject: `${sa} / ${se}`, text: `${sa}\n\n${lines("ar")}\n\n— — —\n\n${se}\n\n${lines("en")}` });
 }
 

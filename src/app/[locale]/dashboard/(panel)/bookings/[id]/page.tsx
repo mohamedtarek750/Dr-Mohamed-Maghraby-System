@@ -142,6 +142,9 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
               ))}
               {!d.payments.length && <li className="text-muted">—</li>}
             </ul>
+            {d.payments.some(({ p: pay }) => pay.status === "succeeded" && pay.amount > 0) && (
+              <a href={`${locale === "en" ? "/en" : ""}/dashboard/bookings/${b.id}/receipt`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm mt-3">{L(locale, "إيصال الدفع (للطباعة)", "Payment receipt (to print)")}</a>
+            )}
             {d.refunds.length > 0 && <div className="mt-3 space-y-2">{d.refunds.map((r) => (
               <div key={r.id} className="rounded-lg border border-line p-2 text-sm">
                 <p>{["requested", "approved"].includes(r.status) ? L(locale, "مبلغ يُرد للمريض", "To return to the patient") : r.status === "sent" ? L(locale, "رُدّ للمريض", "Returned to the patient") : L(locale, "لم يعد مطلوبًا", "No longer needed")}: <b>{money(r.amount, locale)}</b></p>

@@ -88,38 +88,24 @@ function RemoveProfile({ p, onDone }: { p: P; onDone: () => void }) {
   );
 }
 
-type VisitOpt = { id: string; patientId: string; label: string };
-
-/** Upload a medical paper. A prescription is filed under the visit it was written at. */
-export function DocumentUpload({ profiles, visits = [] }: { profiles: { id: string; name: string }[]; visits?: VisitOpt[] }) {
+/** Upload a lab result, a scan or another paper. Prescriptions are uploaded on their visit, from the Prescriptions page. */
+export function DocumentUpload({ profiles }: { profiles: { id: string; name: string }[] }) {
   const locale = useLocale(); const err = useErr(); const router = useRouter();
   const [e, setE] = useState<string | null>(null); const [ok, setOk] = useState(false); const [pending, start] = useTransition();
-  const [pid, setPid] = useState(profiles[0]?.id ?? ""); const [type, setType] = useState("prescription");
-  // null = the newest visit of the chosen patient; "none" = a prescription from somewhere else
-  const [bid, setBid] = useState<string | null>(null);
-  const mine = visits.filter((v) => v.patientId === pid);
-  const visit = type !== "prescription" || bid === "none" ? "" : mine.find((v) => v.id === bid)?.id ?? mine[0]?.id ?? "";
   return (
     <form className="card space-y-3 p-4" onSubmit={(ev) => {
       ev.preventDefault(); const form = ev.currentTarget; const fd = new FormData(form);
-      if (visit) fd.set("bookingId", visit);
       setE(null); setOk(false);
-      start(async () => { const r = await sendUpload(fd, uploadPatientDocumentAction); if (r.ok) { setOk(true); form.reset(); setType("prescription"); setPid(profiles[0]?.id ?? ""); setBid(null); router.refresh(); } else setE(r.error); });
+      start(async () => { const r = await sendUpload(fd, uploadPatientDocumentAction); if (r.ok) { setOk(true); form.reset(); router.refresh(); } else setE(r.error); });
     }}>
       {e && <Alert>{err(e)}</Alert>}
       {ok && <Alert kind="ok">{L(locale, "تم رفع الملف.", "File uploaded.")}</Alert>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={L(locale, "المريض", "Patient")}>{(id) => <select id={id} name="patientId" className="input" value={pid} onChange={(x) => { setPid(x.target.value); setBid(null); }}>{profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>
-        <Field label={L(locale, "النوع", "Type")}>{(id) => <select id={id} name="docType" className="input" value={type} onChange={(x) => setType(x.target.value)}><option value="prescription">{L(locale, "روشتة", "Prescription")}</option><option value="lab">{L(locale, "تحليل", "Lab result")}</option><option value="scan">{L(locale, "أشعة", "Scan")}</option><option value="other">{L(locale, "أخرى", "Other")}</option></select>}</Field>
+        {profiles.length > 1
+          ? <Field label={L(locale, "المريض", "Patient")}>{(id) => <select id={id} name="patientId" className="input" defaultValue={profiles[0].id}>{profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>
+          : <input type="hidden" name="patientId" value={profiles[0]?.id ?? ""} />}
+        <Field label={L(locale, "النوع", "Type")}>{(id) => <select id={id} name="docType" className="input" defaultValue="lab"><option value="lab">{L(locale, "تحليل", "Lab result")}</option><option value="scan">{L(locale, "أشعة", "Scan")}</option><option value="other">{L(locale, "ملف آخر", "Other file")}</option></select>}</Field>
       </div>
-      {type === "prescription" && (
-        <Field label={L(locale, "روشتة أي زيارة؟", "Which visit is this prescription from?")} hint={mine.length ? L(locale, "تُحفظ الروشتة مع الزيارة التي كُتبت فيها.", "The prescription is kept with the visit it was written at.") : L(locale, "لا توجد زيارات تمت لهذا المريض بعد.", "This patient has no completed visits yet.")}>
-          {(id) => <select id={id} className="input" value={visit || "none"} onChange={(x) => setBid(x.target.value)}>
-            {mine.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
-            <option value="none">{L(locale, "روشتة قديمة لا تخص زيارة هنا", "An older prescription, not from a visit here")}</option>
-          </select>}
-        </Field>
-      )}
       <Field label={`${L(locale, "عنوان", "Title")} (${L(locale, "اختياري", "optional")})`}>{(id) => <input id={id} name="title" className="input" maxLength={120} />}</Field>
       <Field label={L(locale, "الملف (صورة أو PDF حتى 4 ميجا)", "File (image or PDF, up to 4 MB)")}>{(id) => <input id={id} name="file" type="file" accept="image/*,application/pdf" required className="input py-2" />}</Field>
       <Submit pending={pending}>{L(locale, "رفع", "Upload")}</Submit>

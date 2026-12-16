@@ -402,6 +402,20 @@ export const emailOutbox = pgTable("email_outbox", {
   createdAt: createdAt(),
 }, (t) => [index("email_outbox_created_idx").on(t.createdAt)]);
 
+/** What the clinic told a patient about a booking, kept in their account (the same message also goes out by e-mail). */
+export const patientNotices = pgTable("patient_notices", {
+  id: id(),
+  accountId: uuid("account_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  bookingId: uuid("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+  kind: text("kind").notNull(), // the kinds of notifyBooking: confirmed | cancelled | rescheduled | ...
+  titleAr: text("title_ar").notNull(),
+  titleEn: text("title_en").notNull(),
+  textAr: text("text_ar").notNull(),
+  textEn: text("text_en").notNull(),
+  seenAt: ts("seen_at"),
+  createdAt: createdAt(),
+}, (t) => [index("patient_notices_account_idx").on(t.accountId, t.createdAt)]);
+
 export const auditLog = pgTable("audit_log", {
   id: serial("id").primaryKey(),
   actorId: uuid("actor_id"),

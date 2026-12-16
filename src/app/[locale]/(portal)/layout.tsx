@@ -7,7 +7,8 @@ import { L } from "@/lib/l";
 import { SignOutButton } from "@/components/account-client";
 import { LocaleSwitch } from "@/components/site-client";
 import { TestBanner } from "@/components/site-chrome";
-import { PortalNav, type PortalItem } from "@/components/portal";
+import { NoticeBell, PortalNav, type PortalItem } from "@/components/portal";
+import { unseenNotices } from "@/server/services/portal";
 import { THEME_INIT, ThemeScope, ThemeToggle } from "@/components/theme";
 
 export const metadata = { robots: { index: false, follow: false } };
@@ -21,11 +22,12 @@ export default async function PortalLayout({ children, params }: { children: Rea
   setRequestLocale(locale);
   const v = await requirePatient(locale, "/account");
   const c = await getClinic();
+  const unseen = await unseenNotices(v.user.id);
   const items: PortalItem[] = [
     { href: "/account", label: L(locale, "الرئيسية", "Home"), icon: "home" },
     { href: "/account/visits", label: L(locale, "زياراتي", "Visits"), icon: "visits" },
     { href: "/account/prescriptions", label: L(locale, "الروشتات", "Prescriptions"), icon: "rx" },
-    { href: "/account/documents", label: L(locale, "ملفاتي", "Files"), icon: "files" },
+    { href: "/account/documents", label: L(locale, "تحاليل وأشعة", "Labs & scans"), icon: "files" },
     { href: "/account/settings", label: L(locale, "الإعدادات", "Settings"), icon: "settings" },
   ];
   return (
@@ -40,6 +42,7 @@ export default async function PortalLayout({ children, params }: { children: Rea
             <span className="truncate text-sm">{locale === "en" ? c.identity.doctorEn : c.identity.doctorAr}</span>
           </Link>
           <div className="flex shrink-0 items-center gap-1">
+            <NoticeBell count={unseen} label={L(locale, "الإشعارات", "Notifications")} />
             <ThemeToggle dark={L(locale, "الوضع الليلي", "Dark mode")} light={L(locale, "الوضع النهاري", "Light mode")} />
             <LocaleSwitch label={locale === "ar" ? "English" : "العربية"} />
             <SignOutButton label={L(locale, "خروج", "Sign out")} />
