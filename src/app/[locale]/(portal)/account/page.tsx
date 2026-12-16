@@ -98,7 +98,7 @@ export default async function AccountHome({ params }: { params: Promise<{ locale
           <div className="grid gap-3 sm:grid-cols-2">
             {cards.map(({ p, qr }) => <PatientCard key={p.id} locale={locale} name={p.fullName} no={p.fileNo} qr={qr} doctor={en ? c.identity.doctorEn : c.identity.doctorAr} />)}
           </div>
-          <p className="mt-2 text-xs text-muted">{L(locale, "اعرض البطاقة عند الاستقبال ليفتح الفريق ملفك مباشرة. الرمز يحمل رقم الملف فقط.", "Show the card at the desk so the team opens your file at once. The code holds the file number only.")}</p>
+          <p className="mt-2 text-xs text-muted">{L(locale, "البطاقة تحمل اسمك ورقم ملفك لتجدهما عند الحاجة. استخدامها اختياري، وزيارتك تتم بدونها.", "The card carries your name and file number for when you need them. Using it is optional; your visit goes ahead without it.")}</p>
         </section>
       )}
 

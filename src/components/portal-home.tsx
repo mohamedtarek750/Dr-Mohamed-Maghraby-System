@@ -5,7 +5,7 @@ import { whenLabel } from "@/lib/when";
 import type { PortalRow } from "@/server/services/portal";
 import { L, cn, fileNo, money } from "@/lib/l";
 
-/** The patient's card: name, file number and a code the desk scans to open the file. Carries no medical detail. */
+/** The patient's card: name, file number and a code holding that number. An optional extra; carries no medical detail. */
 export function PatientCard({ locale, name, no, qr, doctor }: { locale: string; name: string; no: number; qr: string; doctor: string }) {
   return (
     <div className="flex items-stretch justify-between gap-4 overflow-hidden rounded-2xl bg-crimson p-5 text-white shadow-sm">
@@ -21,7 +21,7 @@ export function PatientCard({ locale, name, no, qr, doctor }: { locale: string; 
         </div>
       </div>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={qr} alt={L(locale, "رمز الملف للمسح عند الاستقبال", "File code to scan at the desk")} width={112} height={112} className="h-28 w-28 shrink-0 self-center rounded-xl bg-white p-2" />
+      <img src={qr} alt={L(locale, "رمز يحمل رقم الملف", "Code holding the file number")} width={112} height={112} className="h-28 w-28 shrink-0 self-center rounded-xl bg-white p-2" />
     </div>
   );
 }
@@ -50,7 +50,6 @@ export function VisitChecklist({ locale, r, formSent, followUp, mapUrl, link }: 
       : { done: link ? true : null, icon: <Video size={18} aria-hidden />, title: link ? L(locale, "رابط زووم جاهز", "Your Zoom link is ready") : L(locale, "رابط زووم يصلك قبل الموعد", "Your Zoom link arrives before the appointment"), note: L(locale, "جرّب الكاميرا والميكروفون قبل الموعد، واجلس في مكان هادئ.", "Test your camera and microphone beforehand, and sit somewhere quiet."), href: link ? book : undefined, action: L(locale, "فتح", "Open") });
   } else {
     steps.push({ done: null, icon: <MapPin size={18} aria-hidden />, title: en ? br.nameEn : br.nameAr, note: `${en ? br.addressEn : br.addressAr} — ${L(locale, "الدخول بأسبقية الحضور داخل الفترة.", "Entry is in order of arrival within the period.")}`, href: mapUrl ?? undefined, action: L(locale, "الخريطة", "Map") });
-    steps.push({ done: null, icon: <IdCard size={18} aria-hidden />, title: L(locale, "اعرض بطاقة المريض عند الاستقبال", "Show your patient card at the desk"), note: L(locale, "البطاقة أسفل هذه الصفحة.", "The card is further down this page.") });
   }
   const counted = steps.filter((x) => x.done != null);
   const ready = counted.filter((x) => x.done).length;
