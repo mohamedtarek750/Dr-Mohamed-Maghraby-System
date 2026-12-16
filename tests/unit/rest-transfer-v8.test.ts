@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor, branch, CONSENTS } from "./helpers";
@@ -14,6 +14,9 @@ import { availableMethods } from "@/server/services/payments";
 import { addExtraPeriod, closeDate, updateTemplate } from "@/server/services/admin";
 import { saveRestCycle, moveRestWeek, skipRestWeek, setRestClosedDate, mustInformList, markInformed, previewRestCycle } from "@/server/services/schedule-changes";
 import { dayLook, periodLook } from "@/lib/availability-look";
+
+// the public API reads the visitor's address from the request headers; outside a real request there are none
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-real-ip": "203.0.113.7" }), cookies: async () => ({ get: () => undefined }) }));
 
 const cyc = (anchor: string, extra: Partial<RestCycle> = {}): RestCycle => ({ ...REST_CYCLE_DEFAULT, enabled: true, workingWeeks: 3, restWeeks: 1, anchor, ...extra });
 const booking = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0];

@@ -256,3 +256,13 @@ the link to the account goes. Refused for the only person left and while a booki
   accept web addresses only; the waiting list needs a confirmed email.
 - The urgent check at payment time is covered by the hold added for card and wallet payments: a paid hold keeps its
   place, so a later change of the urgent rule no longer sends it to "needs resolution".
+
+### Uploaded files in Cloudflare R2 (December 2026)
+
+Uploaded files (prescriptions, tests, scans, receipts, passports) go to a private Cloudflare R2 bucket when
+`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are set (`R2_JURISDICTION=eu` for a bucket
+in the EU jurisdiction). The database keeps only the metadata and the object key (`files.storage = 'r2'`,
+`files.blob_pathname`). Requests to R2 are signed on the server (AWS Signature V4, Node's own crypto, no new package);
+the bucket is never public. Files are still read on the server after the permission check and served from
+`/api/files/[id]` with a five-minute signed token, so no bucket address ever reaches a browser. Files saved before
+are not moved (they were test data): they stay in Postgres and still open. The database stays on Neon. The privacy text's defaults now say where files are kept; the live page is edited from the dashboard.

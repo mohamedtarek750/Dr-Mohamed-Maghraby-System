@@ -114,18 +114,20 @@ describe("3–4. manual transfer receipt window", () => {
   });
   const hold = async (sessionId: string, p: Awaited<ReturnType<typeof makePatient>>) =>
     createPatientHold({ accountId: p.user.id, patientId: p.patient.id, sessionId, visitType: "regular", holdKind: "transfer", isFollowUp: false, consents: CONSENTS });
-  const pastDue = (id: string) => db.execute(sql`update bookings set receipt_due_at = now() - interval '1 minute' where id = ${id}`);
+  // an hour goes by for this booking: its receipt window (20 minutes) has ended. Both times move back together, as on a
+  // real clock, so a receipt that came before the end of the window still comes before it
+  const hourLater = (id: string) => db.execute(sql`update bookings set receipt_due_at = receipt_due_at - interval '1 hour', receipt_at = receipt_at - interval '1 hour' where id = ${id}`);
 
   it("staff confirming the money before the receipt window ends is never a missed window", async () => {
     const owner = await staffActor("owner");
     const p = await makePatient();
     const b = await hold((await makeSession("mohandessin", 72)).id, p);
     expect(await confirmTransfer(owner.id, b.id, { method: "instapay", reference: "IP-55555", amount: b.price })).toBe("confirmed");
-    await pastDue(b.id);
+    await hourLater(b.id);
     expect(await transferStrikes(db, p.user.id)).toBe(0);
     // a window that really ran out still counts
     const c = await hold((await makeSession("mohandessin", 96)).id, p);
-    await pastDue(c.id);
+    await hourLater(c.id);
     expect(await transferStrikes(db, p.user.id)).toBe(1);
   });
 
