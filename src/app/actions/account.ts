@@ -93,3 +93,12 @@ export async function saveQuestionsAction(input: { bookingId: string; text: stri
     await saveQuestions(v.user.id, d.bookingId, d.text || null);
   });
 }
+
+/** The patient opened the notifications page: nothing in it is new any more. */
+export async function markNoticesSeenAction() {
+  return act(async () => {
+    const v = await patientMe();
+    const { markNoticesSeen } = await import("@/server/services/portal");
+    await markNoticesSeen(v.user.id);
+  });
+}

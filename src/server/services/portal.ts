@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { fail } from "@/server/lib/errors";
 import { audit } from "@/server/lib/audit";
@@ -25,14 +25,24 @@ export async function portalData(accountId: string) {
     .sort((a, b) => +a.s.startsAt - +b.s.startsAt);
   const follow = await followUpIds(rows.map((r) => r.b.id));
   let pendingForms: PortalRow[] = [];
+  /** per upcoming booking: whether its visit form was sent (null when the clinic does not use visit forms) */
+  let formSent: Map<string, boolean> | null = null;
   if (rules.visitForms) {
     const { formStates } = await import("./visit-forms");
     const st = await formStates(upcoming.map((r) => r.b.id));
+    formSent = new Map(upcoming.map((r) => [r.b.id, st.get(r.b.id)?.status === "submitted"]));
     pendingForms = upcoming.filter((r) => r.b.status === "confirmed" && r.s.startsAt > now && st.get(r.b.id)?.status !== "submitted");
   }
   const prescriptionsOf = (bookingId: string) => docs.filter(({ d }) => d.bookingId === bookingId && d.docType === "prescription");
+  // a person becomes a patient of the clinic, with a card, at their first confirmed booking (not when merely added to the account)
+  const cardHolders = profiles.filter((p) => rows.some((r) => r.p.id === p.id && r.b.status === "confirmed" && r.s.status !== "cancelled"));
+  // each patient's own ratings ("how much better than at the visit before"), oldest first
+  const progressOf = (patientId: string) => rows
+    .filter((r) => r.p.id === patientId && r.b.progressRating != null && r.b.status === "confirmed" && !r.b.noShowAt && r.s.status !== "cancelled")
+    .map((r) => ({ id: r.b.id, date: r.s.date, rating: r.b.progressRating! }))
+    .sort((a, b) => a.date.localeCompare(b.date));
   return {
-    rows, profiles, docs, visits, upcoming, follow, pendingForms, prescriptionsOf,
+    rows, profiles, docs, visits, upcoming, follow, pendingForms, formSent, prescriptionsOf, cardHolders, progressOf,
     next: upcoming[0] ?? null,
     first: visits.at(-1) ?? null,
     last: visits[0] ?? null,
@@ -97,4 +107,16 @@ export async function ownDocumentFile(accountId: string, documentId: string) {
   const [d] = await db.select().from(schema.documents).where(and(eq(schema.documents.id, documentId), inArray(schema.documents.patientId, profiles.map((p) => p.id).concat(["00000000-0000-0000-0000-000000000000"]))));
   if (!d) return null;
   return readFile(d.fileId);
+}
+
+/** Messages the clinic sent about the account's bookings, newest first. */
+export async function notices(accountId: string, limit = 60) {
+  return db.select().from(schema.patientNotices).where(eq(schema.patientNotices.accountId, accountId)).orderBy(desc(schema.patientNotices.createdAt)).limit(limit);
+}
+export async function unseenNotices(accountId: string) {
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.patientNotices).where(and(eq(schema.patientNotices.accountId, accountId), isNull(schema.patientNotices.seenAt)));
+  return r?.n ?? 0;
+}
+export async function markNoticesSeen(accountId: string) {
+  await db.update(schema.patientNotices).set({ seenAt: new Date() }).where(and(eq(schema.patientNotices.accountId, accountId), isNull(schema.patientNotices.seenAt)));
 }
