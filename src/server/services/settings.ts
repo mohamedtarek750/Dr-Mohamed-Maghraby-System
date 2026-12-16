@@ -60,6 +60,8 @@ export type ClinicRules = {
   markAttendance: boolean;
   /** patients fill a visit form before the visit; off = paper forms, nothing is asked or shown */
   visitForms: boolean;
+  /** the public site carries the "Questions & answers" section; off = the site as it was before the section existed */
+  siteQuestions: boolean;
 };
 
 import { type SeatKind, type OnlinePlace, type OnlineSeats } from "@/lib/online-places";
@@ -119,7 +121,7 @@ export const DEFAULTS = {
   transfer: { number: "01095042201", accountName: "يارا مصطفى", whatsapp: "01055011901", windowOpen: "12:00", windowClose: "23:59", receiptWindowMin: 20, reviewAlertMin: 120, reviewReleaseHours: 24, maxPendingPerPeriod: 3, strikeLimit: 2 } as Transfer,
   restCycle: REST_CYCLE_DEFAULT as RestCycle,
   onlinePricing: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgentEgypt: 4000, urgentEgyptianAbroad: 6000, urgentForeignAbroad: 11000 } as OnlinePricing,
-  clinicRules: { markAttendance: true, visitForms: true } as ClinicRules,
+  clinicRules: { markAttendance: true, visitForms: true, siteQuestions: true } as ClinicRules,
   onlineSeats: {
     places: [
       { accepts: ["egypt"], releaseHours: 48, releaseTo: ["egyptianAbroad", "foreignAbroad", "urgent"] },

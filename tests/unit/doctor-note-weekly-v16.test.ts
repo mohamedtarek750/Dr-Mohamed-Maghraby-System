@@ -162,3 +162,26 @@ describe("weekly summary", () => {
     expect(await sendMonthlyReport("2027-02-01")).toBe(1);
   });
 });
+
+describe("the doctor's switch for the whole Questions & answers section", () => {
+  it("empties every public list while off, keeps the per-question choices, and only the owner may flip it", async () => {
+    const { shownQuestions } = await import("@/server/web/questions");
+    const { saveSetting, setQuestionHidden } = await import("@/server/services/admin");
+    const { getSetting } = await import("@/server/services/settings");
+    const { listQuestions, findQuestion } = await import("@/lib/questions");
+    const owner = await staffActor("owner"), manager = await staffActor("booking_staff");
+    const before = listQuestions(false, await shownQuestions());
+    expect(before.length).toBeGreaterThan(1);
+    await setQuestionHidden(owner, before[0].slug, true);
+    const rules = await getSetting("clinicRules");
+    expect(rules.siteQuestions).toBe(true); // on unless the doctor says otherwise
+    manager.perms.add("roles.manage" as never);
+    await expect(saveSetting(manager, "clinicRules", { ...rules, siteQuestions: false })).rejects.toMatchObject({ code: "owner_only" });
+    await saveSetting(owner, "clinicRules", { ...rules, siteQuestions: false });
+    expect(await shownQuestions()).toEqual([]); // menu link, home list, hub, pages, site map all read from this
+    expect(findQuestion(before[1].slug, false, await shownQuestions())).toBeUndefined();
+    await saveSetting(owner, "clinicRules", { ...rules, siteQuestions: true });
+    const after = listQuestions(false, await shownQuestions());
+    expect(after.map((q) => q.slug)).toEqual(before.slice(1).map((q) => q.slug)); // back as it was, the hidden one still hidden
+  });
+});

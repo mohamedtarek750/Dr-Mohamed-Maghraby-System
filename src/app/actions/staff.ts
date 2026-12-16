@@ -484,7 +484,7 @@ export async function saveTransferAction(v: typeof DEFAULTS.transfer) {
     receiptWindowMin: z.number().int().min(5).max(240), reviewAlertMin: z.number().int().min(10).max(2000), reviewReleaseHours: z.number().int().min(0).max(240), maxPendingPerPeriod: z.number().int().min(0).max(50), strikeLimit: z.number().int().min(0).max(20) }).parse(v)); });
 }
 export async function saveClinicRulesAction(v: typeof DEFAULTS.clinicRules) {
-  return act(async () => { const a = await staff(); await A.saveSetting(a, "clinicRules", z.object({ markAttendance: z.boolean(), visitForms: z.boolean() }).parse(v)); });
+  return act(async () => { const a = await staff(); await A.saveSetting(a, "clinicRules", z.object({ markAttendance: z.boolean(), visitForms: z.boolean(), siteQuestions: z.boolean() }).parse(v)); });
 }
 export async function saveMonthlyReportAction(v: typeof DEFAULTS.monthlyReport) {
   return act(async () => { const a = await staff(); await A.saveSetting(a, "monthlyReport", z.object({ enabled: z.boolean(), mode: z.enum(["month_start", "with_weekly"]) }).parse(v)); });

@@ -13,12 +13,18 @@ export default async function QuestionsAdmin({ params }: { params: Promise<{ loc
   setRequestLocale(locale);
   await requireStaff(locale, "content.manage");
   const hidden = new Set((await getSetting("questions")).hidden);
+  const sectionOn = (await getSetting("clinicRules")).siteQuestions;
   const en = locale === "en";
   const site = env.appUrl() + (en ? "/en" : "");
-  const shown = QUESTIONS.filter((q) => isLive(q) && !hidden.has(q.slug)).length;
+  const shown = sectionOn ? QUESTIONS.filter((q) => isLive(q) && !hidden.has(q.slug)).length : 0;
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold">{L(locale, "أسئلة وإجابات", "Questions & answers")}</h1>
+      {!sectionOn && (
+        <p className="rounded-xl border border-warn/30 bg-warn-soft p-3 text-sm text-warn">
+          {L(locale, "القسم كله متوقف الآن ولا يظهر منه شيء في الموقع. يشغّله الطبيب من «إعدادات العيادة» ثم «قرارات الطبيب» ثم «أقسام الموقع».", "The whole section is switched off, and none of it is on the site. The doctor turns it on under Clinic settings, Doctor's decisions, Site sections.")}
+        </p>
+      )}
       <p className="text-sm text-muted">
         {L(locale, `يظهر في الموقع الآن ${shown} من ${QUESTIONS.length} سؤالًا. إخفاء السؤال يزيل صفحته من الموقع ومن نتائج البحث، ولا يحذف نصه ولا الفيديو من يوتيوب، ويمكن إظهاره مرة أخرى في أي وقت.`,
           `${shown} of ${QUESTIONS.length} questions are on the site now. Hiding a question removes its page from the site and from search results. Its text and the YouTube video are not deleted, and it can be shown again at any time.`)}
@@ -38,9 +44,9 @@ export default async function QuestionsAdmin({ params }: { params: Promise<{ loc
                     <p className="mt-1 text-sm text-muted"><bdi lang="ar">{q.video.title}</bdi></p>
                     <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                       <span className={`chip ${off ? "bg-paper text-muted" : live ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"}`}>
-                        {off ? L(locale, "مخفي", "Hidden") : live ? L(locale, "ظاهر في الموقع", "On the site") : L(locale, "مسودة", "Draft")}
+                        {off ? L(locale, "مخفي", "Hidden") : !live ? L(locale, "مسودة", "Draft") : sectionOn ? L(locale, "ظاهر في الموقع", "On the site") : L(locale, "يظهر عند تشغيل القسم", "Shown once the section is on")}
                       </span>
-                      {live && !off && <a href={`${site}/questions/${q.slug}`} target="_blank" rel="noopener" className="underline hover:text-crimson">{L(locale, "فتح الصفحة", "Open the page")}</a>}
+                      {live && !off && sectionOn && <a href={`${site}/questions/${q.slug}`} target="_blank" rel="noopener" className="underline hover:text-crimson">{L(locale, "فتح الصفحة", "Open the page")}</a>}
                       <a href={youtubeWatchUrl(q.video.id)} target="_blank" rel="noopener" className="underline hover:text-crimson">{L(locale, "الفيديو على يوتيوب", "Video on YouTube")}</a>
                     </p>
                   </div>

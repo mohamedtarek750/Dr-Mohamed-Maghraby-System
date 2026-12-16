@@ -263,6 +263,10 @@ const DIGEST_PARTS: [DigestSection, string, string, string, string][] = [
 function DoctorRules({ rules, report, weekly, branches, open }: { rules: ClinicRules; report: MonthlyReport; weekly: WeeklyDigest; branches: Branch[]; open: Record<string, number> }) {
   const locale = useLocale(); const { save, pending, view } = useSave();
   const setRule = (k: keyof ClinicRules, on: boolean) => save(() => S.saveClinicRulesAction({ ...rules, [k]: on }), undefined, L(locale, "تم الحفظ", "Saved"));
+  const setQuestionsSection = (on: boolean) => {
+    if (!on && !confirm(L(locale, "إزالة قسم «أسئلة وإجابات» كله من الموقع؟ يمكن إرجاعه في أي وقت.", "Take the whole Questions & answers section off the site? It can be brought back at any time."))) return;
+    setRule("siteQuestions", on);
+  };
   const setWeekly = (patch: Partial<WeeklyDigest>) => save(() => S.saveWeeklyDigestAction({ ...weekly, ...patch }), undefined, L(locale, "تم الحفظ", "Saved"));
   const toggleBranch = (b: Branch, on: boolean) => {
     if (!on && !confirm(L(locale, `إيقاف «${b.nameAr}»؟ لن يستطيع أحد الحجز فيه بعد ذلك.`, `Close "${b.nameEn}"? Nobody can book there afterwards.`))) return;
@@ -277,6 +281,11 @@ function DoctorRules({ rules, report, weekly, branches, open }: { rules: ClinicR
           hint={L(locale, "يسجّلها الطبيب، أو من تعطيه صلاحية «شاشة عيادة اليوم» من صفحة الموظفين.", "Marked by the doctor, or anyone given the clinic-day permission on the Staff page.")} />
         <Toggle label={L(locale, "استمارات الزيارة للمرضى", "Visit forms for patients")} checked={rules.visitForms} disabled={pending} onChange={(o) => setRule("visitForms", o)}
           hint={L(locale, "عند الإيقاف تعود الاستمارات ورقية: لا تُطلب من المرضى ولا تظهر في أي مكان.", "When off, forms go back to paper: patients are not asked and nothing is shown.")} />
+      </section>
+      <section className="card space-y-2 p-4 sm:p-5">
+        <h2 className="text-lg font-bold">{L(locale, "أقسام الموقع", "Site sections")}</h2>
+        <Toggle label={L(locale, "قسم «أسئلة وإجابات» في الموقع", "The Questions & answers section on the site")} checked={rules.siteQuestions} disabled={pending} onChange={setQuestionsSection}
+          hint={L(locale, "عند الإيقاف يعود الموقع بلا أسئلة: يختفي الرابط من القائمة، وقائمة الأسئلة من الصفحة الرئيسية، وصفحات الأسئلة كلها. لا يُحذف شيء، وتعود كلها عند التشغيل.", "When off, the site goes back to having no questions: the menu link, the list on the home page and every question page disappear. Nothing is deleted, and it all comes back when turned on.")} />
       </section>
       <section className="card space-y-2 p-4 sm:p-5">
         <h2 className="text-lg font-bold">{L(locale, "الفروع ونظام الأونلاين", "Branches and online consultations")}</h2>
