@@ -70,3 +70,26 @@ export function openTotpSecret(stored: string) {
   d.setAuthTag(Buffer.from(tag, "base64url"));
   return Buffer.concat([d.update(Buffer.from(enc, "base64url")), d.final()]).toString("utf8");
 }
+
+/**
+ * Free text only its author may read (a doctor's private visit note): AES-256-GCM with a key derived from AUTH_SECRET,
+ * so a backup or a preview copy of the database does not reveal it. Changing AUTH_SECRET makes older notes unreadable.
+ */
+function privateKey() {
+  return createHash("sha256").update(`private-text:v1:${env.authSecret()}`).digest();
+}
+export function sealPrivate(text: string) {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", privateKey(), iv);
+  const enc = Buffer.concat([c.update(text, "utf8"), c.final()]);
+  return `enc:v1:${iv.toString("base64url")}:${c.getAuthTag().toString("base64url")}:${enc.toString("base64url")}`;
+}
+/** null when the text cannot be opened (the secret changed, or the value was altered). */
+export function openPrivate(stored: string): string | null {
+  try {
+    const [, , iv, tag, enc] = stored.split(":");
+    const d = createDecipheriv("aes-256-gcm", privateKey(), Buffer.from(iv, "base64url"));
+    d.setAuthTag(Buffer.from(tag, "base64url"));
+    return Buffer.concat([d.update(Buffer.from(enc, "base64url")), d.final()]).toString("utf8");
+  } catch { return null; }
+}

@@ -181,6 +181,13 @@ export async function receiptReceivedAction(bookingId: string, reference?: strin
 export async function markSeenAction(bookingId: string, seen: boolean) {
   return act(async () => { const a = await staff("visits.mark_seen"); await B.markSeen(a, uuid.parse(bookingId), z.boolean().parse(seen)); });
 }
+/** The signed-in person's own private note on a visit (empty text removes it). Nobody else can read it. */
+export async function saveVisitNoteAction(bookingId: string, text: string) {
+  return act(async () => {
+    const a = await staff("visits.private_note");
+    await (await import("@/server/services/visit-notes")).saveVisitNote(a, uuid.parse(bookingId), z.string().max(4000).parse(text));
+  });
+}
 export async function setNoShowAction(bookingId: string, noShow: boolean) {
   return act(async () => { const a = await staff(["bookings.reschedule", "visits.mark_seen"]); await B.setNoShow(a, uuid.parse(bookingId), noShow); });
 }
@@ -480,7 +487,17 @@ export async function saveClinicRulesAction(v: typeof DEFAULTS.clinicRules) {
   return act(async () => { const a = await staff(); await A.saveSetting(a, "clinicRules", z.object({ markAttendance: z.boolean(), visitForms: z.boolean() }).parse(v)); });
 }
 export async function saveMonthlyReportAction(v: typeof DEFAULTS.monthlyReport) {
-  return act(async () => { const a = await staff(); await A.saveSetting(a, "monthlyReport", z.object({ enabled: z.boolean() }).parse(v)); });
+  return act(async () => { const a = await staff(); await A.saveSetting(a, "monthlyReport", z.object({ enabled: z.boolean(), mode: z.enum(["month_start", "with_weekly"]) }).parse(v)); });
+}
+export async function saveWeeklyDigestAction(v: typeof DEFAULTS.weeklyDigest) {
+  return act(async () => {
+    const a = await staff();
+    const flag = z.boolean();
+    await A.saveSetting(a, "weeklyDigest", z.object({
+      enabled: flag, day: z.number().int().min(0).max(6), hour: z.number().int().min(0).max(23),
+      sections: z.object({ visits: flag, absent: flag, money: flag, progress: flag, upcoming: flag }),
+    }).parse(v));
+  });
 }
 /**
  * Online places: how many, who may take each one, when an empty one opens to others, and the price of each group.

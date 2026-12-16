@@ -88,7 +88,12 @@ export function normalizeSeats(v: unknown): OnlineSeats {
 }
 const DEFAULT_SEAT_PRICES: Record<SeatKind, number> = { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgent: 4000 };
 /** The monthly summary e-mailed to the doctor (Owner accounts only, read at sending time). */
-export type MonthlyReport = { enabled: boolean };
+/** mode: its own e-mail on the 1st, or a "last four weeks" part inside each weekly summary (no separate e-mail). */
+export type MonthlyReport = { enabled: boolean; mode: "month_start" | "with_weekly" };
+export const DIGEST_SECTIONS = ["visits", "absent", "money", "progress", "upcoming"] as const;
+export type DigestSection = (typeof DIGEST_SECTIONS)[number];
+/** The weekly summary e-mail to the doctor: which weekday (0 = Sunday) and hour (0–23, Cairo time) it arrives, and what it holds. */
+export type WeeklyDigest = { enabled: boolean; day: number; hour: number; sections: Record<DigestSection, boolean> };
 
 export const DEFAULTS = {
   policy: {
@@ -123,7 +128,8 @@ export const DEFAULTS = {
     prices: { egypt: 3000, egyptianAbroad: 5000, foreignAbroad: 10000, urgent: 4000 },
   } as OnlineSeats,
   branchPlaces: {} as BranchPlaces,
-  monthlyReport: { enabled: true } as MonthlyReport,
+  monthlyReport: { enabled: true, mode: "month_start" } as MonthlyReport,
+  weeklyDigest: { enabled: true, day: 6, hour: 8, sections: { visits: true, absent: true, money: true, progress: true, upcoming: true } } as WeeklyDigest,
   /** Question pages the clinic took off the site from the dashboard (by address). The texts live in src/content/questions. */
   questions: { hidden: [] as string[] },
   onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: false, foreignAbroad: false }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "", abroadRegularOpenHours: 48, abroadSoonPriceDays: 7 } as OnlineRules,

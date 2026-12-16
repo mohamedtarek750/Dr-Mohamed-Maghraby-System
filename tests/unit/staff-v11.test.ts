@@ -58,13 +58,13 @@ describe("staff list: deleting a deactivated member; a doctor without owner powe
 describe("each person chooses the automatic e-mails that reach them", () => {
   beforeEach(resetDb);
 
-  it("the owner gets the three reports by default and may add the daily alerts; staff get only what their work covers", async () => {
+  it("the owner gets the four reports by default and may add the daily alerts; staff get only what their work covers", async () => {
     const owner = await staffActor("owner");
     const yara = await staffActor("booking_staff");
     const jana = await staffActor("confirmation_staff");
     const all = (u: typeof owner, isOwner: boolean) => emailChoices(u.user.emailPrefs, isOwner, (p) => u.perms.has(p as never));
-    expect(all(owner, true).filter((c) => c.on).map((c) => c.key)).toEqual(["morning_digest", "monthly_report", "weekly_backup"]);
-    expect(all(owner, true).length).toBe(7);
+    expect(all(owner, true).filter((c) => c.on).map((c) => c.key)).toEqual(["morning_digest", "weekly_digest", "monthly_report", "weekly_backup"]);
+    expect(all(owner, true).length).toBe(8);
     expect(all(yara, false).map((c) => c.key)).toEqual(["new_booking", "schedule_move", "online_no_time", "phone_calls"]);
     expect(all(yara, false).every((c) => c.on)).toBe(true);
     expect(all(jana, false).map((c) => c.key)).toEqual(["schedule_move"]);

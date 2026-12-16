@@ -105,7 +105,7 @@ const A: Record<string, T> = {
 const SETTING: Record<string, T> = {
   policy: ["قواعد الحجز والنقل والإلغاء", "Booking, move and cancellation rules"], contact: ["بيانات التواصل ومواعيده", "Contact details"],
   transfer: ["بيانات التحويل اليدوي", "Manual transfer details"], identity: ["بيانات هوية الموقع", "Site identity"],
-  clinicRules: ["قواعد العيادة", "Clinic rules"], monthlyReport: ["التقرير الشهري", "Monthly report"], restCycle: ["نظام أسابيع الراحة", "Rest-week cycle"],
+  clinicRules: ["قواعد العيادة", "Clinic rules"], monthlyReport: ["التقرير الشهري", "Monthly report"], weeklyDigest: ["الملخص الأسبوعي", "Weekly summary"], restCycle: ["نظام أسابيع الراحة", "Rest-week cycle"],
 };
 const DAYS: T[] = [["الأحد", "Sunday"], ["الاثنين", "Monday"], ["الثلاثاء", "Tuesday"], ["الأربعاء", "Wednesday"], ["الخميس", "Thursday"], ["الجمعة", "Friday"], ["السبت", "Saturday"]];
 const VT: Record<string, T> = { regular: ["كشف عادي", "regular visit"], urgent: ["كشف مستعجل", "urgent visit"], emergency: ["طوارئ", "emergency"] };

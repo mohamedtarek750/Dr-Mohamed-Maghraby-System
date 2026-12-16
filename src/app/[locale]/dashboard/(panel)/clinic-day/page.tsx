@@ -6,6 +6,7 @@ import { addDays, cairoDate, fmtShortDate } from "@/server/lib/time";
 import { ClinicDay } from "@/components/dash/clinic-day";
 import { getSetting } from "@/server/services/settings";
 import { L } from "@/lib/l";
+import { myNotesForVisits } from "@/server/services/visit-notes";
 
 export default async function ClinicDayPage({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ date?: string; period?: string }> }) {
   const { locale } = await params;
@@ -16,6 +17,8 @@ export default async function ClinicDayPage({ params, searchParams }: { params: 
   const date = sp.date && /^\d{4}-\d{2}-\d{2}$/.test(sp.date) ? sp.date : today;
   const periods = await clinicDay(date);
   const rules = await getSetting("clinicRules");
+  // the signed-in person's own private notes (this visit and the patient's visit before); null for anyone else
+  const notes = await myNotesForVisits({ id: v.user.id, perms: v.perms }, periods.flatMap((p) => p.patients.map((x) => ({ id: x.id, patientId: x.patientId }))), date);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -27,7 +30,7 @@ export default async function ClinicDayPage({ params, searchParams }: { params: 
         </div>
       </div>
       <ClinicDay key={date} periods={periods} isToday={date === today} canMark={rules.markAttendance && v.perms.has("visits.mark_seen") && date <= today}
-        canOpenFile={v.perms.has("patients.view")} canReadForms={v.perms.has("forms.view")} initial={sp.period} forms={rules.visitForms} />
+        canOpenFile={v.perms.has("patients.view")} canReadForms={v.perms.has("forms.view")} initial={sp.period} forms={rules.visitForms} notes={notes} />
     </div>
   );
 }

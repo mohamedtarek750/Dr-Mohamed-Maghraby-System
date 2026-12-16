@@ -4,7 +4,7 @@ import { db, schema } from "../db";
 import { sendEmail } from "../providers/email";
 import { staffRecipients } from "../auth/core";
 import { env } from "../lib/env";
-import { fmtDate } from "../lib/time";
+import { addDays, cairoDate, cairoTime, cairoToUtc, fmtDate, weekdayOf } from "../lib/time";
 import { csvCell } from "@/lib/csv";
 
 const t12 = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "ص" : "م"}`; };
@@ -172,8 +172,11 @@ export async function alertPhoneCalls(today: string) {
  */
 export async function sendMonthlyReport(today: string) {
   if (!today.endsWith("-01")) return 0;
-  const { getSetting } = await import("./settings");
-  if (!(await getSetting("monthlyReport")).enabled) return 0;
+  const { getSettings } = await import("./settings");
+  const cfg = await getSettings(["monthlyReport", "weeklyDigest"]);
+  if (!cfg.monthlyReport.enabled) return 0;
+  // chosen to arrive inside the weekly summary instead (only while that summary is on; otherwise the 1st stays)
+  if (cfg.monthlyReport.mode === "with_weekly" && cfg.weeklyDigest.enabled) return 0;
   const [y, mo] = today.split("-").map(Number);
   const month = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`;
   const markKey = `monthly_report_${month}`;
@@ -221,5 +224,108 @@ export async function sendMonthlyReport(today: string) {
   ];
   for (const e of to) await sendEmail({ to: e, subject: `التقرير الشهري — ${month}`, text: lines.join("\n") });
   await db.insert(schema.settings).values({ key: markKey, value: { at: new Date().toISOString(), to: to.length } }).onConflictDoNothing();
+  return to.length;
+}
+
+
+/* ---------------- Weekly summary ---------------- */
+
+/** Figures for the Cairo dates from `from` up to (not including) `until`. */
+export async function periodStats(from: string, until: string) {
+  const visits = (await db.execute(sql`
+    select b.visit_type, ${FOLLOW_UP_SQL("b")} as follow, br.name_ar as branch
+    from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id
+    where b.status = 'confirmed' and b.no_show_at is null and s.status <> 'cancelled' and s.date >= ${from} and s.date < ${until} and s.starts_at <= now()`)) as unknown as
+    { visit_type: string; follow: boolean; branch: string }[];
+  const [missed] = (await db.execute(sql`select count(*)::int as n from bookings b join sessions s on s.id = b.session_id
+    where b.no_show_at is not null and s.date >= ${from} and s.date < ${until}`)) as unknown as { n: number }[];
+  const start = cairoToUtc(from, "00:00").toISOString(), end = cairoToUtc(until, "00:00").toISOString();
+  const [paid] = (await db.execute(sql`select coalesce(sum(amount), 0)::int as v from payments
+    where status = 'succeeded' and processed_at >= ${start}::timestamptz and processed_at < ${end}::timestamptz`)) as unknown as { v: number }[];
+  const [back] = (await db.execute(sql`select coalesce(sum(amount), 0)::int as v from refunds
+    where status = 'sent' and sent_at >= ${start}::timestamptz and sent_at < ${end}::timestamptz`)) as unknown as { v: number }[];
+  const [courtesy] = (await db.execute(sql`select count(*)::int as n from bookings b join sessions s on s.id = b.session_id
+    where b.status = 'confirmed' and b.complimentary and s.status <> 'cancelled' and s.date >= ${from} and s.date < ${until}`)) as unknown as { n: number }[];
+  const ratings = (await db.execute(sql`select p.full_name, b.progress_rating from bookings b join sessions s on s.id = b.session_id join patient_profiles p on p.id = b.patient_id
+    where b.status = 'confirmed' and b.progress_rating is not null and s.status <> 'cancelled' and s.date >= ${from} and s.date < ${until} order by p.full_name`)) as unknown as { full_name: string; progress_rating: number }[];
+  const byBranch = new Map<string, number>();
+  for (const v of visits) byBranch.set(v.branch, (byBranch.get(v.branch) ?? 0) + 1);
+  const better = ratings.filter((r) => Number(r.progress_rating) >= 0);
+  return {
+    attended: visits.length, first: visits.filter((v) => !v.follow).length, follow: visits.filter((v) => v.follow).length,
+    regular: visits.filter((v) => v.visit_type === "regular").length, urgent: visits.filter((v) => v.visit_type === "urgent").length, emergency: visits.filter((v) => v.visit_type === "emergency").length,
+    byBranch: [...byBranch], missed: Number(missed?.n ?? 0),
+    paid: Number(paid?.v ?? 0), back: Number(back?.v ?? 0), courtesy: Number(courtesy?.n ?? 0),
+    answered: ratings.length, worse: ratings.filter((r) => Number(r.progress_rating) < 0).map((r) => r.full_name),
+    /** average of the "how much better" answers, as a percentage (answers of "worse" are counted apart) */
+    avgBetter: better.length ? Math.round((better.reduce((n, r) => n + Number(r.progress_rating), 0) / better.length) * 10) : null,
+  };
+}
+
+type Sections = Record<import("./settings").DigestSection, boolean>;
+const egp = (n: number) => `${n.toLocaleString("en-US")} جنيه`;
+
+function statLines(st: Awaited<ReturnType<typeof periodStats>>, on: Sections) {
+  const out: string[] = [];
+  if (on.visits) out.push("الزيارات", `• حضر: ${st.attended} — كشف أول: ${st.first}، متابعة: ${st.follow}`, `• عادي: ${st.regular} — مستعجل: ${st.urgent} — طوارئ: ${st.emergency}`, ...st.byBranch.map(([b, c]) => `• ${b}: ${c}`), "");
+  if (on.absent) out.push("الغياب", `• حجزوا ولم يحضروا: ${st.missed}`, "");
+  if (on.money) out.push("الدخل", `• المدفوعات المستلمة: ${egp(st.paid)}`, `• المبالغ المرتجعة: ${egp(st.back)}`, `• الصافي: ${egp(st.paid - st.back)}`, ...(st.courtesy ? [`• زيارات مجاملة بلا مقابل: ${st.courtesy}`] : []), "");
+  if (on.progress) out.push("تقييم التحسّن (إجابات المرضى قبل زياراتهم)",
+    ...(st.answered ? [`• أجاب: ${st.answered}${st.avgBetter != null ? ` — متوسط التحسّن: ${st.avgBetter}%` : ""}`, `• قالوا إنهم أسوأ: ${st.worse.length}${st.worse.length ? ` — ${st.worse.join("، ")}` : ""}`] : ["• لا توجد إجابات في هذه المدة."]), "");
+  return out;
+}
+
+/** The moment the summary last fell due: the chosen weekday and hour (Cairo), at or before `now`. */
+export function weeklyDue(day: number, hour: number, now: Date) {
+  const today = cairoDate(now);
+  let back = (weekdayOf(today) - day + 7) % 7;
+  if (back === 0 && Number(cairoTime(now).slice(0, 2)) < hour) back = 7;
+  const date = addDays(today, -back);
+  return { date, at: cairoToUtc(date, `${String(hour).padStart(2, "0")}:00`) };
+}
+
+/** The text of the weekly summary due on `due` (covering the seven days before it), with or without the four-week part. */
+export async function weeklyDigestText(due: string, on: Sections, fourWeeks: boolean) {
+  const from = addDays(due, -7);
+  const week = await periodStats(from, due);
+  const lines = [`الملخص الأسبوعي: من ${fmtDate(from, "ar")} إلى ${fmtDate(addDays(due, -1), "ar")}`, "", ...statLines(week, on)];
+  if (on.upcoming) {
+    const next = (await db.execute(sql`select s.date::text as date, br.name_ar, count(*)::int as n
+      from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id
+      where b.status = 'confirmed' and s.status <> 'cancelled' and s.date >= ${due} and s.date < ${addDays(due, 7)}
+      group by s.date, br.name_ar order by s.date, br.name_ar`)) as unknown as { date: string; name_ar: string; n: number }[];
+    lines.push("الأسبوع القادم", `• حجوزات مؤكدة حتى الآن: ${next.reduce((n, r) => n + Number(r.n), 0)}`, ...next.map((r) => `• ${fmtDate(r.date, "ar")} — ${r.name_ar}: ${r.n}`), "");
+  }
+  if (fourWeeks) {
+    const f4 = addDays(due, -28);
+    lines.push("────────", `آخر أربعة أسابيع: من ${fmtDate(f4, "ar")} إلى ${fmtDate(addDays(due, -1), "ar")}`, "", ...statLines(await periodStats(f4, due), on));
+    if (on.money) lines.push("صافي الربح بعد المرتبات والمصاريف يُحسب بالشهر الميلادي، وتجده في صفحة «الأرباح».", "");
+  }
+  lines.push(`لتغيير محتوى هذا الملخص أو موعده أو إيقافه: ${env.appUrl()}/dashboard/clinic`);
+  return { text: lines.join("\n"), attended: week.attended };
+}
+
+/**
+ * Weekly summary to the doctor (owner accounts that keep it on), on the weekday and hour chosen in the clinic settings.
+ * Called every hour and again by the daily job: it sends once per week — the first call at or after the chosen moment
+ * claims that week — and never more than a day and a half late. With the monthly report set to "with the weekly
+ * summary", each summary also carries the last four weeks for those who keep the monthly report on.
+ */
+export async function sendWeeklyDigest(now: Date = new Date()) {
+  const { getSettings, DEFAULTS } = await import("./settings");
+  const cfg = await getSettings(["weeklyDigest", "monthlyReport"]);
+  const w = cfg.weeklyDigest;
+  if (!w.enabled) return 0;
+  const due = weeklyDue(w.day, w.hour, now);
+  if (now.getTime() - due.at.getTime() > 36 * 3600_000) return 0;
+  const to = await staffRecipients("weekly_digest");
+  if (!to.length) return 0;
+  const [claimed] = await db.insert(schema.settings).values({ key: `weekly_digest_${due.date}`, value: { at: now.toISOString(), to: to.length } }).onConflictDoNothing().returning();
+  if (!claimed) return 0; // this week's summary already went out
+  const on = { ...DEFAULTS.weeklyDigest.sections, ...w.sections };
+  const monthlyToo = cfg.monthlyReport.enabled && cfg.monthlyReport.mode === "with_weekly" ? new Set(await staffRecipients("monthly_report")) : new Set<string>();
+  const plain = await weeklyDigestText(due.date, on, false);
+  const full = monthlyToo.size ? await weeklyDigestText(due.date, on, true) : plain;
+  for (const e of to) await sendEmail({ to: e, subject: `الملخص الأسبوعي: ${plain.attended} زيارة`, text: (monthlyToo.has(e) ? full : plain).text });
   return to.length;
 }

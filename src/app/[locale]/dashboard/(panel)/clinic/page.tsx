@@ -16,7 +16,7 @@ export default async function Clinic({ params }: { params: Promise<{ locale: str
   const branches = await db.select().from(schema.branches).orderBy(asc(schema.branches.sort));
   const prices = await db.select().from(schema.branchPrices);
   const methods = await db.select().from(schema.paymentMethods).orderBy(asc(schema.paymentMethods.sort));
-  const s = await getSettings(["policy", "contact", "transfer", "identity", "onlineSeats", "clinicRules", "monthlyReport"]);
+  const s = await getSettings(["policy", "contact", "transfer", "identity", "onlineSeats", "clinicRules", "monthlyReport", "weeklyDigest"]);
   const branchPlaces = Object.fromEntries(await Promise.all(branches.filter((b) => !b.isOnline).map(async (b) => [b.id, await placesOfBranch(b.id)] as const)));
   const [own] = await db.select({ o: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, v.user.roleId ?? "00000000-0000-0000-0000-000000000000"));
   const owner = !!own?.o;
@@ -32,7 +32,7 @@ export default async function Clinic({ params }: { params: Promise<{ locale: str
         prices={prices.map((p) => ({ branchId: p.branchId, visitType: p.visitType, price: p.price, offered: p.offered }))}
         methods={methods.map((m) => ({ key: m.key, nameAr: m.nameAr, nameEn: m.nameEn, enabled: m.enabled, instant: m.instant, channel: m.channel, instructionsAr: m.instructionsAr, instructionsEn: m.instructionsEn,
           configured: !m.integrationEnv || !!process.env[m.integrationEnv] || env.paymentProvider() === "mock" }))}
-        policy={s.policy} contact={s.contact} transfer={s.transfer} identity={s.identity} onlineSeats={s.onlineSeats} branchPlaces={branchPlaces} clinicRules={s.clinicRules} monthlyReport={s.monthlyReport} openBookings={open}
+        policy={s.policy} contact={s.contact} transfer={s.transfer} identity={s.identity} onlineSeats={s.onlineSeats} branchPlaces={branchPlaces} clinicRules={s.clinicRules} monthlyReport={s.monthlyReport} weeklyDigest={s.weeklyDigest} openBookings={open}
         gatewayStatus={{
           live: env.paymentProvider() === "paymob", mockAllowed: env.allowMock(),
           keys: ["PAYMOB_SECRET_KEY", "PAYMOB_PUBLIC_KEY", "PAYMOB_HMAC_SECRET", "PAYMOB_API_KEY", ...methods.filter((m) => m.enabled && m.integrationEnv).map((m) => m.integrationEnv!)]

@@ -166,6 +166,8 @@ export async function anonymizeAccount(actorId: string, userId: string) {
       const docs = await tx.select().from(schema.documents).where(eq(schema.documents.patientId, p.id));
       for (const d of docs) { await tx.delete(schema.documents).where(eq(schema.documents.id, d.id)); fileIds.push(d.fileId); }
       await tx.delete(schema.visitForms).where(eq(schema.visitForms.patientId, p.id));
+      // a doctor's private notes about this person's visits go too
+      await tx.execute(sql`delete from visit_notes where booking_id in (select id from bookings where patient_id = ${p.id})`);
       await tx.update(schema.patientProfiles).set({ fullName: "—", phone: "—", age: null, gender: null, notes: null, anonymized: true, accountId: null }).where(eq(schema.patientProfiles.id, p.id));
     }
     await tx.update(schema.bookings).set({ accountId: null, internalNotes: null, callNote: null, holdIp: null, deviceId: null }).where(eq(schema.bookings.accountId, userId));

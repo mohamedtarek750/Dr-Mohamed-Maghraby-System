@@ -1,15 +1,17 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
-import { AlertTriangle, Check, ChevronDown, ClipboardList, Search, Undo2, UserX, Users, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ClipboardList, Lock, Search, Undo2, UserX, Users, X } from "lucide-react";
 import { Link, useRouter } from "@/i18n/navigation";
-import { markSeenAction, readVisitFormAction, setNoShowAction } from "@/app/actions/staff";
+import { markSeenAction, readVisitFormAction, saveVisitNoteAction, setNoShowAction } from "@/app/actions/staff";
 import { VisitFormAnswers } from "../visit-form-answers";
 import type { Answers, FormKind } from "@/lib/visit-forms";
 import { Alert, useErr } from "../ui/form";
 import { L, cn, fileNo } from "@/lib/l";
 
 type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; asks?: boolean; progress?: number | null; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean; with: string[] };
+/** The signed-in person's own private notes, by visit: on this visit, and from the same patient's visit before. */
+type Notes = Record<string, { mine: string; prev: { date: string; text: string | null } | null }>;
 type Period = { id: string; key: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
 
 const t12 = (t: string, locale: string) => {
@@ -19,7 +21,7 @@ const t12 = (t: string, locale: string) => {
 const hm = (iso: string, locale: string) => new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 
 /** The doctor's working screen: one period at a time, waiting patients on top, a single tap when each one is done. */
-export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms, initial, forms = true }: { periods: Period[]; isToday: boolean; canMark: boolean; canOpenFile: boolean; canReadForms: boolean; initial?: string; forms?: boolean }) {
+export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms, initial, forms = true, notes = null }: { periods: Period[]; isToday: boolean; canMark: boolean; canOpenFile: boolean; canReadForms: boolean; initial?: string; forms?: boolean; notes?: Notes | null }) {
   const locale = useLocale(); const err = useErr(); const router = useRouter();
   // open the period running now (or the next one), unless one was asked for
   const pick = () => {
@@ -44,6 +46,22 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
       const r = await readVisitFormAction(v.id);
       if (!r.ok) { setOpen(null); setError(r.error); return; }
       setOpen({ v, data: r.data ? { kind: r.data.kind, answers: r.data.answers } : null, loading: false });
+    });
+  };
+  // private note: the one being written, and those saved in this sitting (shown at once, before the list refreshes)
+  const [noteEdit, setNoteEdit] = useState<{ id: string; text: string } | null>(null);
+  const [noteSaved, setNoteSaved] = useState<Record<string, string>>({});
+  const [noteBusy, setNoteBusy] = useState(false);
+  const saveNote = () => {
+    if (!noteEdit) return;
+    const { id, text } = noteEdit;
+    setError(null); setNoteBusy(true);
+    start(async () => {
+      const r = await saveVisitNoteAction(id, text);
+      setNoteBusy(false);
+      if (!r.ok) { setError(r.error); return; }
+      setNoteSaved((x) => ({ ...x, [id]: text.trim() })); setNoteEdit(null);
+      router.refresh();
     });
   };
   // the list changes during the day (new bookings, other screens): refresh quietly
@@ -121,6 +139,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
                 <button type="button" onClick={() => markAbsent(v, true)} className="btn btn-secondary"><UserX size={16} /> {L(locale, "غائب", "Absent")}</button>
               </div>
             )}
+            {noteLine(v)}
           </div>
         ))}
         {!groups.waiting.length && <p className="p-4 text-sm text-muted">{q ? L(locale, "لا توجد نتائج.", "No results.") : L(locale, "لا أحد ينتظر في هذه الفترة.", "Nobody is waiting in this period.")}</p>}
@@ -135,6 +154,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
             <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-4 opacity-80">
               <Who v={v} canOpenFile={canOpenFile} seenAt={v.seenAt} />
               {canMark && <button type="button" onClick={() => mark(v, false)} className="btn btn-ghost btn-sm"><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>}
+              {noteLine(v)}
             </div>
           ))}
         </section>
@@ -152,6 +172,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
                   <button type="button" onClick={() => mark(v, true)} className="btn btn-secondary btn-sm"><Check size={14} /> {L(locale, "حضر وتم", "Came — completed")}</button>
                 </div>
               )}
+              {noteLine(v)}
             </div>
           ))}
         </section>
@@ -172,6 +193,50 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
       )}
     </div>
   );
+
+  /**
+   * The private note of one visit, on its own line under the row. A plain function (not a component) so the text
+   * being typed survives the list refreshing itself.
+   */
+  function noteLine(v: Visit) {
+    if (!notes) return null;
+    const n = notes[v.id];
+    const mine = v.id in noteSaved ? noteSaved[v.id] : n?.mine ?? "";
+    const editing = noteEdit?.id === v.id;
+    const day = (d: string) => new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${d}T12:00:00Z`));
+    return (
+      <div className="basis-full space-y-2">
+        {n?.prev && (
+          <p className="rounded-xl border border-line bg-paper px-3 py-2 text-sm">
+            <span className="flex items-center gap-1 text-xs font-semibold text-muted"><Lock size={12} aria-hidden />{L(locale, `ملاحظتك من الزيارة السابقة · ${day(n.prev.date)}`, `Your note from the previous visit · ${day(n.prev.date)}`)}</span>
+            <span className="mt-0.5 block whitespace-pre-wrap">{n.prev.text ?? L(locale, "تعذّر فتح هذه الملاحظة.", "This note could not be opened.")}</span>
+          </p>
+        )}
+        {editing ? (
+          <div className="rounded-xl border border-line p-3">
+            <label className="block text-sm font-semibold" htmlFor={`note-${v.id}`}>{L(locale, "ملاحظتك الخاصة على هذه الزيارة", "Your private note on this visit")}</label>
+            <textarea id={`note-${v.id}`} className="input mt-1 min-h-24" maxLength={2000} autoFocus value={noteEdit.text} onChange={(e) => setNoteEdit({ id: v.id, text: e.target.value })}
+              placeholder={L(locale, "مثال: كان مركّزًا جدًا في هذه الزيارة.", "Example: very focused during this visit.")} />
+            <p className="mt-1 flex items-start gap-1 text-xs text-muted"><Lock size={12} className="mt-0.5 shrink-0" aria-hidden />{L(locale, "لا يراها أحد غيرك: لا المريض ولا أي أحد من فريق العيادة. تظهر لك أنت في زيارته القادمة.", "Only you see it: not the patient and nobody on the clinic team. It is shown to you at their next visit.")}</p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" className="btn btn-primary btn-sm" disabled={noteBusy} onClick={saveNote}>{L(locale, "حفظ", "Save")}</button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={noteBusy} onClick={() => setNoteEdit(null)}>{L(locale, "إلغاء", "Cancel")}</button>
+            </div>
+          </div>
+        ) : mine ? (
+          <div className="rounded-xl border border-line px-3 py-2 text-sm">
+            <span className="flex items-center justify-between gap-2 text-xs font-semibold text-muted">
+              <span className="flex items-center gap-1"><Lock size={12} aria-hidden />{L(locale, "ملاحظتك على هذه الزيارة · لا يراها غيرك", "Your note on this visit · only you see it")}</span>
+              <button type="button" className="font-semibold text-crimson" onClick={() => setNoteEdit({ id: v.id, text: mine })}>{L(locale, "تعديل", "Edit")}</button>
+            </span>
+            <span className="mt-0.5 block whitespace-pre-wrap">{mine}</span>
+          </div>
+        ) : (
+          <button type="button" className="btn btn-ghost btn-sm text-muted" onClick={() => setNoteEdit({ id: v.id, text: "" })}><Lock size={14} aria-hidden /> {L(locale, "ملاحظة خاصة", "Private note")}</button>
+        )}
+      </div>
+    );
+  }
 
   function Who({ v, canOpenFile, seenAt }: { v: Visit; canOpenFile: boolean; seenAt?: string | null }) {
     const name = <span className="text-lg font-bold">{v.name}</span>;

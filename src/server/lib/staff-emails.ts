@@ -3,7 +3,7 @@
  * Every person switches their own on or off (users.email_prefs); a kind their permissions do not cover is never offered.
  * Sign-in codes, invitations and security notices are not listed: they always arrive.
  */
-export type StaffEmailKind = "morning_digest" | "monthly_report" | "weekly_backup" | "new_booking" | "schedule_move" | "online_no_time" | "phone_calls";
+export type StaffEmailKind = "morning_digest" | "weekly_digest" | "monthly_report" | "weekly_backup" | "new_booking" | "schedule_move" | "online_no_time" | "phone_calls";
 
 type Has = (permission: string) => boolean;
 export const STAFF_EMAILS: {
@@ -15,8 +15,10 @@ export const STAFF_EMAILS: {
 }[] = [
   { key: "morning_digest", ownerOnly: true, ar: "ملخص الصباح", en: "Morning summary",
     hintAr: "كل صباح: عدد مرضى اليوم وأسماؤهم، وما سُجّل أمس من خصومات ومجاملات ومبالغ مرتجعة.", hintEn: "Every morning: today's patients, and yesterday's discounts, courtesy visits and money returned." },
+  { key: "weekly_digest", ownerOnly: true, ar: "الملخص الأسبوعي", en: "Weekly summary",
+    hintAr: "مرة كل أسبوع: الزيارات والغياب والدخل وتقييم التحسّن وحجوزات الأسبوع القادم. اليوم والساعة والمحتوى من «إعدادات العيادة».", hintEn: "Once a week: visits, absences, income, progress answers and next week's bookings. The day, hour and content are set under Clinic settings." },
   { key: "monthly_report", ownerOnly: true, ar: "التقرير الشهري", en: "Monthly report",
-    hintAr: "أول كل شهر: عدد المرضى والإيرادات والمصاريف وصافي الربح للشهر الماضي.", hintEn: "On the 1st: last month's patients, income, expenses and net profit." },
+    hintAr: "أول كل شهر: عدد المرضى والإيرادات والمصاريف وصافي الربح للشهر الماضي. أو ضمن الملخص الأسبوعي إن اخترت ذلك من «إعدادات العيادة».", hintEn: "On the 1st: last month's patients, income, expenses and net profit. Or inside the weekly summary, if chosen under Clinic settings." },
   { key: "weekly_backup", ownerOnly: true, ar: "النسخة الاحتياطية الأسبوعية", en: "Weekly backup",
     hintAr: "كل أسبوع: ملف مضغوط محمي بكلمة سر فيه الحجوزات والمرضى والمدفوعات.", hintEn: "Every week: a password-protected file with bookings, patients and payments." },
   { key: "new_booking", needs: (has) => has("bookings.confirm_transfer"), ar: "حجز جديد من الموقع", en: "New booking from the site",
