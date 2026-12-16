@@ -416,6 +416,20 @@ export const patientNotices = pgTable("patient_notices", {
   createdAt: createdAt(),
 }, (t) => [index("patient_notices_account_idx").on(t.accountId, t.createdAt)]);
 
+/**
+ * A private note a doctor keeps about one visit, shown back to the same person at the patient's next visit.
+ * Read and written by its author only: no other account (owner included) and no patient ever sees it.
+ * The text is stored encrypted (see sealPrivate), so a copy of the database alone does not reveal it.
+ */
+export const visitNotes = pgTable("visit_notes", {
+  id: id(),
+  bookingId: uuid("booking_id").notNull().references(() => bookings.id, { onDelete: "cascade" }),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("visit_notes_booking_author_uq").on(t.bookingId, t.authorId), index("visit_notes_author_idx").on(t.authorId)]);
+
 export const auditLog = pgTable("audit_log", {
   id: serial("id").primaryKey(),
   actorId: uuid("actor_id"),

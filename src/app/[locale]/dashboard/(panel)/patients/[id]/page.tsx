@@ -20,6 +20,8 @@ import { countryName } from "@/lib/countries";
 import { formsOfPatient } from "@/server/services/visit-forms";
 import { VisitFormAnswers } from "@/components/visit-form-answers";
 import type { FormKind } from "@/lib/visit-forms";
+import { myNotesForPatient } from "@/server/services/visit-notes";
+import { Lock } from "lucide-react";
 
 /** The newest few items, and the rest behind «عرض الباقي». */
 function Clip({ items, show, locale, className = "space-y-2 text-sm" }: { items: React.ReactNode[]; show: number; locale: string; className?: string }) {
@@ -55,6 +57,7 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
   const has = (x: string) => v.perms.has(x as never);
   const forms = has("forms.view") ? await formsOfPatient(f.p.id) : [];
   const docs = f.docs.filter(({ d }) => d.docType !== "receipt" || has("payments.view_receipts"));
+  const myNotes = await myNotesForPatient({ id: v.user.id, perms: v.perms }, f.p.id); // the viewer's own private notes only
   return (
     <div className="space-y-4">
       <div>
@@ -82,6 +85,18 @@ export default async function PatientPage({ params }: { params: Promise<{ locale
           </Section>
         );
       })()}
+
+      {myNotes.length > 0 && (
+        <Section title={L(locale, "ملاحظاتي الخاصة", "My private notes")}>
+          <p className="mb-2 flex items-start gap-1 text-xs text-muted"><Lock size={12} className="mt-0.5 shrink-0" aria-hidden />{L(locale, "لا يراها أحد غيرك: لا المريض ولا أي أحد من فريق العيادة. تُكتب من شاشة «عيادة اليوم».", "Only you see these: not the patient and nobody on the clinic team. They are written on the clinic-day screen.")}</p>
+          <Clip locale={locale} show={3} items={myNotes.map((n) => (
+            <li key={n.bookingId}>
+              <span className="text-xs text-muted">{fmtDate(n.date, locale)}</span>
+              <span className="block whitespace-pre-wrap">{n.text ?? L(locale, "تعذّر فتح هذه الملاحظة.", "This note could not be opened.")}</span>
+            </li>
+          ))} />
+        </Section>
+      )}
 
       <Section title={L(locale, "المواعيد", "Appointments")}>
         <Clip locale={locale} show={2} className="divide-y divide-line text-sm" items={f.bookings.map(({ b, s, br }) => {

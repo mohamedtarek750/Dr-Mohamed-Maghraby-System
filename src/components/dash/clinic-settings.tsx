@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useLocale } from "next-intl";
 import { Sheet, SaveBar, Stepper, TimeSelect, Toggle, Tabs, SettingRow, useSave, useDirty, fmt12 } from "./ui";
 import * as S from "@/app/actions/staff";
-import type { Policy, Contact, Transfer, Identity, ClinicRules, MonthlyReport } from "@/server/services/settings";
+import type { Policy, Contact, Transfer, Identity, ClinicRules, MonthlyReport, WeeklyDigest, DigestSection } from "@/server/services/settings";
 import { GROUPS, pickSeat, type OnlinePlace, type OnlineSeats, type SeatKind } from "@/lib/online-places";
 import { L, money, cn } from "@/lib/l";
 
@@ -14,7 +14,7 @@ type Method = { key: string; nameAr: string; nameEn: string; enabled: boolean; i
 
 export function ClinicSettings(p: {
   branches: Branch[]; prices: Price[]; methods: Method[]; policy: Policy; contact: Contact; transfer: Transfer; identity: Identity; onlineSeats: OnlineSeats; branchPlaces: Record<string, { regular: number; urgent: number }>; clinicRules: ClinicRules;
-  monthlyReport: MonthlyReport; openBookings: Record<string, number>; gatewayStatus: GatewayStatus;
+  monthlyReport: MonthlyReport; weeklyDigest: WeeklyDigest; openBookings: Record<string, number>; gatewayStatus: GatewayStatus;
   can: { branches: boolean; prices: boolean; methods: boolean; policies: boolean; contact: boolean; content: boolean; owner: boolean };
 }) {
   const locale = useLocale();
@@ -31,7 +31,7 @@ export function ClinicSettings(p: {
     <div className="space-y-4">
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === "prices" && <Prices branches={p.branches} prices={p.prices} seats={p.onlineSeats} places={p.branchPlaces} />}
-      {tab === "doctor" && <DoctorRules rules={p.clinicRules} report={p.monthlyReport} branches={p.branches} open={p.openBookings} />}
+      {tab === "doctor" && <DoctorRules rules={p.clinicRules} report={p.monthlyReport} weekly={p.weeklyDigest} branches={p.branches} open={p.openBookings} />}
       {tab === "branches" && <Branches branches={p.branches} />}
       {tab === "methods" && <Methods methods={p.methods} transfer={p.transfer} status={p.gatewayStatus} />}
       {tab === "policies" && <Policies policy={p.policy} />}
@@ -251,9 +251,23 @@ function PriceSheet({ b, vt, cur, onClose }: { b: Branch; vt: string; cur?: Pric
 }
 
 /* ---------------- The doctor's own decisions (Owner only) ---------------- */
-function DoctorRules({ rules, report, branches, open }: { rules: ClinicRules; report: MonthlyReport; branches: Branch[]; open: Record<string, number> }) {
+const WEEKDAYS: [string, string][] = [["الأحد", "Sunday"], ["الاثنين", "Monday"], ["الثلاثاء", "Tuesday"], ["الأربعاء", "Wednesday"], ["الخميس", "Thursday"], ["الجمعة", "Friday"], ["السبت", "Saturday"]];
+const hourLabel = (h: number, locale: string) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? L(locale, "ص", "AM") : L(locale, "م", "PM")}`;
+const DIGEST_PARTS: [DigestSection, string, string, string, string][] = [
+  ["visits", "الزيارات", "Visits", "من حضروا، والكشف الأول والمتابعة، وعدد كل مكان.", "Who came, first visits and follow-ups, and the count per place."],
+  ["absent", "الغياب", "Absences", "من حجزوا ولم يحضروا.", "Booked but did not come."],
+  ["money", "الدخل", "Income", "المدفوعات المستلمة والمبالغ المرتجعة وزيارات المجاملة.", "Payments received, money returned and courtesy visits."],
+  ["progress", "تقييم التحسّن", "Progress answers", "كم مريضًا أجاب ومتوسط تحسّنهم، وأسماء من قالوا إنهم أسوأ.", "How many answered and their average, and the names of those who said they feel worse."],
+  ["upcoming", "الأسبوع القادم", "Next week", "الحجوزات المؤكدة حتى الآن لكل يوم ومكان.", "Bookings confirmed so far, per day and place."],
+];
+function DoctorRules({ rules, report, weekly, branches, open }: { rules: ClinicRules; report: MonthlyReport; weekly: WeeklyDigest; branches: Branch[]; open: Record<string, number> }) {
   const locale = useLocale(); const { save, pending, view } = useSave();
   const setRule = (k: keyof ClinicRules, on: boolean) => save(() => S.saveClinicRulesAction({ ...rules, [k]: on }), undefined, L(locale, "تم الحفظ", "Saved"));
+  const setQuestionsSection = (on: boolean) => {
+    if (!on && !confirm(L(locale, "إزالة قسم «أسئلة وإجابات» كله من الموقع؟ يمكن إرجاعه في أي وقت.", "Take the whole Questions & answers section off the site? It can be brought back at any time."))) return;
+    setRule("siteQuestions", on);
+  };
+  const setWeekly = (patch: Partial<WeeklyDigest>) => save(() => S.saveWeeklyDigestAction({ ...weekly, ...patch }), undefined, L(locale, "تم الحفظ", "Saved"));
   const toggleBranch = (b: Branch, on: boolean) => {
     if (!on && !confirm(L(locale, `إيقاف «${b.nameAr}»؟ لن يستطيع أحد الحجز فيه بعد ذلك.`, `Close "${b.nameEn}"? Nobody can book there afterwards.`))) return;
     save(() => S.setBranchActiveAction(b.id, on), undefined, on ? L(locale, "تم التشغيل", "Turned on") : L(locale, "تم الإيقاف", "Closed"));
@@ -269,6 +283,11 @@ function DoctorRules({ rules, report, branches, open }: { rules: ClinicRules; re
           hint={L(locale, "عند الإيقاف تعود الاستمارات ورقية: لا تُطلب من المرضى ولا تظهر في أي مكان.", "When off, forms go back to paper: patients are not asked and nothing is shown.")} />
       </section>
       <section className="card space-y-2 p-4 sm:p-5">
+        <h2 className="text-lg font-bold">{L(locale, "أقسام الموقع", "Site sections")}</h2>
+        <Toggle label={L(locale, "قسم «أسئلة وإجابات» في الموقع", "The Questions & answers section on the site")} checked={rules.siteQuestions} disabled={pending} onChange={setQuestionsSection}
+          hint={L(locale, "عند الإيقاف يعود الموقع بلا أسئلة: يختفي الرابط من القائمة، وقائمة الأسئلة من الصفحة الرئيسية، وصفحات الأسئلة كلها. لا يُحذف شيء، وتعود كلها عند التشغيل.", "When off, the site goes back to having no questions: the menu link, the list on the home page and every question page disappear. Nothing is deleted, and it all comes back when turned on.")} />
+      </section>
+      <section className="card space-y-2 p-4 sm:p-5">
         <h2 className="text-lg font-bold">{L(locale, "الفروع ونظام الأونلاين", "Branches and online consultations")}</h2>
         <p className="text-sm text-muted">{L(locale, "لا يمكن إيقاف فرع أو نظام الأونلاين وفيه حجوزات قادمة: انقلوها أو ألغوها وأرجعوا المبالغ أولًا.", "A branch, or online consultations, cannot be closed while it has upcoming bookings: move them, or cancel and refund them first.")}</p>
         {branches.map((b) => (
@@ -276,11 +295,61 @@ function DoctorRules({ rules, report, branches, open }: { rules: ClinicRules; re
             hint={open[b.id] ? L(locale, `فيه ${open[b.id]} حجز قادم`, `${open[b.id]} upcoming bookings`) : L(locale, "لا توجد حجوزات قادمة", "No upcoming bookings")} />
         ))}
       </section>
-      <section className="card space-y-2 p-4 sm:p-5">
+      <section className="card space-y-3 p-4 sm:p-5">
+        <h2 className="text-lg font-bold">{L(locale, "الملخص الأسبوعي", "Weekly summary")}</h2>
+        <Toggle label={L(locale, "إرسال ملخص الأسبوع إلى بريدي", "E-mail me a summary of the week")} checked={weekly.enabled} disabled={pending} onChange={(o) => setWeekly({ enabled: o })}
+          hint={L(locale, "يُرسل إلى حساب الطبيب فقط، ويغطي الأيام السبعة السابقة ليوم الإرسال.", "Sent to the doctor's account only. It covers the seven days before the day it is sent.")} />
+        {weekly.enabled && (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-semibold">{L(locale, "يوم الإرسال", "Day")}
+                <select className="input mt-1" value={weekly.day} disabled={pending} onChange={(e) => setWeekly({ day: Number(e.target.value) })}>
+                  {WEEKDAYS.map(([ar, en], i) => <option key={i} value={i}>{L(locale, ar, en)}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-semibold">{L(locale, "الساعة (بتوقيت القاهرة)", "Hour (Cairo time)")}
+                <select className="input mt-1" value={weekly.hour} disabled={pending} onChange={(e) => setWeekly({ hour: Number(e.target.value) })}>
+                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h, locale)}</option>)}
+                </select>
+              </label>
+            </div>
+            <fieldset>
+              <legend className="text-sm font-semibold">{L(locale, "ماذا يحتوي؟", "What it holds")}</legend>
+              <div className="mt-1 space-y-1">
+                {DIGEST_PARTS.map(([key, ar, en, hintAr, hintEn]) => (
+                  <label key={key} className="flex items-start gap-2 rounded-xl px-1 py-1.5 text-sm">
+                    <input type="checkbox" className="mt-1 h-4 w-4 accent-crimson" checked={weekly.sections[key] ?? true} disabled={pending} onChange={(e) => setWeekly({ sections: { ...weekly.sections, [key]: e.target.checked } })} />
+                    <span><span className="font-semibold">{L(locale, ar, en)}</span><span className="block text-xs text-muted">{L(locale, hintAr, hintEn)}</span></span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </>
+        )}
+      </section>
+      <section className="card space-y-3 p-4 sm:p-5">
         <h2 className="text-lg font-bold">{L(locale, "التقرير الشهري", "Monthly report")}</h2>
-        <Toggle label={L(locale, "إرسال تقرير الشهر إلى بريدي أول كل شهر", "E-mail me the month's report on the first of each month")} checked={report.enabled} disabled={pending}
-          onChange={(o) => save(() => S.saveMonthlyReportAction({ enabled: o }), undefined, L(locale, "تم الحفظ", "Saved"))}
+        <Toggle label={L(locale, "إرسال التقرير الشهري إلى بريدي", "E-mail me the monthly report")} checked={report.enabled} disabled={pending}
+          onChange={(o) => save(() => S.saveMonthlyReportAction({ ...report, enabled: o }), undefined, L(locale, "تم الحفظ", "Saved"))}
           hint={L(locale, "يُرسل إلى حساب الطبيب فقط، على البريد المسجّل وقت الإرسال.", "Sent to the doctor's account only, at the address on file when it is sent.")} />
+        {report.enabled && (
+          <fieldset>
+            <legend className="text-sm font-semibold">{L(locale, "متى يصل؟", "When it arrives")}</legend>
+            <div className="mt-1 space-y-1">
+              {([
+                ["month_start", "أول كل شهر، في رسالة مستقلة", "On the 1st of each month, as its own e-mail", "الشهر الماضي كاملًا: الزيارات والإيرادات والمرتبات والمصاريف وصافي الربح.", "The whole of last month: visits, income, salaries, expenses and net profit."],
+                ["with_weekly", "مع الملخص الأسبوعي", "With the weekly summary", "كل ملخص أسبوعي يحمل معه أرقام آخر أربعة أسابيع مجموعة (هذا الأسبوع والثلاثة قبله)، ولا تصل رسالة أول الشهر. صافي الربح بعد المرتبات والمصاريف يبقى في صفحة «الأرباح» لأنه يُحسب بالشهر الميلادي.", "Each weekly summary also carries the last four weeks added up (this week and the three before it), and no e-mail comes on the 1st. Net profit after salaries and expenses stays on the Profit page, as it is worked out by calendar month."],
+              ] as const).map(([mode, ar, en, hintAr, hintEn]) => (
+                <label key={mode} className={cn("flex items-start gap-2 rounded-xl px-1 py-1.5 text-sm", mode === "with_weekly" && !weekly.enabled && "opacity-60")}>
+                  <input type="radio" name="monthly-mode" className="mt-1 h-4 w-4 accent-crimson" checked={report.mode === mode} disabled={pending || (mode === "with_weekly" && !weekly.enabled)}
+                    onChange={() => save(() => S.saveMonthlyReportAction({ ...report, mode }), undefined, L(locale, "تم الحفظ", "Saved"))} />
+                  <span><span className="font-semibold">{L(locale, ar, en)}</span><span className="block text-xs text-muted">{L(locale, hintAr, hintEn)}</span></span>
+                </label>
+              ))}
+            </div>
+            {report.mode === "with_weekly" && !weekly.enabled && <p className="mt-1 text-xs text-warn">{L(locale, "الملخص الأسبوعي متوقف الآن، فسيصل التقرير أول كل شهر إلى أن تعيد تشغيله.", "The weekly summary is off, so the report arrives on the 1st until you turn it back on.")}</p>}
+          </fieldset>
+        )}
       </section>
     </div>
   );

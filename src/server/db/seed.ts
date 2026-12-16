@@ -277,6 +277,15 @@ export async function seed() {
       await db.insert(schema.settings).values({ key: "migration_disclaimer_v13", value: { at: new Date().toISOString() } }).onConflictDoNothing();
     }
   }
+  // private visit note (one time): the doctor job may keep its own private notes; the owner already holds everything
+  {
+    const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_private_note"));
+    if (!mark) {
+      const [doc] = await db.select().from(schema.roles).where(eq(schema.roles.key, "doctor"));
+      if (doc) await db.insert(schema.rolePermissions).values({ roleId: doc.id, permission: "visits.private_note" }).onConflictDoNothing();
+      await db.insert(schema.settings).values({ key: "migration_private_note", value: { at: new Date().toISOString() } }).onConflictDoNothing();
+    }
+  }
   // visit forms (one time): booking staff can fill the form with patients who have no account
   {
     const [mark] = await db.select().from(schema.settings).where(eq(schema.settings.key, "migration_visit_forms"));

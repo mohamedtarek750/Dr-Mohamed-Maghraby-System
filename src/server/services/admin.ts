@@ -437,9 +437,9 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   if (!m) fail("not_found", 404);
   await audit(a.id, "payment_method.changed", "payment_method", key, patch);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage", questions: "content.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage", weeklyDigest: "roles.manage", questions: "content.manage" };
 /** Settings only the Owner (the doctor) may change, whatever permissions others were given. */
-const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport"];
+const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport", "weeklyDigest"];
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {
   need(a, SETTING_PERM[key]);
   if (OWNER_ONLY.includes(key) && !(await isOwner(a.id))) fail("owner_only", 403);

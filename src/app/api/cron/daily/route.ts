@@ -30,6 +30,8 @@ export async function GET(req: Request) {
   await safe("prune", async () => {
     await db.execute(sql`update email_outbox set body = '(removed after 180 days)' where created_at < now() - interval '180 days' and body <> '(removed after 180 days)'`);
     await db.execute(sql`delete from audit_log where created_at < now() - interval '2 years'`);
+    // "this week's summary was sent" markers are only needed for a few days
+    await db.execute(sql`delete from settings where key like 'weekly\\_digest\\_%' and (value->>'at')::timestamptz < now() - interval '60 days'`);
   }, undefined);
   const today = cairoDate();
   const tomorrow = addDays(today, 1);
@@ -58,5 +60,7 @@ export async function GET(req: Request) {
   const saturday = new Date(`${today}T12:00:00Z`).getUTCDay() === 6;
   const backups = saturday ? await safe("backup", () => D.sendWeeklyBackup(today), 0) : 0;
   const monthly = await safe("monthly report", () => D.sendMonthlyReport(today), 0);
-  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, monthly, reconciled, emailsRetried, filesRemoved, failed });
+  // also sent by the hourly job at its chosen hour; here it only catches a week that job missed
+  const weekly = await safe("weekly summary", () => D.sendWeeklyDigest(), 0);
+  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, monthly, weekly, reconciled, emailsRetried, filesRemoved, failed });
 }

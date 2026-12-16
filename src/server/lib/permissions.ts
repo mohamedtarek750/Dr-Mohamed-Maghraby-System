@@ -25,6 +25,7 @@ export const PERMISSIONS = [
   ["documents", "documents.upload", "رفع ملف إلى ملف المريض", "Upload a file to a patient's record"],
   ["documents", "forms.view", "قراءة استمارات الزيارة (التاريخ المرضي والأعراض)", "Read visit forms (medical history and symptoms)"],
   ["documents", "forms.fill", "ملء استمارة الزيارة مع المريض (لمن ليس له حساب)", "Fill the visit form with a patient (e.g. without an account)"],
+  ["documents", "visits.private_note", "ملاحظة خاصة على الزيارة: يكتبها صاحبها ولا يراها أحد غيره", "A private note on a visit: written and read by its author only"],
   ["documents", "documents.delete", "حذف ملف مرفوع", "Delete an uploaded file"],
   ["payments", "payments.view", "رؤية المدفوعات وطرق الدفع", "See payments and their methods"],
   ["payments", "payments.record_manual", "تسجيل دفعة تمت خارج البوابة", "Record a payment received outside the gateway"],
@@ -86,7 +87,7 @@ export const DEFAULT_ROLES: { key: string; nameAr: string; nameEn: string; isOwn
     perms: [
       "bookings.view", "bookings.view_occupancy", "bookings.edit_notes", "visits.mark_seen",
       "patients.view", "patients.view_contact", "patients.edit", "patients.followup",
-      "documents.view", "documents.upload", "forms.view", "forms.fill", "schedule.view",
+      "documents.view", "documents.upload", "forms.view", "forms.fill", "schedule.view", "visits.private_note",
     ],
   },
   {

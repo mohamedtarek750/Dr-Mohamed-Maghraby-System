@@ -127,6 +127,13 @@
       "when": 1797431897606,
       "tag": "0017_patient_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797435078361,
+      "tag": "0018_visit_notes",
+      "breakpoints": true
     }
   ]
 }
