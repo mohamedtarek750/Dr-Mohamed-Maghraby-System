@@ -15,11 +15,19 @@ const off = () => !!process.env.VITEST || process.env.SITE_CACHE === "off";
 
 export function siteCached<A extends unknown[], R>(name: string, fn: (...a: A) => Promise<R>): (...a: A) => Promise<R> {
   let stored: ((...a: A) => Promise<R>) | null = null;
+  // when the copy is renewed while many visitors arrive together, they share one database read on this server
+  const reading = new Map<string, Promise<R>>();
+  const readOnce = (...a: A) => {
+    const k = JSON.stringify(a);
+    let p = reading.get(k);
+    if (!p) { p = fn(...a).finally(() => reading.delete(k)); reading.set(k, p); }
+    return p;
+  };
   return async (...a: A) => {
     if (off()) return fn(...a);
     if (!stored) {
       const { unstable_cache } = await import("next/cache");
-      stored = unstable_cache(fn, ["site", name], { tags: [SITE_TAG], revalidate: RENEW_SECONDS });
+      stored = unstable_cache(readOnce, ["site", name], { tags: [SITE_TAG], revalidate: RENEW_SECONDS });
     }
     try { return await stored(...a); } catch (e) {
       // outside the web server (a script) there is no store: read directly
