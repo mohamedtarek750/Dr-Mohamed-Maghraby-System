@@ -143,7 +143,9 @@ export function normalizePhone(p: string) {
 }
 
 export async function signUp(input: { email: string; password: string; phone: string; name: string; locale: string; ip: string; consent: boolean }) {
-  await rateLimit(`signup:${input.ip}`, 10, 3600);
+  // per network address, and roomy on purpose: mobile networks put thousands of people behind one address, so a low
+  // number here would turn real patients away on a busy day. Each new account still has to confirm its e-mail.
+  await rateLimit(`signup:${input.ip}`, 40, 3600);
   const email = normalizeEmail(input.email);
   const phone = normalizePhone(input.phone);
   if (!phone) fail("phone_invalid");
@@ -187,7 +189,9 @@ export async function clearSignInFailures(email: string) {
 export type SignInResult = { token: string; stage: "full" | "2fa"; method?: "totp" | "email"; code?: string | null; user: User };
 
 export async function signIn(input: { email: string; password: string; ip: string; staff: boolean; userAgent?: string }): Promise<SignInResult> {
-  await rateLimit(`signin:${input.ip}`, 30, 900);
+  // per network address: only a brake on floods (many patients share one mobile-network address).
+  // Guessing a password is stopped by the per-account limits below, which stay as they were.
+  await rateLimit(`signin:${input.ip}`, 120, 900);
   const email = normalizeEmail(input.email);
   // wrong passwords are limited per account AND network address (5), and per account from anywhere (30),
   // so guessing from many places is slowed while a correct sign-in is never blocked by someone else's attempts elsewhere
@@ -303,7 +307,7 @@ export async function setNewPassword(user: User, next: string, keepSid: string |
 }
 
 export async function requestPasswordReset(emailRaw: string, ip: string, staff = false) {
-  await rateLimit(`reset:${ip}`, 10, 3600);
+  await rateLimit(`reset:${ip}`, 30, 3600); // shared mobile-network addresses; each account still gets 8 codes an hour at most
   const email = normalizeEmail(emailRaw);
   const [u] = await db.select().from(schema.users).where(and(eq(schema.users.email, email), eq(schema.users.kind, staff ? "staff" : "patient")));
   if (!u || !u.active) return { code: null };

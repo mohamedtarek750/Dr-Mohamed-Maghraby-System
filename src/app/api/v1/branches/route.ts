@@ -1,4 +1,4 @@
-import { loadClinic } from "@/server/services/clinic";
+import { loadClinicShared as loadClinic } from "@/server/services/clinic";
 import { json } from "../_lib";
 
 export async function GET() {

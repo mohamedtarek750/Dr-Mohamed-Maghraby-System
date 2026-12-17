@@ -1,6 +1,6 @@
 import { setRequestLocale } from "next-intl/server";
 import { getClinic } from "@/server/services/clinic";
-import { availableMethods } from "@/server/services/payments";
+import { listedMethods } from "@/server/services/payments";
 import { pageMeta } from "@/lib/seo";
 import { L, money } from "@/lib/l";
 import { fmtDate } from "@/server/lib/time";
@@ -15,7 +15,7 @@ export default async function Prices({ params }: { params: Promise<{ locale: str
   const { locale } = await params;
   setRequestLocale(locale);
   const c = await getClinic();
-  const methods = await availableMethods({ online: true });
+  const methods = await listedMethods();
   const en = locale === "en";
   return (
     <div className="mx-auto max-w-4xl px-4 py-12">

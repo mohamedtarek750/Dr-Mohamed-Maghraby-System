@@ -3,7 +3,7 @@ import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { overview } from "@/server/services/admin";
-import { getClinic } from "@/server/services/clinic";
+import { getClinicFresh as getClinic } from "@/server/services/clinic";
 import { overdueReviews } from "@/server/services/bookings";
 import { addDays, cairoDate, fmtShortDate, fmtTime12 } from "@/server/lib/time";
 import { occParts, occLabel } from "@/lib/occupancy";

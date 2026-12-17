@@ -6,6 +6,7 @@ import { audit } from "../lib/audit";
 import { hashPassword, randomToken, sha256 } from "../lib/crypto";
 import { normalizeEmail, permissionsOf, rolePermissions } from "../auth/core";
 import { sendEmail } from "../providers/email";
+import { siteChanged } from "../lib/site-cache";
 import { env } from "../lib/env";
 import { ALL_PERMISSIONS, FOLLOWS, type Permission } from "../lib/permissions";
 import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, lockSessions, takenSeats } from "./schedule";
@@ -216,6 +217,7 @@ export async function addTemplate(a: Actor, given: { branchId: string; weekday: 
   await audit(a.id, "schedule.template_added", "template", t.id, input);
   const p = await getSetting("policy"); const today = cairoDate();
   forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [input.branchId]);
+  await siteChanged();
   return t;
 }
 
@@ -249,6 +251,7 @@ export async function saveBranchPlaces(a: Actor, branchId: string, v: { regular:
       .returning({ id: schema.sessions.id, date: schema.sessions.date, startTime: schema.sessions.startTime });
   });
   forgetSessionsMemo();
+  await siteChanged();
   await audit(a.id, "settings.branchPlaces_changed", "branch", branchId, { before, after: v });
   const warnings: { date: string; startTime: string; booked: number; capacity: number }[] = [];
   for (const s of changed) {
@@ -284,6 +287,7 @@ export async function deleteTemplate(a: Actor, id: string) {
   await updateTemplate(a, id, { ...t!, active: false }, { bookedDates: "apply" }); // refused with the list while bookings remain
   const [any] = await db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.templateId, id)).limit(1);
   if (!any) await db.delete(schema.scheduleTemplates).where(eq(schema.scheduleTemplates.id, id));
+  await siteChanged();
   await audit(a.id, "schedule.template_deleted", "branch", t!.branchId, { weekday: t!.weekday, startTime: t!.startTime, endTime: t!.endTime });
 }
 
@@ -402,6 +406,7 @@ export async function setBranchActive(a: Actor, branchId: string, active: boolea
   if (!active) { const n = await openBookingsOfBranch(branchId); if (n) fail("branch_has_bookings", 409, { count: n }); }
   await db.update(schema.branches).set({ active }).where(eq(schema.branches.id, branchId));
   forgetSessionsMemo();
+  await siteChanged();
   await audit(a.id, active ? "branch.opened" : "branch.closed", "branch", branchId, {});
 }
 
@@ -412,12 +417,13 @@ export async function saveBranch(a: Actor, id: string | null, input: Omit<typeof
     if (!cur) fail("not_found", 404);
     // opening or closing goes through setBranchActive (Owner only, no open bookings)
     if (input.active !== undefined && input.active !== cur!.active) await setBranchActive(a, id, !!input.active);
-    await db.update(schema.branches).set({ ...input, active: undefined }).where(eq(schema.branches.id, id)); await audit(a.id, "branch.updated", "branch", id, input); return id;
+    await db.update(schema.branches).set({ ...input, active: undefined }).where(eq(schema.branches.id, id)); await siteChanged(); await audit(a.id, "branch.updated", "branch", id, input); return id;
   }
   // a new branch never goes live free of charge: its prices are set with it
   if (!input.isOnline && (!prices || prices.regular < 1)) fail("price_required");
   const [b] = await db.insert(schema.branches).values(input).returning();
   await db.insert(schema.branchPrices).values([{ branchId: b.id, visitType: "regular", price: prices?.regular ?? 0 }, { branchId: b.id, visitType: "urgent", price: prices?.urgent ?? 0, offered: !!prices?.urgent }]);
+  await siteChanged();
   await audit(a.id, "branch.created", "branch", b.id, input);
   return b.id;
 }
@@ -426,6 +432,7 @@ export async function savePrice(a: Actor, branchId: string, visitType: string, p
   if (!Number.isInteger(price) || price < 0) fail("invalid_amount");
   const [before] = await db.select().from(schema.branchPrices).where(and(eq(schema.branchPrices.branchId, branchId), eq(schema.branchPrices.visitType, visitType)));
   await db.insert(schema.branchPrices).values({ branchId, visitType, price, offered }).onConflictDoUpdate({ target: [schema.branchPrices.branchId, schema.branchPrices.visitType], set: { price, offered } });
+  await siteChanged();
   await audit(a.id, "price.changed", "branch", branchId, { visitType, from: before?.price, to: price, offered });
 }
 export async function saveMethod(a: Actor, key: string, input: { enabled: boolean; instructionsAr?: string | null; instructionsEn?: string | null }) {
@@ -435,6 +442,7 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   const patch = { enabled: input.enabled === true, instructionsAr: text(input.instructionsAr), instructionsEn: text(input.instructionsEn) };
   const [m] = await db.update(schema.paymentMethods).set(patch).where(eq(schema.paymentMethods.key, key)).returning({ key: schema.paymentMethods.key });
   if (!m) fail("not_found", 404);
+  await siteChanged();
   await audit(a.id, "payment_method.changed", "payment_method", key, patch);
 }
 const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage", weeklyDigest: "roles.manage", questions: "content.manage" };
@@ -445,11 +453,13 @@ export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value:
   if (OWNER_ONLY.includes(key) && !(await isOwner(a.id))) fail("owner_only", 403);
   const before = await getSetting(key);
   await setSetting(key, value);
+  await siteChanged();
   await audit(a.id, `settings.${key}_changed`, "settings", key, { before, after: value });
 }
 export async function saveContent(a: Actor, key: string, ar: string, en: string) {
   need(a, "content.manage");
   await db.insert(schema.contentBlocks).values({ key, ar, en }).onConflictDoUpdate({ target: schema.contentBlocks.key, set: { ar, en, version: sql`${schema.contentBlocks.version} + 1`, updatedAt: new Date() } });
+  await siteChanged();
   await audit(a.id, "content.changed", "content", key);
 }
 
@@ -461,6 +471,7 @@ export async function setQuestionHidden(a: Actor, slug: string, hidden: boolean)
   if (cur.has(slug) === hidden) return;
   if (hidden) cur.add(slug); else cur.delete(slug);
   await setSetting("questions", { hidden: [...cur].sort() });
+  await siteChanged();
   await audit(a.id, hidden ? "question.hidden" : "question.shown", "question", slug);
 }
 

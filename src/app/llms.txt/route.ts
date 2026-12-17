@@ -1,5 +1,5 @@
 import { env } from "@/server/lib/env";
-import { loadClinic } from "@/server/services/clinic";
+import { loadClinicShared as loadClinic } from "@/server/services/clinic";
 import { WEEKDAYS } from "@/server/services/clinic";
 import { listQuestions } from "@/lib/questions";
 import { shownQuestions } from "@/server/web/questions";

@@ -25,9 +25,9 @@ export async function generateMetadata({ params }: P) {
 async function bookingPolicyText(locale: string) {
   const c = await getClinic();
   const p = c.policy;
-  const { getSetting } = await import("@/server/services/settings");
+  const { getSiteSettings } = await import("@/server/services/clinic");
   const { FAMILY_HOLDS } = await import("@/server/services/bookings");
-  const seats = await getSetting("onlineSeats");
+  const { onlineSeats: seats } = await getSiteSettings(["onlineSeats"]);
   const fam = Math.max(p.maxUnpaidHolds, FAMILY_HOLDS);
   const m = (n: number) => money(n, locale);
   const pr = seats.prices;

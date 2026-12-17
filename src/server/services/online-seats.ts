@@ -1,4 +1,5 @@
 import { sql, eq, and, gte, inArray } from "drizzle-orm";
+import { siteChanged } from "../lib/site-cache";
 import { db, schema, type DbOrTx } from "../db";
 import { getSetting, setSetting } from "./settings";
 
@@ -77,4 +78,5 @@ export async function saveOnlineSeats(cfg: OnlineSeats) {
     await tx.update(schema.sessions).set({ capacityRegular: c.regular, capacityUrgent: c.urgent })
       .where(and(inArray(schema.sessions.branchId, online), eq(schema.sessions.status, "open"), sql`not ${sql.raw(SIZE_SET_FOR_DAY)}`, gte(schema.sessions.startsAt, new Date())));
   });
+  await siteChanged();
 }

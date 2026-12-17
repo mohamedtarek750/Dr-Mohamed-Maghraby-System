@@ -1,7 +1,7 @@
 import { setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
-import { getClinic } from "@/server/services/clinic";
+import { getClinicFresh as getClinic } from "@/server/services/clinic";
 import { ensureSessions, sessionsWithCounts } from "@/server/services/schedule";
 import { addDays, cairoDate, fmtShortDate, fmtTime12, weekdayOf } from "@/server/lib/time";
 import { occParts, occLabel } from "@/lib/occupancy";

@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { setRequestLocale } from "next-intl/server";
 import { requireStaff } from "@/server/web/current";
 import { receiptOf } from "@/server/services/receipts";
-import { getClinic } from "@/server/services/clinic";
+import { getClinicFresh as getClinic } from "@/server/services/clinic";
 import { ReceiptSheet } from "@/components/receipt";
 import { lp } from "@/lib/l";
 
