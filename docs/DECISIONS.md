@@ -330,3 +330,24 @@ else keeps the list on "My account"). The weekly and monthly cards moved there f
 - **Phone header keeps three things:** the menu button, the name and a labelled sign-out. Language and dark mode
   moved to the foot of the menu on phones.
 
+### Day tools for a paper-first desk (December 2026)
+
+- **One money page.** `/dashboard/money` with a tab per permission (`src/lib/money-tabs.ts`): profit
+  (`reports.profit`), revenue (`reports.financial`), expenses and salaries (`expenses.manage`). The menu shows one
+  entry when any tab is open to the person; a single tab is shown without a tab bar. `/dashboard/profit`,
+  `/finance` and `/expenses` redirect to their tab so old links and e-mails keep working.
+- **Return date.** `bookings.return_by` (date) and `return_set_by`, set by whoever holds `visits.mark_seen`, counted
+  from the visit's day, only from a fixed list (1 and 2 weeks, 1, 2, 3 and 6 months). `returnsDue()` lists a patient
+  whose latest attended visit carries a date within the coming week (or past it, as late) and who has nothing
+  booked ahead; the next visit simply drops them from the list.
+- **Undo** after "done" or "absent" is a bar for a few seconds on the clinic-day screen; it calls the same actions
+  with the opposite value, so the activity log shows both.
+- **Day sheet** (`/dashboard/day-sheet`, outside the menu layout so it prints clean): phone numbers only with
+  `patients.view_contact`, amounts only with `payments.view`.
+- **Search from any page.** `quickSearchAction` returns patients (with `patients.view`) and bookings by code (with
+  `bookings.view`). Matching by mobile is turned off for anyone without `patients.view_contact`, here and on the
+  patients page, so a number cannot be used to find a person one may not see the number of.
+- **Home figures for owners only.** This month so far against the same number of days of the month before, the last
+  seven days against the seven before, and `settings.monthTarget` (owner only). A change is an arrow plus words;
+  three times or more is written as "N times" rather than a large percentage.
+

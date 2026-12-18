@@ -231,6 +231,9 @@ export const bookings = pgTable("bookings", {
   /** the doctor finished seeing this patient (marked from the clinic-day screen) */
   seenAt: timestamp("seen_at", { withTimezone: true }),
   seenBy: uuid("seen_by"),
+  /** when the doctor wants this patient back (set at the visit); feeds the "time to come back" list */
+  returnBy: date("return_by"),
+  returnSetBy: uuid("return_set_by"),
   callNote: text("call_note"),
   internalNotes: text("internal_notes"),
   meetingLink: text("meeting_link"),

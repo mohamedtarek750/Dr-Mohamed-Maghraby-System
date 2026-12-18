@@ -5,7 +5,8 @@ import { clinicDay } from "@/server/services/staff-views";
 import { addDays, cairoDate, fmtShortDate } from "@/server/lib/time";
 import { ClinicDay } from "@/components/dash/clinic-day";
 import { getSetting } from "@/server/services/settings";
-import { L } from "@/lib/l";
+import { L, lp } from "@/lib/l";
+import { Printer } from "lucide-react";
 import { myNotesForVisits } from "@/server/services/visit-notes";
 
 export default async function ClinicDayPage({ params, searchParams }: { params: Promise<{ locale: string }>; searchParams: Promise<{ date?: string; period?: string }> }) {
@@ -23,10 +24,11 @@ export default async function ClinicDayPage({ params, searchParams }: { params: 
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">{date === today ? L(locale, "عيادة اليوم", "Clinic today") : L(locale, "العيادة", "Clinic day")} <span className="text-base font-normal text-muted">· {fmtShortDate(date, locale)}</span></h1>
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           <Link className="btn btn-secondary btn-sm" href={`/dashboard/clinic-day?date=${addDays(date, -1)}`}>{L(locale, "اليوم السابق", "Previous day")}</Link>
           {date !== today && <Link className="btn btn-secondary btn-sm" href="/dashboard/clinic-day">{L(locale, "اليوم", "Today")}</Link>}
           <Link className="btn btn-secondary btn-sm" href={`/dashboard/clinic-day?date=${addDays(date, 1)}`}>{L(locale, "اليوم التالي", "Next day")}</Link>
+          <a className="btn btn-secondary btn-sm" href={lp(locale, `/dashboard/day-sheet?date=${date}`)}><Printer size={15} aria-hidden />{L(locale, "اطبع كشف اليوم", "Print day sheet")}</a>
         </div>
       </div>
       <ClinicDay key={date} periods={periods} isToday={date === today} canMark={rules.markAttendance && v.perms.has("visits.mark_seen") && date <= today}

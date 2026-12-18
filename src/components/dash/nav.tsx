@@ -8,8 +8,9 @@ import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { signOutAction } from "@/app/actions/auth";
 import { L, cn } from "@/lib/l";
 import { ThemeToggle } from "@/components/theme";
+import { QuickSearch } from "./quick-search";
 
-export function DashNav({ items, groups, name, banner, children }: { items: { href: string; label: string; icon: string; group: string }[]; groups: Record<string, string>; name: string; banner?: React.ReactNode; children: React.ReactNode }) {
+export function DashNav({ items, groups, name, banner, search, children }: { items: { href: string; label: string; icon: string; group: string }[]; groups: Record<string, string>; name: string; banner?: React.ReactNode; search?: { patients: boolean } | null; children: React.ReactNode }) {
   const locale = useLocale(); const path = usePathname(); const router = useRouter();
   const [open, setOpen] = useState(false);
   useEffect(() => { document.body.style.overflow = open ? "hidden" : ""; return () => { document.body.style.overflow = ""; }; }, [open]);
@@ -37,7 +38,7 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
         );
         return (
           <div key={g}>
-            {g !== "more" && <p className="px-3 pb-1 text-xs font-bold text-muted">{title}</p>}
+            {g !== "more" && !(its.length === 1 && its[0].label === title) && <p className="px-3 pb-1 text-xs font-bold text-muted">{title}</p>}
             {links}
           </div>
         );
@@ -55,9 +56,10 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
       <header className="flex h-14 items-center justify-between border-b border-line bg-white px-3">
         <div className="flex items-center gap-2">
           <button className="btn btn-ghost btn-sm px-2 lg:hidden" aria-label={L(locale, "القائمة", "Menu")} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X size={22} /> : <Menu size={22} />}<span className="text-sm">{L(locale, "القائمة", "Menu")}</span></button>
-          <span className="text-sm font-semibold">{name}</span>
+          <span className="hidden text-sm font-semibold sm:inline">{name}</span>
         </div>
         <div className="flex items-center gap-1">
+          {search && <QuickSearch canPatients={search.patients} />}
           <span className="hidden items-center gap-1 sm:flex">
             <ThemeToggle dark={L(locale, "الوضع الليلي", "Dark mode")} light={L(locale, "الوضع النهاري", "Light mode")} />
             <Link href={path} locale={locale === "ar" ? "en" : "ar"} replace className="btn btn-ghost btn-sm">{locale === "ar" ? "English" : "العربية"}</Link>

@@ -1,15 +1,15 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useLocale } from "next-intl";
-import { AlertTriangle, Check, ChevronDown, ClipboardList, Lock, Search, Undo2, UserX, Users, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, ChevronDown, ClipboardList, Lock, Search, Undo2, UserX, Users, X } from "lucide-react";
 import { Link, useRouter } from "@/i18n/navigation";
-import { markSeenAction, readVisitFormAction, saveVisitNoteAction, setNoShowAction } from "@/app/actions/staff";
+import { markSeenAction, readVisitFormAction, saveVisitNoteAction, setNoShowAction, setReturnAction } from "@/app/actions/staff";
 import { VisitFormAnswers } from "../visit-form-answers";
 import type { Answers, FormKind } from "@/lib/visit-forms";
 import { Alert, useErr } from "../ui/form";
 import { L, cn, fileNo } from "@/lib/l";
 
-type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; asks?: boolean; progress?: number | null; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; form: "submitted" | "draft" | null; flagged: boolean; with: string[] };
+type Visit = { id: string; code: string; patientId: string; fileNo: number; name: string; age: number | null; visitType: string; isFollowUp: boolean; asks?: boolean; progress?: number | null; time: string | null; note: string | null; seenAt: string | null; noShowAt: string | null; returnBy?: string | null; form: "submitted" | "draft" | null; flagged: boolean; with: string[] };
 /** The signed-in person's own private notes, by visit: on this visit, and from the same patient's visit before. */
 type Notes = Record<string, { mine: string; prev: { date: string; text: string | null } | null }>;
 type Period = { id: string; key: string; branchAr: string; branchEn: string; isOnline: boolean; startTime: string | null; endTime: string | null; startsAt: string | null; endsAt: string | null; patients: Visit[] };
@@ -19,6 +19,10 @@ const t12 = (t: string, locale: string) => {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? L(locale, "ص", "AM") : L(locale, "م", "PM")}`;
 };
 const hm = (iso: string, locale: string) => new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG", { timeZone: "Africa/Cairo", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+
+/** When the doctor wants the patient back, counted from the visit's day (the server accepts only these). */
+const RETURNS: [number, string, string][] = [[7, "أسبوع", "1 week"], [14, "أسبوعين", "2 weeks"], [30, "شهر", "1 month"], [60, "شهرين", "2 months"], [90, "3 أشهر", "3 months"], [180, "6 أشهر", "6 months"]];
+const dayName = (d: string, locale: string) => new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG-u-nu-latn", { timeZone: "UTC", day: "numeric", month: "long" }).format(new Date(`${d}T12:00:00Z`));
 
 /** The doctor's working screen: one period at a time, waiting patients on top, a single tap when each one is done. */
 export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms, initial, forms = true, notes = null }: { periods: Period[]; isToday: boolean; canMark: boolean; canOpenFile: boolean; canReadForms: boolean; initial?: string; forms?: boolean; notes?: Notes | null }) {
@@ -36,6 +40,11 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
   const [local, setLocal] = useState<Record<string, boolean>>({}); // marks not yet echoed back by the server
   const [gone, setGone] = useState<Record<string, boolean>>({}); // "absent" marks not yet echoed back
   const [showDone, setShowDone] = useState(false);
+  // the last "done" / "absent" tap, offered for undo for a few seconds (and, after "done", the return date)
+  const [last, setLast] = useState<{ v: Visit; kind: "done" | "absent"; n: number } | null>(null);
+  const [ret, setRet] = useState<Record<string, string | null>>({}); // return dates set in this sitting
+  const [retOpen, setRetOpen] = useState<string | null>(null);
+  useEffect(() => { if (!last) return; const t = setTimeout(() => setLast(null), last.kind === "done" ? 12_000 : 8_000); return () => clearTimeout(t); }, [last]);
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
   // the visit form opened beside the list (read on demand, so it is logged only when the doctor opens it)
@@ -79,8 +88,20 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
   if (!periods.length) return <div className="card p-6 text-center text-muted">{L(locale, "لا توجد حجوزات مؤكدة في هذا اليوم.", "No confirmed bookings on this day.")}</div>;
   const total = period.patients.length, doneN = period.patients.filter(seen).length;
 
+  const returnOf = (v: Visit) => (v.id in ret ? ret[v.id] : v.returnBy ?? null);
+  const setReturn = (v: Visit, days: number | null) => {
+    setError(null);
+    start(async () => {
+      const r = await setReturnAction(v.id, days);
+      if (!r.ok) { setError(r.error); return; }
+      setRet((x) => ({ ...x, [v.id]: r.data ?? null })); setRetOpen(null);
+      setLast((x) => (x && x.v.id === v.id ? null : x));
+      router.refresh();
+    });
+  };
   const mark = (v: Visit, on: boolean) => {
     setError(null); setLocal((x) => ({ ...x, [v.id]: on }));
+    setLast(on ? { v, kind: "done", n: Date.now() } : null);
     start(async () => {
       const r = await markSeenAction(v.id, on);
       if (!r.ok) { setLocal((x) => { const y = { ...x }; delete y[v.id]; return y; }); setError(r.error); return; }
@@ -89,6 +110,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
   };
   const markAbsent = (v: Visit, on: boolean) => {
     setError(null); setGone((x) => ({ ...x, [v.id]: on }));
+    setLast(on ? { v, kind: "absent", n: Date.now() } : null);
     start(async () => {
       const r = await setNoShowAction(v.id, on);
       if (!r.ok) { setGone((x) => { const y = { ...x }; delete y[v.id]; return y; }); setError(r.error); return; }
@@ -98,7 +120,7 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
   const label = (p: Period) => `${locale === "en" ? p.branchEn : p.branchAr} · ${p.startTime ? (p.isOnline ? L(locale, "أونلاين", "Online") : t12(p.startTime, locale)) : L(locale, "طوارئ", "Emergency")}`;
 
   return (
-    <div className="space-y-4">
+    <div className={cn("space-y-4", last && "pb-48")}>
       {periods.length > 1 && (
         <div className="flex gap-2 overflow-x-auto pb-1">
           {periods.map((p) => {
@@ -153,7 +175,15 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
           {showDone && groups.done.map((v) => (
             <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-4 opacity-80">
               <Who v={v} canOpenFile={canOpenFile} seenAt={v.seenAt} />
-              {canMark && <button type="button" onClick={() => mark(v, false)} className="btn btn-ghost btn-sm"><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>}
+              {canMark && (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setRetOpen(retOpen === v.id ? null : v.id)} className="btn btn-secondary btn-sm" aria-expanded={retOpen === v.id}>
+                    <CalendarClock size={14} /> {returnOf(v) ? L(locale, `يرجع ${dayName(returnOf(v)!, locale)}`, `Back by ${dayName(returnOf(v)!, locale)}`) : L(locale, "موعد العودة", "Come back in")}
+                  </button>
+                  <button type="button" onClick={() => mark(v, false)} className="btn btn-ghost btn-sm"><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>
+                </div>
+              )}
+              {canMark && retOpen === v.id && <div className="basis-full">{returnPicker(v)}</div>}
               {noteLine(v)}
             </div>
           ))}
@@ -177,6 +207,20 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
           ))}
         </section>
       )}
+      {last && (
+        <div className="fixed inset-x-0 bottom-0 z-40 p-3 sm:p-4" role="status" aria-live="polite">
+          <div className="mx-auto max-w-2xl space-y-2 rounded-2xl bg-ink p-4 text-white shadow-xl">
+            <div className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate font-semibold">{last.kind === "done" ? L(locale, `تم: ${last.v.name}`, `Completed: ${last.v.name}`) : L(locale, `غائب: ${last.v.name}`, `Absent: ${last.v.name}`)}</span>
+              <span className="flex shrink-0 gap-2">
+                <button type="button" className="btn btn-sm bg-white text-ink" onClick={() => { const x = last; setLast(null); if (x.kind === "done") mark(x.v, false); else markAbsent(x.v, false); }}><Undo2 size={14} /> {L(locale, "تراجع", "Undo")}</button>
+                <button type="button" className="btn btn-sm btn-ghost text-white" onClick={() => setLast(null)} aria-label={L(locale, "إغلاق", "Close")}><X size={16} /></button>
+              </span>
+            </div>
+            {last.kind === "done" && <div><p className="mb-1 text-sm text-white/80">{L(locale, "يرجع بعد؟ (اختياري)", "Come back in? (optional)")}</p>{returnPicker(last.v, true)}</div>}
+          </div>
+        </div>
+      )}
       {open && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" onClick={() => setOpen(null)}>
           <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
@@ -193,6 +237,21 @@ export function ClinicDay({ periods, isToday, canMark, canOpenFile, canReadForms
       )}
     </div>
   );
+
+  /** The return-date choices of one visit: a tap sets it, the chosen one is marked, and it can be cleared. */
+  function returnPicker(v: Visit, dark = false) {
+    const cur = returnOf(v);
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {RETURNS.map(([d, ar, en]) => (
+          <button key={d} type="button" onClick={() => setReturn(v, d)}
+            className={cn("btn btn-sm", dark ? "bg-white/10 text-white ring-1 ring-white/30 hover:bg-white/20" : "btn-secondary")}>{L(locale, ar, en)}</button>
+        ))}
+        {cur && <button type="button" onClick={() => setReturn(v, null)} className={cn("btn btn-sm btn-ghost", dark && "text-white")}>{L(locale, "بدون موعد", "No date")}</button>}
+        {cur && <span className={cn("self-center text-sm", dark ? "text-white/80" : "text-muted")}>{L(locale, `الآن: يرجع ${dayName(cur, locale)}`, `Now: back by ${dayName(cur, locale)}`)}</span>}
+      </div>
+    );
+  }
 
   /**
    * The private note of one visit, on its own line under the row. A plain function (not a component) so the text

@@ -190,6 +190,10 @@ export async function receiptReceivedAction(bookingId: string, reference?: strin
 export async function markSeenAction(bookingId: string, seen: boolean) {
   return act(async () => { const a = await staff("visits.mark_seen"); await B.markSeen(a, uuid.parse(bookingId), z.boolean().parse(seen)); });
 }
+/** The doctor sets when the patient should come back (`null` clears it). Returns the date. */
+export async function setReturnAction(bookingId: string, days: number | null) {
+  return act(async () => { const a = await staff("visits.mark_seen"); return B.setReturn(a, uuid.parse(bookingId), days === null ? null : z.number().int().parse(days)); });
+}
 /** The signed-in person's own private note on a visit (empty text removes it). Nobody else can read it. */
 export async function saveVisitNoteAction(bookingId: string, text: string) {
   return act(async () => {
@@ -706,3 +710,34 @@ export async function readVisitFormAction(bookingId: string) {
     return readForm(a, uuid.parse(bookingId));
   });
 }
+
+/**
+ * The search box at the top of every page: patients by name, file number, booking code or (for those who may see
+ * numbers) mobile; and a booking by its code. Each part only for those allowed to open what it links to.
+ */
+export async function quickSearchAction(q: string) {
+  return act(async () => {
+    const a = await staff(["patients.view", "bookings.view"]);
+    const term = z.string().max(80).parse(q).trim();
+    if (term.length < 2) return { patients: [], bookings: [] };
+    const contact = a.perms.has("patients.view_contact");
+    const patients = a.perms.has("patients.view")
+      ? (await (await import("@/server/services/patients")).searchPatients(term, 6, { byPhone: contact })).map((p) => ({ id: p.id, name: p.fullName, fileNo: p.fileNo, phone: contact ? p.phone : null }))
+      : [];
+    const bookings = a.perms.has("bookings.view") && /^[a-z]{2}-?\d{3,}$/i.test(term)
+      ? (await db.select({ id: schema.bookings.id, code: schema.bookings.code, name: schema.patientProfiles.fullName, date: schema.sessions.date }).from(schema.bookings)
+          .innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId)).innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId))
+          .where(eq(schema.bookings.code, term.toUpperCase().replace(/^([A-Z]{2})(\d)/, "$1-$2"))).limit(3))
+      : [];
+    return { patients, bookings };
+  });
+}
+
+/** The doctor's income target for the month (0 removes it). */
+export async function setMonthTargetAction(amount: number) {
+  return act(async () => {
+    const a = await staff("reports.profit");
+    await A.saveSetting(a, "monthTarget", { amount: z.number().int().min(0).max(100_000_000).parse(amount) });
+  });
+}
+

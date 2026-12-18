@@ -11,7 +11,7 @@ export default async function Patients({ params, searchParams }: { params: Promi
   setRequestLocale(locale);
   const v = await requireStaff(locale, "patients.view");
   const { q } = await searchParams;
-  const rows = await searchPatients(q?.slice(0, 80) ?? "", 50);
+  const rows = await searchPatients(q?.slice(0, 80) ?? "", 50, { byPhone: v.perms.has("patients.view_contact") });
   const matches = v.perms.has("patients.link_account") ? await possibleMatches() : [];
   const contact = v.perms.has("patients.view_contact");
   return (

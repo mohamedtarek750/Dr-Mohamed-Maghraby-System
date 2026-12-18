@@ -7,6 +7,7 @@ import { TestBanner } from "@/components/site-chrome";
 import { isTestMode } from "@/server/providers/payment";
 import { L } from "@/lib/l";
 import { ALL_PERMISSIONS, type Permission } from "@/server/lib/permissions";
+import { MONEY_TABS } from "@/lib/money-tabs";
 
 export const metadata = { robots: { index: false, follow: false }, title: "Dashboard" };
 
@@ -25,9 +26,8 @@ export default async function PanelLayout({ children, params }: { children: Reac
     { group: "records", icon: "users", href: "/dashboard/patients", label: L(locale, "المرضى", "Patients"), perm: ["patients.view"] },
     { group: "records", icon: "repeat", href: "/dashboard/followup", label: L(locale, "مرضى لم يعودوا", "Patients who didn't return"), perm: ["patients.followup"] },
     { group: "records", icon: "globe", href: "/dashboard/countries", label: L(locale, "المرضى حسب البلد", "Patients by country"), perm: ["reports.countries"] },
-    { group: "money", icon: "profit", href: "/dashboard/profit", label: L(locale, "الأرباح", "Profit"), perm: ["reports.profit"] },
-    { group: "money", icon: "receipt", href: "/dashboard/expenses", label: L(locale, "المصاريف والمرتبات", "Expenses & salaries"), perm: ["expenses.manage"] },
-    { group: "money", icon: "chart", href: "/dashboard/finance", label: L(locale, "الإيرادات", "Revenue"), perm: ["reports.financial"] },
+    // one page with a tab per permission: each person sees only the tabs they hold
+    { group: "money", icon: "chart", href: "/dashboard/money", label: L(locale, "الفلوس", "Money"), perm: MONEY_TABS.map((t) => t.perm) },
     { group: "settings", icon: "clock", href: "/dashboard/schedule", label: L(locale, "مواعيد العمل", "Working hours"), perm: ["schedule.manage", "schedule.manage_exceptions"] },
     { group: "settings", icon: "settings", href: "/dashboard/clinic", label: L(locale, "الأسعار وإعدادات العيادة", "Prices & clinic settings"), perm: ["branches.manage", "prices.manage", "payment_methods.manage", "policies.manage", "contact.manage"] },
     { group: "settings", icon: "file", href: "/dashboard/content", label: L(locale, "نصوص الموقع", "Website text"), perm: ["content.manage"] },
@@ -48,7 +48,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
     <div className="min-h-dvh bg-paper">
       <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
       <ThemeScope />
-      <ToastHost><DashNav groups={groups} items={visible} name={v.user.name || v.user.email} banner={isTestMode() ? <TestBanner locale={locale} /> : undefined}>{children}</DashNav></ToastHost>
+      <ToastHost><DashNav groups={groups} items={visible} name={v.user.name || v.user.email} search={v.perms.has("patients.view") || v.perms.has("bookings.view") ? { patients: v.perms.has("patients.view") } : null} banner={isTestMode() ? <TestBanner locale={locale} /> : undefined}>{children}</DashNav></ToastHost>
     </div>
   );
 }
