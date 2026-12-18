@@ -277,3 +277,34 @@ out within three and a half days (changing the chosen weekday used to allow a se
 on the 1st or, if the daily job did not run then, on one of the four days after; under "with the weekly summary" it
 still goes on the 1st to anyone who switched the weekly summary off for themselves. The alert for the rest of a
 confirmed booking's price no longer says "new paid booking".
+
+### The doctor's e-mail page (December 2026)
+
+Every automatic e-mail to the doctor is now chosen on one page, `/dashboard/emails` (owner accounts only; everyone
+else keeps the list on "My account"). The weekly and monthly cards moved there from the clinic settings.
+
+- **Two layers, shown as one switch.** Whether an e-mail reaches an owner is that owner's own choice
+  (`users.email_prefs`). When, in what form and against which limit is a clinic setting only an owner may change:
+  `dailyDigest` (hour, one e-mail for the day, one before each period, lead time), `weeklyDigest`, `monthlyReport`
+  and `mailAlerts` (months without a visit, weekly income floor, "almost empty" count, waiting-list count). An owner
+  switching the weekly summary or the monthly report on also turns the clinic-wide switch on.
+- **New kinds all start off** (`startsOff`), owner only: booking recorded by reception, period full, day full,
+  schedule or places changed, staff member added, weekly income below the floor, patients who stopped coming,
+  end-of-day report, new patient from abroad (online), waiting-list demand, transfer waiting too long, discount /
+  courtesy / refund, sensitive changes, coming period almost empty, patient answered "worse".
+- **An alert never goes to the person who did the action**, and a failing alert never fails the action.
+- **"Three months" is no longer fixed.** The follow-up list and its e-mail use `mailAlerts.lapsedMonths`, counted in
+  calendar months (it was 90 days).
+- **Timed e-mails run from the hourly job** and again from the daily job, each claiming a once-only marker row in
+  `settings` (`daily_digest_<date>`, `period_digest_<session>`, `weekly_alerts_<date>`, `day_end_<date>`,
+  `period_quiet_<session>`, `transfer_wait_<booking>`, and `period_full_`, `day_full_`, `waitlist_`, `abroad_` for the
+  instant ones). The daily job prunes them after 45 to 60 days.
+- **Sensitive changes are caught in `audit()`** by action name, only outside a transaction, and worded by the
+  activity log's own describer, so the e-mail and the log never disagree.
+- **Reports are designed HTML** (`report-html.ts`: tables and inline styles only, right to left) with the plain text
+  kept beside them in the outbox. A change is never shown by colour alone: an arrow and words say it. Comparisons:
+  the week against the week before (and four weeks against the four before), the month against the month before with
+  income and profit as percentages; hidden when the period before has no figures.
+- **A patient's own words are not e-mailed.** The "feels worse" alert carries the name and the visit date only.
+- `EMAIL_PREVIEW_DIR` (developer machines, log provider only) writes each e-mail's page to a folder to look at.
+

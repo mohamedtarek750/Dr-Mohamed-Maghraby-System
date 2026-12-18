@@ -43,12 +43,17 @@ function section(text: string, rtl: boolean) {
 }
 
 export function brandedHtml(subject: string, text: string) {
-  const base = env.appUrl();
   const parts = text.split(/\n\s*—\s*—\s*—\s*\n/);
   const body = parts.map((p, i) => {
     const rtl = /[؀-ۿ]/.test(p.slice(0, 200)) && (parts.length === 1 || i === 0);
     return (i ? `<hr style="border:none;border-top:1px solid ${LINE};margin:24px 0">` : "") + section(p.trim(), rtl);
   }).join("");
+  return shell(subject, body);
+}
+
+/** The clinic's e-mail frame around a ready-made body (the reports build their own body in report-html.ts). */
+export function shell(subject: string, body: string) {
+  const base = env.appUrl();
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:${PAPER}">
 <table role="presentation" width="100%" style="background:${PAPER};padding:24px 12px"><tr><td align="center">

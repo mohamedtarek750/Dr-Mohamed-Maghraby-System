@@ -382,6 +382,8 @@ export async function setComplimentary(actor: { id: string; perms: Set<string> }
     return false;
   });
   if (confirmedNow) await notifyBooking(bookingId, "confirmed");
+  if (confirmedNow) await (await import("./owner-alerts")).afterBookingPlaced(bookingId);
+  if (on) await (await import("./owner-alerts")).alertMoneyException(actor.id, bookingId, "courtesy");
 }
 
 /* ------------------------------------------------------------------ */
@@ -430,6 +432,7 @@ export async function confirmTransfer(actorId: string, bookingId: string,
     return r;
   });
   if (res !== "needs_resolution") await notifyBooking(bookingId, "confirmed");
+  if (res !== "needs_resolution") await (await import("./owner-alerts")).afterBookingPlaced(bookingId);
   return res;
 }
 
@@ -546,6 +549,7 @@ export async function createManualBooking(actor: { id: string; perms: Set<string
     return b;
   });
   if (result.accountId) await notifyBooking(result.id, result.status === "confirmed" ? "confirmed" : "awaiting_transfer");
+  await (await import("./owner-alerts")).afterBookingPlaced(result.id, { byStaff: actor.id });
   return result;
 }
 
@@ -649,6 +653,7 @@ export async function rescheduleBooking(actor: { id: string; isPatient: boolean;
   // a booking moved by staff to clear a period for a schedule change (closing a day, removing a period) frees no place
   // anyone can take: the period is about to close, so nobody waiting for it is told a place opened
   if (result.kind === "moved" && fromSession && !(target.scheduleChange && !actor.isPatient)) await freed(bookingId, fromSession);
+  if (result.kind === "moved") await (await import("./owner-alerts")).afterBookingPlaced(bookingId, { moved: true });
   return result;
 }
 
@@ -753,6 +758,7 @@ export async function cancelByStaff(actor: { id: string; perms: Set<string> }, b
     await audit(actor.id, "booking.cancelled", "booking", b.id, { reason, byClinic, returned }, tx);
   });
   if (sentAmount > 0) await notifyBooking(bookingId, "refund_sent", { amount: sentAmount });
+  if (sentAmount > 0) await (await import("./owner-alerts")).alertMoneyException(actor.id, bookingId, "refund", { amount: sentAmount, method: returned?.method });
   await notifyBooking(bookingId, "cancelled", { note: byClinic ? "يمكنك نقل موعدك مجانًا أو استرداد المبلغ كاملًا — تواصل مع العيادة. / You can move your appointment for free or get a full refund — contact the clinic." : undefined });
   // cancelled to clear a period for a schedule change: the period is about to close, so nobody waiting is told a place opened
   if (!opts.scheduleChange) await freed(bookingId);
@@ -789,6 +795,7 @@ export async function markRefundSent(actor: { id: string; perms: Set<string> }, 
     return r!;
   });
   if (r.amount > 0) await notifyBooking(r.bookingId, "refund_sent", { amount: r.amount });
+  if (r.amount > 0) await (await import("./owner-alerts")).alertMoneyException(actor.id, r.bookingId, "refund", { amount: r.amount, method: input.method });
 }
 
 export async function rejectRefund(actor: { id: string; perms: Set<string> }, refundId: string) {
@@ -984,6 +991,7 @@ export async function returnDifference(actor: { id: string; perms: Set<string> }
     await logEvent(tx, b.id, "difference_returned", b.status, b.status, actor.id, { amount: input.amount, method: input.method });
     await audit(actor.id, "booking.difference_returned", "booking", b.id, { amount: input.amount, method: input.method, reference: input.reference }, tx);
   });
+  await (await import("./owner-alerts")).alertMoneyException(actor.id, bookingId, "refund", { amount: input.amount, method: input.method });
 }
 
 /** Online: which place this patient gets in a period and at what price (they never choose regular/urgent). */
@@ -1050,4 +1058,5 @@ export async function recordRefundReturned(actor: { id: string; perms: Set<strin
     return { ...r!, amount: input.amount };
   });
   if (r.amount > 0) await notifyBooking(r.bookingId, "refund_sent", { amount: r.amount });
+  if (r.amount > 0) await (await import("./owner-alerts")).alertMoneyException(actor.id, r.bookingId, "refund", { amount: r.amount, method: input.method });
 }

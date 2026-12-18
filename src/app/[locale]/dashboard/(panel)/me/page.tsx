@@ -1,4 +1,5 @@
 import { setRequestLocale } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { SecurityRows, SettingGroup } from "@/components/account-extra";
 import { env } from "@/server/lib/env";
@@ -21,7 +22,13 @@ export default async function Me({ params }: { params: Promise<{ locale: string 
       <SettingGroup title={v.user.name || L(locale, "الدخول والأمان", "Sign-in and security")}>
         <SecurityRows email={v.user.email} totp={v.user.totpEnabled} emailOtp={v.user.emailOtp2fa} staff canDisable2fa={!env.staff2fa()} />
       </SettingGroup>
-      {choices.length > 0 && (
+      {role?.isOwner ? (
+        <section className="card space-y-2 p-5">
+          <h2 className="font-bold">{L(locale, "رسائل البريد التي تصلني", "E-mails I receive")}</h2>
+          <p className="text-sm text-muted">{L(locale, "كل الرسائل وخياراتها في صفحة واحدة: التقارير والتنبيهات ومواعيدها.", "Every e-mail and its options on one page: reports, alerts and their times.")}</p>
+          <Link href="/dashboard/emails" className="btn btn-secondary btn-sm">{L(locale, "فتح صفحة رسائل البريد", "Open the e-mails page")}</Link>
+        </section>
+      ) : choices.length > 0 && (
         <SettingGroup title={L(locale, "رسائل البريد التي تصلني", "E-mails I receive")}>
           <EmailChoices choices={choices.map((c) => ({ key: c.key, on: c.on, label: locale === "en" ? c.en : c.ar, hint: locale === "en" ? c.hintEn : c.hintAr }))} />
         </SettingGroup>

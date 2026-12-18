@@ -60,7 +60,7 @@ export default async function Overview({ params, searchParams }: { params: Promi
           <Tile href="/dashboard/calendar" icon={<CalendarRange size={26} />} title={L(locale, "التقويم", "Calendar")} hint={L(locale, "فترات الأسبوع في كل الفروع ومرضى كل فترة", "The week's periods in every branch and each period's patients")} />
           <Tile href="/dashboard/schedule" icon={<CalendarDays size={26} />} title={L(locale, "المواعيد", "Schedule")} hint={L(locale, "أيام وساعات العمل والإجازات", "Working days, hours and days off")} />
           <Tile href="/dashboard/profit" icon={<TrendingUp size={26} />} title={L(locale, "الأرباح", "Profit")} hint={L(locale, "الإيراد والمصروفات والربح شهريًا", "Monthly revenue, expenses and profit")} />
-          <Tile href="/dashboard/followup" icon={<UserRoundSearch size={26} />} title={L(locale, "مرضى لم يعودوا", "Patients to follow up")} hint={L(locale, "جاؤوا مرة واحدة أو غابوا أكثر من 3 شهور", "Came once or away more than 3 months")} />
+          <Tile href="/dashboard/followup" icon={<UserRoundSearch size={26} />} title={L(locale, "مرضى لم يعودوا", "Patients to follow up")} hint={L(locale, "جاؤوا مرة واحدة أو انقطعوا عن الحضور", "Came once or stopped coming")} />
         </div>
       )}
       {lateReviews.length > 0 && (

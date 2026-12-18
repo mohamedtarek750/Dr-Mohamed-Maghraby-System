@@ -105,7 +105,7 @@ const A: Record<string, T> = {
 const SETTING: Record<string, T> = {
   policy: ["قواعد الحجز والنقل والإلغاء", "Booking, move and cancellation rules"], contact: ["بيانات التواصل ومواعيده", "Contact details"],
   transfer: ["بيانات التحويل اليدوي", "Manual transfer details"], identity: ["بيانات هوية الموقع", "Site identity"],
-  clinicRules: ["قواعد العيادة", "Clinic rules"], monthlyReport: ["التقرير الشهري", "Monthly report"], weeklyDigest: ["الملخص الأسبوعي", "Weekly summary"], restCycle: ["نظام أسابيع الراحة", "Rest-week cycle"],
+  clinicRules: ["قواعد العيادة", "Clinic rules"], monthlyReport: ["التقرير الشهري", "Monthly report"], weeklyDigest: ["الملخص الأسبوعي", "Weekly summary"], dailyDigest: ["الملخص اليومي", "Daily summary"], mailAlerts: ["حدود تنبيهات البريد", "E-mail alert limits"], restCycle: ["نظام أسابيع الراحة", "Rest-week cycle"],
 };
 const DAYS: T[] = [["الأحد", "Sunday"], ["الاثنين", "Monday"], ["الثلاثاء", "Tuesday"], ["الأربعاء", "Wednesday"], ["الخميس", "Thursday"], ["الجمعة", "Friday"], ["السبت", "Saturday"]];
 const VT: Record<string, T> = { regular: ["كشف عادي", "regular visit"], urgent: ["كشف مستعجل", "urgent visit"], emergency: ["طوارئ", "emergency"] };
@@ -203,6 +203,39 @@ function detail(r: Row, n: Names, locale: string): string {
   return "";
 }
 
+/** Names of the things the rows point at (branches, jobs, people, bookings, patients), fetched once. */
+async function namesOf(list: Row[]): Promise<Names> {
+  // names of the things the rows point at, fetched once
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const ids = (pick: (r: Row) => unknown[]) => [...new Set(list.flatMap(pick).map(String).filter((x) => uuid.test(x)))];
+  const d = (r: Row) => (r.data ?? {}) as Record<string, unknown>;
+  const branchIds = ids((r) => [r.entity === "branch" ? r.entityId : null, d(r).branchId, (d(r).before as Record<string, unknown> | undefined)?.branchId]);
+  const roleIds = ids((r) => [r.entity === "role" ? r.entityId : null, d(r).roleId]);
+  const userIds = ids((r) => [r.entity === "user" ? r.entityId : null]);
+  const bookingIds = ids((r) => [r.entity === "booking" ? r.entityId : null]);
+  const patientIds = ids((r) => [r.entity === "patient" ? r.entityId : null]);
+  const refundIds = ids((r) => [r.entity === "refund" ? r.entityId : null]);
+  const [br, ro, us, bk, pt, rf] = await Promise.all([
+    branchIds.length ? db.select().from(schema.branches).where(inArray(schema.branches.id, branchIds)) : [],
+    roleIds.length ? db.select().from(schema.roles).where(inArray(schema.roles.id, roleIds)) : [],
+    userIds.length ? db.select({ id: schema.users.id, name: schema.users.name, email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, userIds)) : [],
+    bookingIds.length ? db.select({ id: schema.bookings.id, code: schema.bookings.code, patient: schema.patientProfiles.fullName }).from(schema.bookings).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId)).where(inArray(schema.bookings.id, bookingIds)) : [],
+    patientIds.length ? db.select({ id: schema.patientProfiles.id, name: schema.patientProfiles.fullName }).from(schema.patientProfiles).where(inArray(schema.patientProfiles.id, patientIds)) : [],
+    refundIds.length ? db.select({ id: schema.refunds.id, bookingId: schema.refunds.bookingId }).from(schema.refunds).where(inArray(schema.refunds.id, refundIds)) : [],
+  ]);
+  const names: Names = {
+    branch: new Map(br.map((x) => [x.id, [x.nameAr, x.nameEn]])), role: new Map(ro.map((x) => [x.id, [x.nameAr, x.nameEn]])),
+    user: new Map(us.map((x) => [x.id, x.name ? `${x.name} (${x.email})` : x.email])), booking: new Map(bk.map((x) => [x.id, { code: x.code, patient: x.patient }])),
+    patient: new Map(pt.map((x) => [x.id, x.name])), refund: new Map(rf.map((x) => [x.id, x.bookingId])),
+  };
+  return names;
+}
+/** One log entry in words, for an alert about it: what was done and the detail the activity log shows beside it. */
+export async function describeEntry(entry: { action: string; entity?: string | null; entityId?: string | null; data?: Record<string, unknown> | null }, locale = "ar") {
+  const row = { id: 0, actorId: null, action: entry.action, entity: entry.entity ?? null, entityId: entry.entityId ?? null, data: entry.data ?? null, createdAt: new Date() } as unknown as Row;
+  return { action: actionName(entry.action, locale, entry.data), detail: detail(row, await namesOf([row]), locale) };
+}
+
 export type ActivityFilter = { who?: string; group?: string; from?: string; to?: string; views?: boolean; before?: number };
 export const PAGE = 100;
 
@@ -231,29 +264,7 @@ export async function activity(f: ActivityFilter, locale: string) {
     .where(and(...conds)).orderBy(desc(schema.auditLog.id)).limit(PAGE + 1);
   const page = rows.slice(0, PAGE);
 
-  // names of the things the rows point at, fetched once
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  const ids = (pick: (r: Row) => unknown[]) => [...new Set(page.flatMap(({ a }) => pick(a)).map(String).filter((x) => uuid.test(x)))];
-  const d = (r: Row) => (r.data ?? {}) as Record<string, unknown>;
-  const branchIds = ids((r) => [r.entity === "branch" ? r.entityId : null, d(r).branchId, (d(r).before as Record<string, unknown> | undefined)?.branchId]);
-  const roleIds = ids((r) => [r.entity === "role" ? r.entityId : null, d(r).roleId]);
-  const userIds = ids((r) => [r.entity === "user" ? r.entityId : null]);
-  const bookingIds = ids((r) => [r.entity === "booking" ? r.entityId : null]);
-  const patientIds = ids((r) => [r.entity === "patient" ? r.entityId : null]);
-  const refundIds = ids((r) => [r.entity === "refund" ? r.entityId : null]);
-  const [br, ro, us, bk, pt, rf] = await Promise.all([
-    branchIds.length ? db.select().from(schema.branches).where(inArray(schema.branches.id, branchIds)) : [],
-    roleIds.length ? db.select().from(schema.roles).where(inArray(schema.roles.id, roleIds)) : [],
-    userIds.length ? db.select({ id: schema.users.id, name: schema.users.name, email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, userIds)) : [],
-    bookingIds.length ? db.select({ id: schema.bookings.id, code: schema.bookings.code, patient: schema.patientProfiles.fullName }).from(schema.bookings).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId)).where(inArray(schema.bookings.id, bookingIds)) : [],
-    patientIds.length ? db.select({ id: schema.patientProfiles.id, name: schema.patientProfiles.fullName }).from(schema.patientProfiles).where(inArray(schema.patientProfiles.id, patientIds)) : [],
-    refundIds.length ? db.select({ id: schema.refunds.id, bookingId: schema.refunds.bookingId }).from(schema.refunds).where(inArray(schema.refunds.id, refundIds)) : [],
-  ]);
-  const names: Names = {
-    branch: new Map(br.map((x) => [x.id, [x.nameAr, x.nameEn]])), role: new Map(ro.map((x) => [x.id, [x.nameAr, x.nameEn]])),
-    user: new Map(us.map((x) => [x.id, x.name ? `${x.name} (${x.email})` : x.email])), booking: new Map(bk.map((x) => [x.id, { code: x.code, patient: x.patient }])),
-    patient: new Map(pt.map((x) => [x.id, x.name])), refund: new Map(rf.map((x) => [x.id, x.bookingId])),
-  };
+  const names = await namesOf(page.map((x) => x.a));
   return {
     more: rows.length > PAGE ? page[page.length - 1].a.id : null,
     rows: page.map(({ a, name, email, kind, role, roleEn }) => {

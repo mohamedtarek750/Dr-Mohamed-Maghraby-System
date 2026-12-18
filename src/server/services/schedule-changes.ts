@@ -291,6 +291,18 @@ export async function updateTemplate(a: Actor, id: string, input: TemplateInput,
     });
   }
   if (moved.length) await (await import("./admin")).notifyStaffScheduleMove(moved.map((m) => m.bookingId), `${t!.startTime}–${t!.endTime}`, `${input.startTime}–${input.endTime}`);
+  {
+    // the doctor's optional alert: what the weekly period was and what it is now
+    const O = await import("./owner-alerts");
+    const placesChanged = t!.capacityRegular !== input.capacityRegular || t!.capacityUrgent !== input.capacityUrgent;
+    if (switchedOff || timeChanged || placesChanged) await O.alertScheduleChange(a.id, {
+      what: switchedOff ? "إيقاف فترة أسبوعية" : timeChanged && placesChanged ? "تغيير موعد فترة أسبوعية وعدد أماكنها" : timeChanged ? "تغيير موعد فترة أسبوعية" : "تغيير عدد أماكن فترة أسبوعية",
+      branchId: t!.branchId, day: `كل ${O.dayName(t!.weekday)}، ابتداءً من ${fmtDate(from, "ar")}`,
+      was: O.span(t!.startTime, t!.endTime), now: switchedOff ? "موقوفة" : O.span(input.startTime, input.endTime),
+      placesWas: placesChanged ? O.places(t!.capacityRegular, t!.capacityUrgent) : undefined, placesNow: placesChanged && !switchedOff ? O.places(input.capacityRegular, input.capacityUrgent) : undefined,
+      moved: moved.length,
+    });
+  }
   const p = await getSetting("policy");
   forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [t!.branchId]);
   await siteChanged();
@@ -470,6 +482,14 @@ export async function mergePeriods(a: Actor, input: MergeInput, opts: { single?:
     });
   }
   if (moved.length) await (await import("./admin")).notifyStaffScheduleMove(moved.map((m) => m.bookingId), label(sources), `${input.startTime}–${input.endTime}`);
+  {
+    const O = await import("./owner-alerts");
+    await O.alertScheduleChange(a.id, {
+      what: opts.single ? "تغيير موعد فترة ليوم واحد" : "دمج فترات في يوم واحد", branchId: input.branchId, day: fmtDate(input.date, "ar"),
+      was: sources.map((s) => O.span(s.startTime, s.endTime)).join(" و "), now: O.span(input.startTime, input.endTime),
+      placesNow: O.places(input.capacityRegular, input.capacityUrgent), moved: moved.length,
+    });
+  }
   forgetSessionsMemo(); await ensureSessions(input.date, input.date, [input.branchId]);
   await siteChanged();
   if (input.capacityRegular > bookedR || input.capacityUrgent > bookedU) await (await import("./waitlist")).notifyWaitlist(targetId);

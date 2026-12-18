@@ -68,6 +68,8 @@ export async function saveProgress(accountId: string, bookingId: string, rating:
   if (!(await followUpIds([r.b.id])).has(r.b.id)) fail("not_allowed", 409);
   await db.update(schema.bookings).set({ progressRating: rating, progressNote: note, progressAt: new Date() }).where(eq(schema.bookings.id, r.b.id));
   await audit(accountId, "booking.progress_rated", "booking", r.b.id, { rating });
+  // told once per visit: changing the words of an answer that was already "worse" says nothing new
+  if (rating < 0 && !(r.b.progressRating != null && r.b.progressRating < 0)) await (await import("./owner-alerts")).alertPatientWorse(r.b.id);
 }
 
 /** Questions for the doctor, written before the visit (until it ends). */
