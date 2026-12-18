@@ -64,6 +64,8 @@ export const users = pgTable("users", {
   removedAt: ts("removed_at"),
   /** automatic e-mails this staff member switched on or off themselves (kind → on); missing = the default */
   emailPrefs: jsonb("email_prefs").$type<Record<string, boolean>>().notNull().default({}),
+  /** e-mail kinds the owner allowed this staff member to switch on, beyond what their job already offers */
+  emailAccess: jsonb("email_access").$type<string[]>().notNull().default([]),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("users_email_kind_uq").on(t.email, t.kind)]);
 
@@ -229,6 +231,9 @@ export const bookings = pgTable("bookings", {
   /** the doctor finished seeing this patient (marked from the clinic-day screen) */
   seenAt: timestamp("seen_at", { withTimezone: true }),
   seenBy: uuid("seen_by"),
+  /** when the doctor wants this patient back (set at the visit); feeds the "time to come back" list */
+  returnBy: date("return_by"),
+  returnSetBy: uuid("return_set_by"),
   callNote: text("call_note"),
   internalNotes: text("internal_notes"),
   meetingLink: text("meeting_link"),

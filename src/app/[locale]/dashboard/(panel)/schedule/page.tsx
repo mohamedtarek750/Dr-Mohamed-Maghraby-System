@@ -25,7 +25,7 @@ export default async function Schedule({ params, searchParams }: { params: Promi
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-bold">{L(locale, "المواعيد", "Schedule")}</h1>
+        <h1 className="text-2xl font-bold">{L(locale, "مواعيد العمل", "Working hours")}</h1>
         <p className="text-sm text-muted">{L(locale, "اختر الفرع أولًا.", "Choose the branch first.")}</p>
       </div>
       <div className="grid gap-2 sm:grid-cols-3">

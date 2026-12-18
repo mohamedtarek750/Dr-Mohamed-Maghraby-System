@@ -8,7 +8,7 @@ import { Phone, MessageCircle, FileText, X } from "lucide-react";
 import { useRun, ActionButton, Occ } from "./kit";
 import {
   confirmTransferAction, rejectTransferAction, receiptReceivedAction, reviveAction, staffUploadAction, setCallStatusAction, editNotesAction, setMeetingLinkAction,
-  staffCancelAction, staffRescheduleAction, markInformedAction, returnDifferenceAction, refundReturnedAction, setOnlineAppointmentAction, sessionsForDateAction, recordPaymentAction, openDocumentAction,
+  staffCancelAction, staffRescheduleAction, markInformedAction, returnDifferenceAction, refundReturnedAction, setOnlineAppointmentAction, sessionsForDateAction, workingDaysAction, recordPaymentAction, openDocumentAction,
 } from "@/app/actions/staff";
 import { CALL_STATUS } from "@/lib/status";
 import { L, cn } from "@/lib/l";
@@ -95,7 +95,7 @@ export function CallRow({ bookingId, status, note, phone }: { bookingId: string;
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
         {phone && <a href={`tel:${phone}`} className="btn btn-secondary btn-sm"><Phone size={15} />{L(locale, "اتصال", "Call")}</a>}
-        {phone && <a href={`https://wa.me/2${phone.replace(/^\+?2?/, "")}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MessageCircle size={15} className="text-ok" />WhatsApp</a>}
+        {phone && <a href={`https://wa.me/2${phone.replace(/^\+?2?/, "")}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MessageCircle size={15} className="text-ok" />{L(locale, "واتساب", "WhatsApp")}</a>}
       </div>
       <div className="flex flex-wrap gap-1">
         {Object.entries(CALL_STATUS).map(([k, [ar, en]]) => (
@@ -235,6 +235,14 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
   // a clinic patient moving to an online consultation: where they live decides the place and the price
   const [who, setWho] = useState({ residence: "EG", nationality: "EG" });
   const em = vt === "emergency";
+  // the branch's working days for the coming weeks: marked on the calendar, and the form opens on the nearest one
+  const [workDays, setWorkDays] = useState<Set<string> | null>(null); const [picked, setPicked] = useState(false);
+  useEffect(() => {
+    let live = true; setWorkDays(null);
+    workingDaysAction(branchId).then((r) => { if (!live || !r.ok) return; const days = r.data as string[]; setWorkDays(new Set(days)); if (!picked && days.length && !days.includes(date)) setDate(days[0]); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchId]);
   useEffect(() => { setData(null); setSel(null); sessionsForDateAction(branchId, date, em, bookingId, auto ? who : undefined).then((r) => r.ok && setData(r.data as typeof data)); }, [branchId, date, em, bookingId, auto, who]);
   const cur = data?.sessions.find((x) => x.id === sel);
   const autoVt: PickVt | null = !auto || !cur ? null : cur.freeR ? "regular" : cur.freeU && data?.prices.urgent != null ? "urgent" : null;
@@ -245,7 +253,8 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
     <div className="space-y-3">
       <div className="grid gap-2">
         <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)} aria-label={L(locale, "الفرع", "Branch")}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-        <DatePicker value={date} min={today} onChange={setDate} label={L(locale, "التاريخ", "Date")} />
+        <DatePicker value={date} min={today} onChange={(d) => { setPicked(true); setDate(d); }} label={L(locale, "التاريخ", "Date")} marked={em ? null : workDays} />
+        {!em && workDays && <p className="text-xs text-muted">{L(locale, "الأيام المميزة بنقطة فيها فترات عمل.", "Days marked with a dot have working periods.")}</p>}
         {allowEmergency && (
           <label className="flex items-center gap-2 rounded-xl border border-line bg-white p-3 text-sm">
             <input type="checkbox" checked={em} onChange={(e) => { setSel(null); setVt(e.target.checked ? "emergency" : "regular"); }} />
@@ -260,12 +269,12 @@ export function SlotPicker({ branches, onPick, defaultBranch, allowEmergency, bo
           <label className="block text-sm">{L(locale, "جنسية المريض", "Patient's nationality")}<select className="input mt-1" value={who.nationality} onChange={(e) => setWho({ ...who, nationality: e.target.value })}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
         </div>
       )}
-      {!data ? <p className="text-sm text-muted">…</p> : !data.sessions.length ? <p className="text-sm text-muted">{data.restDay ? L(locale, "أسبوع راحة: لا توجد فترات في هذا اليوم. للعمل فيه أضف «فترة إضافية ليوم واحد» من صفحة المواعيد.", "Rest week: no periods on this day. To work it, add an “Extra period, one day” on the Schedule page.") : L(locale, "لا توجد فترات في هذا اليوم.", "No periods on this day.")}</p> : (
+      {!data ? <p className="text-sm text-muted">…</p> : !data.sessions.length ? <p className="text-sm text-muted">{data.restDay ? L(locale, "أسبوع راحة: لا توجد فترات في هذا اليوم. للعمل فيه أضف «فترة إضافية ليوم واحد» من صفحة «مواعيد العمل».", "Rest week: no periods on this day. To work it, add an “Extra period, one day” on the Schedule page.") : L(locale, "لا توجد فترات في هذا اليوم.", "No periods on this day.")}</p> : (
         <div className="grid gap-2">
           {data.sessions.map((s) => (
             <button key={s.id} type="button" onClick={() => setSel(s.id)} className={cn("flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-start text-sm", sel === s.id ? "border-crimson bg-blush" : "border-line bg-white")}>
               <b>{fmt(s.startTime)} – {fmt(s.endTime)}</b>
-              <span className="flex gap-1"><Occ taken={s.takenR} cap={s.capR} label={L(locale, "عادي", "Reg")} />{s.capU > 0 && <Occ taken={s.takenU} cap={s.capU} label={L(locale, "مستعجل", "Urg")} />}</span>
+              <span className="flex gap-1"><Occ taken={s.takenR} cap={s.capR} label={L(locale, "عادي", "Regular")} />{s.capU > 0 && <Occ taken={s.takenU} cap={s.capU} label={L(locale, "مستعجل", "Urgent")} />}</span>
             </button>
           ))}
         </div>

@@ -23,7 +23,7 @@ export default async function Transfers({ params, searchParams }: { params: Prom
   const receipts = rows.length ? await db.select().from(schema.documents).where(and(inArray(schema.documents.bookingId, rows.map((r) => r.b.id)), eq(schema.documents.docType, "receipt"))) : [];
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">{L(locale, "في انتظار التحويل", "Waiting for transfer")}</h1>
+      <h1 className="text-2xl font-bold">{L(locale, "تحويلات تنتظر التأكيد", "Transfers to confirm")}</h1>
       <form className="flex gap-2"><input name="q" defaultValue={q} className="input" placeholder={L(locale, "ابحث برقم الحجز أو الهاتف", "Search by booking code or phone")} dir="ltr" /><button className="btn btn-secondary">{L(locale, "بحث", "Search")}</button></form>
       {overdue.size > 0 && <p className="rounded-2xl border border-err/30 bg-err-soft p-3 text-sm font-semibold text-err">{L(locale, `${overdue.size} إيصال قيد المراجعة منذ أكثر من ${tr.reviewAlertMin} دقيقة من مواعيد التواصل. راجعها الآن.`, `${overdue.size} receipt(s) under review for more than ${tr.reviewAlertMin} minutes of contact hours. Review them now.`)}</p>}
       {!rows.length && <p className="text-muted">{L(locale, "لا توجد حجوزات تنتظر التحويل.", "No bookings are waiting for a transfer.")}</p>}

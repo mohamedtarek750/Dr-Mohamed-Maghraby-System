@@ -308,3 +308,46 @@ else keeps the list on "My account"). The weekly and monthly cards moved there f
 - **A patient's own words are not e-mailed.** The "feels worse" alert carries the name and the visit date only.
 - `EMAIL_PREVIEW_DIR` (developer machines, log provider only) writes each e-mail's page to a folder to look at.
 
+### Staff e-mail access and the plain-words pass (December 2026)
+
+- **The doctor may let a team member switch an e-mail on.** `users.email_access` lists the kinds an owner allowed
+  that person beyond what the job gives. An allowed kind starts **off** and appears on the person's "My account";
+  the person switches it on. Withdrawing the permission stops the e-mail at once (the stored choice is ignored).
+  Only an owner may allow, never for another owner, never a kind the job already gives, and never `weekly_backup`
+  (`ownerKeeps`: a full copy of the clinic's data). When and in what form a report goes out stays the clinic
+  setting; a person who switches the weekly or monthly report on also turns the clinic-wide switch on, as an owner
+  does. Re-inviting a removed person clears the list.
+- **New alert `patient_added`** (owner only, starts off): a team member added a new patient, by manual booking or
+  from the patients page. Name and who added it, never the phone.
+- **One name per page.** The menu entry, the home tile and the page title now say the same words: "حجوزات الأسبوع"
+  (was "التقويم"), "مواعيد العمل" (was "المواعيد"), "تحويلات تنتظر التأكيد", "الإيرادات", "نصوص الموقع",
+  "الأسعار وإعدادات العيادة", "سجل الرسائل المرسلة", "حسابي".
+- **Words, not codes.** Place counts read "عادي: 1 من 15" (no single-letter forms, and a kind with nothing in it is
+  not shown); payment and outbox statuses are sentences; "WhatsApp" and "CSV" are written the way the team says
+  them.
+- **The new-booking calendar knows the working days** (`workingDays` in `schedule-changes.ts`, 62 days ahead):
+  days with periods carry a dot and the page opens on the nearest one, so reception never lands on a day off.
+- **Phone header keeps three things:** the menu button, the name and a labelled sign-out. Language and dark mode
+  moved to the foot of the menu on phones.
+
+### Day tools for a paper-first desk (December 2026)
+
+- **One money page.** `/dashboard/money` with a tab per permission (`src/lib/money-tabs.ts`): profit
+  (`reports.profit`), revenue (`reports.financial`), expenses and salaries (`expenses.manage`). The menu shows one
+  entry when any tab is open to the person; a single tab is shown without a tab bar. `/dashboard/profit`,
+  `/finance` and `/expenses` redirect to their tab so old links and e-mails keep working.
+- **Return date.** `bookings.return_by` (date) and `return_set_by`, set by whoever holds `visits.mark_seen`, counted
+  from the visit's day, only from a fixed list (1 and 2 weeks, 1, 2, 3 and 6 months). `returnsDue()` lists a patient
+  whose latest attended visit carries a date within the coming week (or past it, as late) and who has nothing
+  booked ahead; the next visit simply drops them from the list.
+- **Undo** after "done" or "absent" is a bar for a few seconds on the clinic-day screen; it calls the same actions
+  with the opposite value, so the activity log shows both.
+- **Day sheet** (`/dashboard/day-sheet`, outside the menu layout so it prints clean): phone numbers only with
+  `patients.view_contact`, amounts only with `payments.view`.
+- **Search from any page.** `quickSearchAction` returns patients (with `patients.view`) and bookings by code (with
+  `bookings.view`). Matching by mobile is turned off for anyone without `patients.view_contact`, here and on the
+  patients page, so a number cannot be used to find a person one may not see the number of.
+- **Home figures for owners only.** This month so far against the same number of days of the month before, the last
+  seven days against the seven before, and `settings.monthTarget` (owner only). A change is an arrow plus words;
+  three times or more is written as "N times" rather than a large percentage.
+

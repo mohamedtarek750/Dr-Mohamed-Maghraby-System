@@ -40,6 +40,22 @@ export async function followUpLists() {
     lapsed: noUpcoming.filter((r) => String(r.last_visit) < cutoff).sort((a, b) => String(a.last_visit).localeCompare(String(b.last_visit))),
   };
 }
+/**
+ * Patients whose return date (set by the doctor at their last visit) has come or comes within `ahead` days, and who
+ * have no booking ahead of them. A patient who came again after that visit is no longer listed.
+ */
+export async function returnsDue(ahead = 7, today = cairoDate()) {
+  const rows = (await db.execute(sql`
+    select distinct on (p.id) p.id, p.full_name as name, p.phone, b.return_by::text as return_by, s.date::text as visit_date
+    from bookings b join sessions s on s.id = b.session_id join patient_profiles p on p.id = b.patient_id
+    where b.status = 'confirmed' and b.no_show_at is null and s.starts_at <= now() and p.anonymized = false
+    order by p.id, s.starts_at desc`)) as unknown as { id: string; name: string; phone: string; return_by: string | null; visit_date: string }[];
+  const upcoming = new Set((await visitedPatients()).filter((r) => r.has_upcoming).map((r) => r.id));
+  const limit = addDays(today, ahead);
+  return rows.filter((r) => r.return_by && r.return_by <= limit && !upcoming.has(r.id))
+    .map((r) => ({ id: r.id, name: r.name, phone: r.phone, returnBy: r.return_by!, visitDate: r.visit_date, late: r.return_by! < today }))
+    .sort((a, b) => a.returnBy.localeCompare(b.returnBy));
+}
 /** For the weekly e-mail due on `due`: who crossed `months` without a visit in the seven days before it, and how many are past it in all. */
 export async function newlyLapsed(due: string, months: number) {
   const noUpcoming = (await visitedPatients()).filter((r) => !r.has_upcoming);

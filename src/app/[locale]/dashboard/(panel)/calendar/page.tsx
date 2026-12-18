@@ -39,7 +39,7 @@ export default async function Calendar({ params, searchParams }: { params: Promi
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">{L(locale, "التقويم", "Calendar")}</h1>
+        <h1 className="text-2xl font-bold">{L(locale, "حجوزات الأسبوع", "This week's bookings")}</h1>
         <span className="text-sm text-muted">{L(locale, "كل الفروع", "All branches")}</span>
       </div>
       <div className="flex items-center justify-between">
@@ -60,9 +60,9 @@ export default async function Calendar({ params, searchParams }: { params: Promi
                     <p className="font-bold text-crimson">{locale === "en" ? branch?.nameEn : branch?.nameAr}</p>
                     <p className="font-semibold">{branch?.isOnline ? L(locale, "أونلاين — مواعيد مرنة", "Online — flexible") : `${fmtTime12(s.startTime, locale)} – ${fmtTime12(s.endTime, locale)}`}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      {occParts(s, { isOnline: !!branch?.isOnline, releaseHours: c.policy.urgentReleaseHours }).map((x) => <Occ key={x.key} taken={occ ? x.taken : null} cap={x.cap} label={L(locale, ...occLabel(x.key, true) as [string, string])} />)}
+                      {occParts(s, { isOnline: !!branch?.isOnline, releaseHours: c.policy.urgentReleaseHours }).map((x) => <Occ key={x.key} taken={occ ? x.taken : null} cap={x.cap} label={L(locale, ...occLabel(x.key) as [string, string])} />)}
                     </div>
-                    {seenBy.get(s.id) && <p className="mt-1 text-ok">{L(locale, `تم ${seenBy.get(s.id)!.seen} من ${seenBy.get(s.id)!.booked}`, `${seenBy.get(s.id)!.seen} of ${seenBy.get(s.id)!.booked} completed`)}</p>}
+                    {seenBy.get(s.id) && <p className="mt-1 text-ok">{L(locale, `تم الكشف على ${seenBy.get(s.id)!.seen} من ${seenBy.get(s.id)!.booked}`, `${seenBy.get(s.id)!.seen} of ${seenBy.get(s.id)!.booked} completed`)}</p>}
                     <p className="mt-1 font-semibold text-crimson">{L(locale, "عرض المرضى ‹", "View patients ›")}</p>
                   </Link>
                 ); })}

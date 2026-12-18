@@ -24,7 +24,7 @@ export default async function Clinic({ params }: { params: Promise<{ locale: str
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-bold">{L(locale, "إعدادات العيادة", "Clinic settings")}</h1>
+        <h1 className="text-2xl font-bold">{L(locale, "الأسعار وإعدادات العيادة", "Prices & clinic settings")}</h1>
         <p className="text-sm text-muted">{L(locale, "كل تغيير يظهر للمرضى على الموقع فورًا.", "Every change shows on the website immediately.")}</p>
       </div>
       <ClinicSettings

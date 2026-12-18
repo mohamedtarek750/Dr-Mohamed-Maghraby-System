@@ -207,3 +207,57 @@ export function EmailCenter({ choices, daily, weekly, monthly, alerts }: { choic
     </div>
   );
 }
+
+type StaffRow = { id: string; name: string; email: string; role: string; kinds: { key: string; allowed: boolean; on: boolean }[] };
+/** The doctor chooses, person by person, which of these e-mails each team member may switch on for themself. */
+export function StaffEmailAccess({ staff, kinds }: { staff: StaffRow[]; kinds: { key: string; group: string; label: string }[] }) {
+  const locale = useLocale();
+  const { save, pending, view } = useSave();
+  const [allowed, setAllowed] = useState<Record<string, boolean>>(Object.fromEntries(staff.flatMap((p) => p.kinds.map((k) => [`${p.id}:${k.key}`, k.allowed]))));
+  const flip = (userId: string, key: string, x: boolean) => { setAllowed((a) => ({ ...a, [`${userId}:${key}`]: x })); save(() => S.setEmailAccessAction(userId, key, x), undefined, L(locale, "تم الحفظ", "Saved")); };
+  return (
+    <section className="card space-y-3 p-4 sm:p-5">
+      <div>
+        <h2 className="text-lg font-bold">{L(locale, "رسائل يمكن للفريق تشغيلها", "E-mails the team may switch on")}</h2>
+        <p className="text-sm text-muted">{L(locale, "اختر لكل شخص الرسائل التي تسمح له باستقبالها. ما تسمح به يظهر له في صفحة «حسابي» مقفولًا، وهو يشغّله إن أراد. مواعيد التقارير وحدود التنبيهات تبقى كما اخترتها أنت في الأعلى.", "Choose for each person the e-mails you allow them to receive. What you allow appears on their My account page switched off, and they switch it on if they wish. Report times and alert limits stay as you set them above.")}</p>
+      </div>
+      {view}
+      {staff.length === 0 && <p className="text-sm text-muted">{L(locale, "لا يوجد أحد غيرك في الفريق الآن.", "There is nobody else on the team right now.")}</p>}
+      {staff.map((p) => {
+        const count = p.kinds.filter((k) => allowed[`${p.id}:${k.key}`]).length;
+        const using = p.kinds.filter((k) => allowed[`${p.id}:${k.key}`] && k.on).length;
+        return (
+          <details key={p.id} className="group rounded-2xl bg-paper p-3">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+              <span>
+                <span className="block font-semibold">{p.name} <span className="text-sm font-normal text-muted">· {p.role}</span></span>
+                <span className="block text-xs text-muted">{count === 0
+                  ? L(locale, "لم تسمح له بأي رسالة إضافية", "No extra e-mails allowed")
+                  : L(locale, `مسموح له بـ ${count} · شغّل منها ${using}`, `${count} allowed · ${using} switched on`)}</span>
+              </span>
+              <span className="text-sm font-semibold text-crimson"><span className="group-open:hidden">{L(locale, "اختيار الرسائل", "Choose e-mails")}</span><span className="hidden group-open:inline">{L(locale, "إغلاق", "Close")}</span></span>
+            </summary>
+            <div className="mt-3 space-y-3">
+              {GROUPS.map(([group, ar, en]) => {
+                const mine = p.kinds.filter((k) => kinds.find((x) => x.key === k.key)?.group === group);
+                if (!mine.length) return null;
+                return (
+                  <fieldset key={group}>
+                    <legend className="text-sm font-bold">{L(locale, ar, en)}</legend>
+                    <div className="mt-1 grid gap-x-4 sm:grid-cols-2">
+                      {mine.map((k) => (
+                        <Check key={k.key} checked={!!allowed[`${p.id}:${k.key}`]} disabled={pending} onChange={(x) => flip(p.id, k.key, x)}
+                          title={kinds.find((x) => x.key === k.key)?.label ?? k.key} hint={allowed[`${p.id}:${k.key}`] && k.on ? L(locale, "شغّلها", "Switched on") : undefined} />
+                      ))}
+                    </div>
+                  </fieldset>
+                );
+              })}
+            </div>
+          </details>
+        );
+      })}
+      <p className="text-xs text-muted">{L(locale, "تنبيه: التقارير الدورية وتنبيه الدخل تحمل أرقام الدخل والربح، فاسمح بها لمن تريد أن يراها فقط. «النسخة الاحتياطية الأسبوعية» تبقى لك وحدك لأنها نسخة كاملة من بيانات العيادة. الرسائل التي تخص عمل الشخص اليومي تصله من الأصل ولا تظهر هنا.", "Note: the regular reports and the income alert carry income and profit figures, so allow them only to those who should see them. The weekly backup stays yours alone, as it is a full copy of the clinic's data. E-mails that belong to a person's daily work reach them anyway and are not listed here.")}</p>
+    </section>
+  );
+}

@@ -13,5 +13,5 @@ export function occParts(s: { startsAt: Date | string; capacityRegular: number; 
   const regularCap = s.capacityRegular + Math.max(0, s.capacityUrgent - tu);
   return [{ key: "regular", taken: tr, cap: regularCap }, { key: "urgent", taken: tu, cap: tu }];
 }
-export const occLabel = (k: OccPart["key"], short = false) =>
-  k === "places" ? (short ? ["أ", "P"] : ["أماكن", "Places"]) : k === "urgent" ? (short ? ["م", "U"] : ["مستعجل", "Urgent"]) : (short ? ["ع", "R"] : ["عادي", "Regular"]);
+export const occLabel = (k: OccPart["key"]) =>
+  k === "places" ? ["أماكن", "Places"] : k === "urgent" ? ["مستعجل", "Urgent"] : ["عادي", "Regular"];

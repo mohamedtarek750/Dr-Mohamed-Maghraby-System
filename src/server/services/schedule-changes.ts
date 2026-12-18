@@ -5,7 +5,7 @@ import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
 import { addDays, cairoDate, cairoToUtc, fmtDate, fmtTime12 } from "../lib/time";
 import { isDate, isRestDay, isRestWeek, isSaturday, nextRestWeeks, weekStart, withNewCycle, type CycleSpec, type RestCycle } from "../lib/rest-cycle";
-import { affectedBookings, ensureSessions, forgetSessionsMemo, hasNewBookings, lockSessions, restOpeners, takenSeats } from "./schedule";
+import { affectedBookings, ensureSessions, forgetSessionsMemo, hasNewBookings, lockSessions, restOpeners, sessionsWithCounts, takenSeats } from "./schedule";
 import { getSetting, setSetting } from "./settings";
 import { notifyBooking } from "./notify";
 import type { NoticeSlot } from "../db/schema";
@@ -178,6 +178,16 @@ export async function restLabels(from: string, to: string) {
     else if (isRestDay(c, d)) out[d] = "rest_week";
   }
   return out;
+}
+
+/** The days, from today on, on which a branch has a period that can still take bookings (rest weeks and closed days left out). */
+export async function workingDays(branchId: string, ahead = 62, now = new Date()) {
+  const from = cairoDate(now), to = addDays(from, ahead);
+  await ensureSessions(from, to, [branchId]);
+  const all = (await sessionsWithCounts({ from, to, branchId })).filter((x) => new Date(x.endsAt) > now);
+  const rest = await restLabels(from, to);
+  const openers = await restOpeners(db, all.filter((x) => rest[x.date]).map((x) => x.exceptionId));
+  return [...new Set(all.filter((x) => !rest[x.date] || (!!x.exceptionId && openers.has(x.exceptionId))).map((x) => x.date))].sort();
 }
 
 /* ================================================================== */

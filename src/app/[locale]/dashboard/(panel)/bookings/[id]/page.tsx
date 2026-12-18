@@ -136,8 +136,8 @@ export default async function BookingDetail({ params }: { params: Promise<{ loca
             <ul className="space-y-2 text-sm">
               {d.payments.map(({ p: pay, by }) => (
                 <li key={pay.id} className="flex flex-wrap justify-between gap-2 rounded-lg bg-paper p-2">
-                  <span>{methodName(pay.method, locale)} · {pay.channel === "gateway" ? L(locale, "بوابة", "gateway") : L(locale, "يدوي", "manual")} · {pay.purpose === "difference" ? L(locale, "فرق سعر", "difference") : pay.purpose === "balance" ? L(locale, "باقي المبلغ", "remaining amount") : ""} {by && `· ${by}`}{pay.reference && ` · ${pay.reference}`}</span>
-                  <span><b>{money(pay.amount, locale)}</b> · {pay.status}</span>
+                  <span>{[methodName(pay.method, locale), pay.channel === "gateway" ? L(locale, "دفع إلكتروني", "online payment") : L(locale, "سجّله الفريق", "recorded by the team"), pay.purpose === "difference" ? L(locale, "فرق سعر", "difference") : pay.purpose === "balance" ? L(locale, "باقي المبلغ", "remaining amount") : "", by, pay.reference].filter(Boolean).join(" · ")}</span>
+                  <span><b>{money(pay.amount, locale)}</b> · {pay.status === "succeeded" ? L(locale, "تم الدفع", "Paid") : pay.status === "pending" ? L(locale, "لم يكتمل بعد", "Not completed yet") : L(locale, "فشل الدفع", "Failed")}</span>
                 </li>
               ))}
               {!d.payments.length && <li className="text-muted">—</li>}

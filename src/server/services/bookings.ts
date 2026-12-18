@@ -3,7 +3,7 @@ import { db, schema, type Tx } from "../db";
 import { bookingCode } from "../lib/crypto";
 import { fail, ServiceError } from "../lib/errors";
 import { audit, rateLimit } from "../lib/audit";
-import { expiryWithinHours, cairoTime, cairoDate, cairoToUtc } from "../lib/time";
+import { expiryWithinHours, cairoTime, cairoDate, cairoToUtc, addDays } from "../lib/time";
 
 /** Is `at` inside a daily Cairo-time window like 12:00–23:59? */
 export function insideWindow(at: Date, open: string, close: string) {
@@ -884,6 +884,28 @@ export async function markSeen(actor: { id: string; perms: Set<string> }, bookin
     await tx.update(schema.bookings).set(seen ? { seenAt: new Date(), seenBy: actor.id, noShowAt: null } : { seenAt: null, seenBy: null }).where(eq(schema.bookings.id, b.id));
     await logEvent(tx, b.id, seen ? "seen" : "seen_undone", b.status, b.status, actor.id, {});
     await audit(actor.id, seen ? "booking.completed" : "booking.completed_undone", "booking", b.id, {}, tx);
+  });
+}
+
+/** How long the doctor wants before the next visit: the choices offered on the clinic-day screen, in days. */
+export const RETURN_CHOICES = [7, 14, 30, 60, 90, 180] as const;
+
+/**
+ * The doctor sets when this patient should come back ("in two weeks"), counted from the visit's own day; `null`
+ * clears it. Only on a visit that has taken place or is taking place today.
+ */
+export async function setReturn(actor: { id: string; perms: Set<string> }, bookingId: string, days: number | null) {
+  if (!actor.perms.has("visits.mark_seen")) fail("forbidden", 403);
+  if (days !== null && !(RETURN_CHOICES as readonly number[]).includes(days)) fail("invalid_input");
+  return db.transaction(async (tx) => {
+    const b = await lockBooking(tx, bookingId);
+    if (b.status !== "confirmed") fail("invalid_status");
+    const [s] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, b.sessionId));
+    if (s.date > cairoDate()) fail("not_started_yet");
+    const returnBy = days === null ? null : addDays(s.date, days);
+    await tx.update(schema.bookings).set({ returnBy, returnSetBy: returnBy ? actor.id : null }).where(eq(schema.bookings.id, b.id));
+    await audit(actor.id, returnBy ? "booking.return_set" : "booking.return_cleared", "booking", b.id, { days, returnBy }, tx);
+    return returnBy;
   });
 }
 

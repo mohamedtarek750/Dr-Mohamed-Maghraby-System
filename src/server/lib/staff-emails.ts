@@ -1,11 +1,12 @@
 /**
  * The automatic e-mails the system sends to the clinic team, and who may receive each.
- * Every person switches their own on or off (users.email_prefs); a kind their permissions do not cover is never offered.
+ * Every person switches their own on or off (users.email_prefs); a kind their permissions do not cover is offered
+ * only when the owner allowed it for that person (users.email_access).
  * Sign-in codes, invitations and security notices are not listed: they always arrive.
  */
 export type StaffEmailKind = "morning_digest" | "weekly_digest" | "monthly_report" | "weekly_backup" | "new_booking" | "schedule_move" | "online_no_time" | "phone_calls"
   | "reception_booking" | "period_full" | "day_full" | "schedule_change" | "staff_added" | "income_low" | "lapsed_patients"
-  | "day_end" | "abroad_online" | "waitlist_demand" | "transfer_waiting" | "money_exception" | "sensitive_change" | "period_quiet" | "patient_worse";
+  | "day_end" | "abroad_online" | "waitlist_demand" | "transfer_waiting" | "money_exception" | "sensitive_change" | "period_quiet" | "patient_worse" | "patient_added";
 /** How the doctor's e-mail page groups the kinds. */
 export type StaffEmailGroup = "reports" | "bookings" | "team" | "watch";
 
@@ -14,8 +15,10 @@ export const STAFF_EMAILS: {
   key: StaffEmailKind; group: StaffEmailGroup; ar: string; en: string; hintAr: string; hintEn: string;
   /** an optional alert: nobody receives it until they switch it on */
   startsOff?: boolean;
-  /** reports written for the owner: only owner accounts receive them */
+  /** written for the owner: other staff are offered it only when the owner allows it for them */
   ownerOnly?: boolean;
+  /** never handed to anyone else (a full copy of the clinic's data) */
+  ownerKeeps?: boolean;
   /** day-to-day alerts: staff whose permissions cover the work; an owner may switch them on (off by default) */
   needs?: (has: Has) => boolean;
 }[] = [
@@ -25,7 +28,7 @@ export const STAFF_EMAILS: {
     hintAr: "مرة كل أسبوع في اليوم والساعة اللذين تختارهما: الزيارات والغياب والدخل والمقارنة بالأسبوع السابق وتقييم التحسّن وحجوزات الأسبوع القادم. لا يُرسَل عن أسبوع خالٍ تمامًا.", hintEn: "Once a week on the day and hour you choose: visits, absences, income, the comparison with the week before, progress answers and next week's bookings. Not sent for a week with nothing in it." },
   { key: "monthly_report", group: "reports", ownerOnly: true, ar: "التقرير الشهري", en: "Monthly report",
     hintAr: "أول كل شهر: عدد المرضى والإيرادات والمصاريف وصافي الربح للشهر الماضي، وكم زاد كلٌّ منها أو نقص عن الشهر الذي قبله. أو ضمن الملخص الأسبوعي إن اخترت ذلك.", hintEn: "On the 1st: last month's patients, income, expenses and net profit, and how each moved against the month before. Or inside the weekly summary, if you choose that." },
-  { key: "weekly_backup", group: "reports", ownerOnly: true, ar: "النسخة الاحتياطية الأسبوعية", en: "Weekly backup",
+  { key: "weekly_backup", group: "reports", ownerOnly: true, ownerKeeps: true, ar: "النسخة الاحتياطية الأسبوعية", en: "Weekly backup",
     hintAr: "كل أسبوع: ملف مضغوط محمي بكلمة سر فيه الحجوزات والمرضى والمدفوعات.", hintEn: "Every week: a password-protected file with bookings, patients and payments." },
   { key: "day_end", group: "reports", ownerOnly: true, startsOff: true, ar: "تقرير نهاية اليوم", en: "End-of-day report",
     hintAr: "بعد انتهاء آخر فترة في اليوم: من حضر ومن غاب ومن لم تُسجَّل حالته، والعادي والمستعجل، وما استُلم من مال فعلًا في ذلك اليوم وما أُرجع.", hintEn: "After the day's last period ends: who came, who was absent and who was left unmarked, regular and urgent, and the money actually received and returned that day." },
@@ -53,6 +56,8 @@ export const STAFF_EMAILS: {
     hintAr: "حين يغيّر أحد غيرك موعد فترة أو عدد أماكنها، أو يدمج فترات، أو يضيف فترة أو يوقفها، أو يغلق يومًا: من فعل ذلك، وما كان، وما صار.", hintEn: "When someone other than you changes a period's time or places, merges periods, adds or stops a period, or closes a day: who did it, what it was and what it is now." },
   { key: "staff_added", group: "team", ownerOnly: true, startsOff: true, ar: "إضافة شخص إلى الفريق", en: "Someone added to the team",
     hintAr: "حين يدعو أحد غيرك موظفًا جديدًا إلى لوحة التحكم: اسمه وبريده ووظيفته ومن أضافه.", hintEn: "When someone other than you invites a new staff member: their name, address and job, and who added them." },
+  { key: "patient_added", group: "team", ownerOnly: true, startsOff: true, ar: "إضافة مريض جديد", en: "A new patient added",
+    hintAr: "حين ينشئ أحد غيرك ملف مريض جديد من لوحة التحكم: اسم المريض ومن أضافه. المرضى الذين يسجّلون بأنفسهم من الموقع لا تصل عنهم هذه الرسالة.", hintEn: "When someone other than you creates a new patient record from the dashboard: the patient's name and who added them. Not sent for patients who sign up on the site themselves." },
   { key: "money_exception", group: "team", ownerOnly: true, startsOff: true, ar: "خصم أو مجاملة أو مبلغ مرتجع", en: "A discount, a courtesy visit or money returned",
     hintAr: "فور أن يسجّل أحد غيرك حجزًا بأقل من سعره، أو زيارة مجاملة بلا مقابل، أو يردّ مبلغًا لمريض: من فعل ذلك، ولمن، وكم. الملخص اليومي يذكرها مجتمعة في صباح اليوم التالي.", hintEn: "As soon as someone other than you records a booking below its price, a courtesy visit, or returns money to a patient: who did it, for whom and how much. The daily summary lists them together the next morning." },
   { key: "sensitive_change", group: "team", ownerOnly: true, startsOff: true, ar: "تغييرات حساسة", en: "Sensitive changes",
@@ -67,16 +72,23 @@ export const STAFF_EMAILS: {
     hintAr: "فور أن يجيب مريض قبل زيارة المتابعة بأن حالته أسوأ من الزيارة السابقة: اسمه وموعد زيارته. ما كتبه يبقى في ملفه ولا يُرسَل بالبريد.", hintEn: "As soon as a patient answers before a follow-up visit that they feel worse than at the visit before: their name and the visit date. What they wrote stays in their file and is not e-mailed." },
 ];
 
+/** Kinds the owner may hand to one person: everything their job does not already offer them, except what the owner keeps. */
+export function grantable(has: Has) {
+  return STAFF_EMAILS.filter((k) => !k.ownerKeeps && !(!k.ownerOnly && k.needs?.(has)));
+}
+
 /** The kinds offered to one person and whether each is on (their own choice, else the default). */
-export function emailChoices(prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has, quiet = false) {
+export function emailChoices(prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has, quiet = false, allowed: readonly string[] | null = []) {
   return STAFF_EMAILS.flatMap((k) => {
     // an owner holds every permission but does not do the front-desk work: those alerts start off for them
-    const offered = k.ownerOnly ? isOwner : isOwner || !!k.needs?.(has);
-    if (!offered) return [];
+    const byJob = k.ownerOnly ? isOwner : isOwner || !!k.needs?.(has);
+    const byOwner = !byJob && !k.ownerKeeps && !!allowed?.includes(k.key);
+    if (!byJob && !byOwner) return [];
     // "quiet": someone who is on the team to look after the system, not to do the daily work (the developer)
-    const standard = k.startsOff ? false : k.ownerOnly ? true : !isOwner && !quiet;
-    return [{ ...k, standard, on: prefs?.[k.key] ?? standard }];
+    // a kind the owner allowed is an offer: it stays off until the person switches it on
+    const standard = byOwner || k.startsOff ? false : k.ownerOnly ? true : !isOwner && !quiet;
+    return [{ ...k, standard, allowedByOwner: byOwner, on: prefs?.[k.key] ?? standard }];
   });
 }
-export const wantsEmail = (kind: StaffEmailKind, prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has, quiet = false) =>
-  emailChoices(prefs, isOwner, has, quiet).some((c) => c.key === kind && c.on);
+export const wantsEmail = (kind: StaffEmailKind, prefs: Record<string, boolean> | null | undefined, isOwner: boolean, has: Has, quiet = false, allowed: readonly string[] | null = []) =>
+  emailChoices(prefs, isOwner, has, quiet, allowed).some((c) => c.key === kind && c.on);

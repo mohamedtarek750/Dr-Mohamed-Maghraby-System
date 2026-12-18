@@ -61,7 +61,9 @@ export function Section({ title, children, actions }: { title: string; children:
 }
 
 export function Occ({ taken, cap, label }: { taken: number | null; cap: number; label: string }) {
-  if (taken == null) return null;
+  const of = useLocale() === "en" ? "of" : "من";
+  // nothing to say about a kind with no places and no bookings (unsold urgent places that turned regular)
+  if (taken == null || (cap === 0 && taken === 0)) return null;
   const full = taken >= cap;
-  return <span className={cn("chip", full ? "bg-blush text-crimson" : "bg-paper text-ink-soft")}>{label} {taken}/{cap}</span>;
+  return <span className={cn("chip", full ? "bg-blush text-crimson" : "bg-paper text-ink-soft")}>{label}: {taken} {of} {cap}</span>;
 }

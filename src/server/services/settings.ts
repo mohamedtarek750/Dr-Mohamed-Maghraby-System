@@ -150,6 +150,8 @@ export const DEFAULTS = {
   weeklyDigest: { enabled: true, day: 6, hour: 8, sections: { visits: true, absent: true, money: true, compare: true, progress: true, upcoming: true } } as WeeklyDigest,
   dailyDigest: { hour: 7, wholeDay: true, perPeriod: false, leadHours: 1 } as DailyDigest,
   mailAlerts: { lapsedMonths: 3, incomeFloorWeekly: 0, quietBelow: 3, waitlistAtLeast: 3 } as MailAlerts,
+  /** the doctor's income target for a month, in pounds (0 = none); shown on the doctor's home page only */
+  monthTarget: { amount: 0 },
   /** Question pages the clinic took off the site from the dashboard (by address). The texts live in src/content/questions. */
   questions: { hidden: [] as string[] },
   onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: false, foreignAbroad: false }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "", abroadRegularOpenHours: 48, abroadSoonPriceDays: 7 } as OnlineRules,

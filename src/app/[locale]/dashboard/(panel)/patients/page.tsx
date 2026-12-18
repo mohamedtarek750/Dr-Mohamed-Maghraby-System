@@ -11,7 +11,7 @@ export default async function Patients({ params, searchParams }: { params: Promi
   setRequestLocale(locale);
   const v = await requireStaff(locale, "patients.view");
   const { q } = await searchParams;
-  const rows = await searchPatients(q?.slice(0, 80) ?? "", 50);
+  const rows = await searchPatients(q?.slice(0, 80) ?? "", 50, { byPhone: v.perms.has("patients.view_contact") });
   const matches = v.perms.has("patients.link_account") ? await possibleMatches() : [];
   const contact = v.perms.has("patients.view_contact");
   return (
@@ -46,7 +46,7 @@ export default async function Patients({ params, searchParams }: { params: Promi
         {rows.map((p) => (
           <Link key={p.id} href={`/dashboard/patients/${p.id}`} className="flex items-center justify-between gap-2 p-3 hover:bg-paper">
             <span className="font-semibold text-crimson underline underline-offset-4">{p.fullName} <span className="font-mono text-xs text-muted" dir="ltr">{fileNo(p.fileNo)}</span></span>
-            <span className="text-sm text-muted">{contact && <span dir="ltr">{p.phone}</span>}{p.age != null && ` · ${p.age}`}{!p.accountId && ` · ${L(locale, "بدون حساب", "no account")}`} <span className="btn btn-secondary btn-sm ms-2 border-crimson text-crimson">{L(locale, "فتح الملف", "Open file")}</span></span>
+            <span className="text-sm text-muted">{contact && <span dir="ltr">{p.phone}</span>}{p.age != null && ` · ${L(locale, `${p.age} سنة`, `${p.age} y`)}`} <span className="btn btn-secondary btn-sm ms-2 border-crimson text-crimson">{L(locale, "فتح الملف", "Open file")}</span></span>
           </Link>
         ))}
         {!rows.length && <p className="p-3 text-muted">{L(locale, "لا توجد نتائج.", "No results.")}</p>}

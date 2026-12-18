@@ -134,7 +134,7 @@ export async function mergeProfiles(actor: { id: string; perms: Set<string> }, k
   await audit(actor.id, "patient.merged", "patient", keepId, { dropped: dropId });
 }
 
-export async function searchPatients(q: string, limit = 30) {
+export async function searchPatients(q: string, limit = 30, opts: { byPhone?: boolean } = {}) {
   const term = q.trim();
   const base = db.select().from(schema.patientProfiles);
   if (!term) return base.where(eq(schema.patientProfiles.anonymized, false)).orderBy(desc(schema.patientProfiles.createdAt)).limit(limit);
@@ -143,7 +143,9 @@ export async function searchPatients(q: string, limit = 30) {
   const phone = term.replace(/\s/g, "");
   // a booking code finds the patient it belongs to (the full bookings list is gone: bookings are reached from here)
   const code = sql`exists (select 1 from bookings b where b.patient_id = ${schema.patientProfiles.id} and b.code = ${term.toUpperCase()})`;
-  return base.where(and(eq(schema.patientProfiles.anonymized, false), or(ilike(schema.patientProfiles.fullName, `%${term}%`), ilike(schema.patientProfiles.phone, `%${phone}%`), code))).limit(limit);
+  // someone not allowed to see phone numbers must not be able to find a person by one either
+  const byPhone = opts.byPhone !== false && /\d{3}/.test(phone) ? ilike(schema.patientProfiles.phone, `%${phone}%`) : undefined;
+  return base.where(and(eq(schema.patientProfiles.anonymized, false), or(ilike(schema.patientProfiles.fullName, `%${term}%`), byPhone, code))).limit(limit);
 }
 
 /** Patient-requested deletion: delete personal and medical data, keep anonymised financial records. */

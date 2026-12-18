@@ -273,12 +273,12 @@ export async function sendQuietPeriods(now: Date = new Date()) {
   if (!quiet.length) return 0;
   const line = (r: (typeof rows)[number]) => `${fmtDate(r.date, "ar")} — ${r.name_ar}، ${t12(r.start_time)} – ${t12(r.end_time)}`;
   const subject = quiet.length === 1 ? `فترة شبه فارغة: ${quiet[0].booked} مريض — ${fmtDate(quiet[0].date, "ar")}` : `فترات شبه فارغة: ${quiet.length}`;
-  const text = `فترات قريبة فيها أقل من ${below} مرضى مؤكدين:\n\n${quiet.map((r) => `• ${line(r)}: ${r.booked} من ${r.places}`).join("\n")}\n\nيمكنك دمجها مع فترة أخرى أو تغيير موعدها من صفحة المواعيد: ${env.appUrl()}/dashboard/schedule`;
+  const text = `فترات قريبة فيها أقل من ${below} مرضى مؤكدين:\n\n${quiet.map((r) => `• ${line(r)}: ${r.booked} من ${r.places}`).join("\n")}\n\nيمكنك دمجها مع فترة أخرى أو تغيير موعدها من صفحة «مواعيد العمل»: ${env.appUrl()}/dashboard/schedule`;
   const html = reportHtml(subject, [
     R.title("فترات قريبة شبه فارغة", `أقل من ${below} مرضى مؤكدين قبل الموعد بيوم`),
     R.table(["اليوم", "المكان والفترة", "المؤكدون"], quiet.map((r) => [fmtDate(r.date, "ar"), `${r.name_ar}، ${t12(r.start_time)} – ${t12(r.end_time)}`, `${r.booked} من ${r.places}`])),
     R.note("يمكنك دمج الفترة مع فترة أخرى في اليوم نفسه أو تغيير موعدها، وسيُبلَّغ المرضى تلقائيًا."),
-    R.button("صفحة المواعيد", `${env.appUrl()}/dashboard/schedule`),
+    R.button("صفحة «مواعيد العمل»", `${env.appUrl()}/dashboard/schedule`),
   ]);
   for (const e of to) await sendEmail({ to: e, subject, text, html });
   return to.length;
@@ -489,7 +489,7 @@ export async function sendMonthlyReport(today: string) {
     `صافي الربح: ${egp(profit)}`,
     ...(compared ? ["", `مقارنة ب${beforeName}`, `• الحالات: ${chVisits!.text}`, `• الإيرادات: ${chRevenue!.text}`, `• صافي الربح: ${chProfit!.text}`] : []),
     "",
-    `التفاصيل في لوحة التحكم: ${env.appUrl()}/dashboard/profit`,
+    `التفاصيل في لوحة التحكم: ${env.appUrl()}/dashboard/money?tab=profit`,
   ];
   const subject = `التقرير الشهري — ${monthName}`;
   const html = reportHtml(subject, [
@@ -509,7 +509,7 @@ export async function sendMonthlyReport(today: string) {
     R.section("الدخل والمصروفات"),
     R.pairs([["الإيرادات", egp(revenue)], ["المبالغ المرتجعة", egp(p?.refunds ?? 0)], ["المرتبات", egp(p?.salaries ?? 0)], ["الإيجار والأقساط", egp(p?.fixed ?? 0)], ["مصاريف أخرى", egp(p?.other ?? 0)], ["صافي الربح", egp(profit)]]),
     !compared && R.note("لا توجد مقارنة في هذا التقرير لأنه لا توجد أرقام للشهر السابق."),
-    R.button("صفحة الأرباح", `${env.appUrl()}/dashboard/profit`),
+    R.button("صفحة الأرباح", `${env.appUrl()}/dashboard/money?tab=profit`),
   ]);
   for (const e of to) await sendEmail({ to: e, subject, text: lines.join("\n"), html });
   await db.insert(schema.settings).values({ key: markKey, value: { at: new Date().toISOString(), to: to.length } }).onConflictDoNothing();
@@ -698,12 +698,12 @@ export async function sendWeeklyAlerts(now: Date = new Date()) {
     const net = st.paid - st.back, floor = cfg.mailAlerts.incomeFloorWeekly;
     if (net < floor) {
       const subject = `تنبيه: دخل الأسبوع ${egp(net)} — أقل من الحد`;
-      const text = `دخل الأسبوع أقل من الحد الذي حددته\n\nالمدة: ${range}\nصافي الدخل: ${egp(net)}\nالحد: ${egp(floor)}\nالفرق: ${egp(floor - net)}\nالمدفوعات المستلمة: ${egp(st.paid)}\nالمبالغ المرتجعة: ${egp(st.back)}\nالزيارات: ${st.attended}\n\nصفحة الإيرادات: ${env.appUrl()}/dashboard/finance`;
+      const text = `دخل الأسبوع أقل من الحد الذي حددته\n\nالمدة: ${range}\nصافي الدخل: ${egp(net)}\nالحد: ${egp(floor)}\nالفرق: ${egp(floor - net)}\nالمدفوعات المستلمة: ${egp(st.paid)}\nالمبالغ المرتجعة: ${egp(st.back)}\nالزيارات: ${st.attended}\n\nصفحة الإيرادات: ${env.appUrl()}/dashboard/money?tab=revenue`;
       const html = reportHtml(subject, [
         R.title("دخل الأسبوع أقل من الحد", range),
         R.tiles([{ label: "صافي دخل الأسبوع", value: net.toLocaleString("en-US"), unit: "جنيه", change: { dir: "down", text: `أقل من الحد بـ ${egp(floor - net)}`, good: false } }, { label: "الحد الذي حددته", value: floor.toLocaleString("en-US"), unit: "جنيه" }]),
         R.pairs([["المدفوعات المستلمة", egp(st.paid)], ["المبالغ المرتجعة", egp(st.back)], ["الزيارات", String(st.attended)]]),
-        R.button("صفحة الإيرادات", `${env.appUrl()}/dashboard/finance`),
+        R.button("صفحة الإيرادات", `${env.appUrl()}/dashboard/money?tab=revenue`),
       ]);
       for (const e of incomeTo) await sendEmail({ to: e, subject, text, html });
       sent += incomeTo.length;
