@@ -9,7 +9,10 @@ import { csvCell } from "@/lib/csv";
 
 const t12 = (t: string) => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "ص" : "م"}`; };
 
-/** Morning email to the doctor (owner accounts): today's periods, how many are booked, first visits vs follow-ups. */
+/**
+ * Morning email to the doctor (owner accounts): today's periods, how many are booked, first visits vs follow-ups.
+ * Not sent on a day off (no periods and no patients) unless something was recorded the day before.
+ */
 export async function sendMorningDigest(date: string) {
   const owners = (await staffRecipients("morning_digest")).map((email) => ({ email }));
   if (!owners.length) return 0;
@@ -68,8 +71,11 @@ export async function sendMorningDigest(date: string) {
   const retText = rets.length
     ? `\n\nمبالغ أُرجعت للمرضى أمس: ${rets.length} — الإجمالي ${rets.reduce((n, r) => n + Number(r.amount), 0)} جنيه\n${rets.map((r) => `• ${r.code} — ${r.full_name}: ${r.amount} جنيه${r.method ? ` (${r.method})` : ""}${r.by_name ? ` — ${r.by_name}` : ""}`).join("\n")}`
     : "";
+  // a day with no periods, no patients and nothing recorded yesterday (the weekly days off, a rest week): no e-mail
+  const dayOff = !rows.length && !total;
+  if (dayOff && !disc.length && !comps.length && !rets.length) return 0;
   const text = `صباح الخير يا دكتور،\n\nملخص يوم ${fmtDate(date, "ar")}:\nإجمالي المرضى المؤكدين: ${total}\n\n${lines.join("\n")}${namesText}${discText}${compText}${retText}\n\nالتفاصيل: ${env.appUrl()}/dashboard`;
-  for (const o of owners) await sendEmail({ to: o.email, subject: `ملخص اليوم: ${total} مريض`, text });
+  for (const o of owners) await sendEmail({ to: o.email, subject: dayOff ? "لا فترات عمل اليوم — ما سُجّل أمس" : `ملخص اليوم: ${total} مريض`, text });
   return owners.length;
 }
 
@@ -142,7 +148,7 @@ export async function alertUnscheduledOnline(tomorrow: string) {
   let n = 0;
   for (const email of await staffRecipients("online_no_time")) {
     await sendEmail({ to: email, subject: `تنبيه: ${rows.length} استشارة أونلاين غدًا بدون ساعة محددة`,
-      text: `هذه الاستشارات موعدها غدًا ولم تُحدَّد ساعتها بعد:\n${rows.map((r) => `• ${r.full_name} (${r.code})`).join("\n")}\n\nحدّدي الساعة من: ${env.appUrl()}/dashboard` });
+      text: `هذه الاستشارات موعدها غدًا ولم تُحدَّد ساعتها بعد:\n${rows.map((r) => `• ${r.full_name} (${r.code})`).join("\n")}\n\nلتحديد الساعة: ${env.appUrl()}/dashboard` });
     n++;
   }
   return n;
@@ -166,25 +172,32 @@ export async function alertPhoneCalls(today: string) {
 }
 
 /**
- * Monthly report to the doctor (owner accounts, looked up when it is sent), on the 1st for the month before:
+ * Monthly report to the doctor (owner accounts, looked up when it is sent), on the 1st for the month before
+ * (or on one of the four days after it, when the job did not run on the 1st, so a missed morning does not lose the month):
  * visits that took place, online visits, patients who are not Egyptian and their nationalities, income and profit.
  * Sent once per month even if the daily job runs again; can be turned off by the doctor.
  */
 export async function sendMonthlyReport(today: string) {
-  if (!today.endsWith("-01")) return 0;
+  if (Number(today.slice(8, 10)) > 5) return 0;
   const { getSettings } = await import("./settings");
   const cfg = await getSettings(["monthlyReport", "weeklyDigest"]);
   if (!cfg.monthlyReport.enabled) return 0;
   // chosen to arrive inside the weekly summary instead (only while that summary is on; otherwise the 1st stays)
-  if (cfg.monthlyReport.mode === "with_weekly" && cfg.weeklyDigest.enabled) return 0;
+  const insideWeekly = cfg.monthlyReport.mode === "with_weekly" && cfg.weeklyDigest.enabled;
   const [y, mo] = today.split("-").map(Number);
   const month = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`;
   const markKey = `monthly_report_${month}`;
   const [done] = await db.select().from(schema.settings).where(eq(schema.settings.key, markKey));
   if (done) return 0;
-  const to = await staffRecipients("monthly_report");
+  let to = await staffRecipients("monthly_report");
+  if (insideWeekly) {
+    // someone who switched the weekly summary off for themselves would get no report at all: theirs stays on the 1st
+    const weekly = new Set(await staffRecipients("weekly_digest"));
+    to = to.filter((e) => !weekly.has(e));
+  }
   if (!to.length) return 0;
-  const from = `${month}-01`, until = today;
+  const from = `${month}-01`, until = `${today.slice(0, 7)}-01`;
+  const monthName = new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(`${month}-15T12:00:00Z`));
   const visits = (await db.execute(sql`
     select b.visit_type, br.is_online, ${FOLLOW_UP_SQL("b")} as follow, br.name_ar as branch, b.patient_id, b.nationality
     from bookings b join sessions s on s.id = b.session_id join branches br on br.id = s.branch_id
@@ -202,7 +215,7 @@ export async function sendMonthlyReport(today: string) {
   const egp = (n: number) => `${n.toLocaleString("en-US")} جنيه`;
   const n = (k: string) => visits.filter((v) => v.visit_type === k).length;
   const lines = [
-    `تقرير شهر ${month}`,
+    `تقرير شهر ${monthName}`,
     "",
     `الحالات التي تم الكشف عليها: ${visits.length}`,
     `• كشف أول: ${visits.filter((v) => !v.follow).length} — متابعة: ${visits.filter((v) => v.follow).length}`,
@@ -222,7 +235,7 @@ export async function sendMonthlyReport(today: string) {
     "",
     `التفاصيل في لوحة التحكم: ${env.appUrl()}/dashboard/profit`,
   ];
-  for (const e of to) await sendEmail({ to: e, subject: `التقرير الشهري — ${month}`, text: lines.join("\n") });
+  for (const e of to) await sendEmail({ to: e, subject: `التقرير الشهري — ${monthName}`, text: lines.join("\n") });
   await db.insert(schema.settings).values({ key: markKey, value: { at: new Date().toISOString(), to: to.length } }).onConflictDoNothing();
   return to.length;
 }
@@ -296,13 +309,17 @@ export async function weeklyDigestText(due: string, on: Sections, fourWeeks: boo
       group by s.date, br.name_ar order by s.date, br.name_ar`)) as unknown as { date: string; name_ar: string; n: number }[];
     lines.push("الأسبوع القادم", `• حجوزات مؤكدة حتى الآن: ${next.reduce((n, r) => n + Number(r.n), 0)}`, ...next.map((r) => `• ${fmtDate(r.date, "ar")} — ${r.name_ar}: ${r.n}`), "");
   }
+  // a closed clinic (a holiday): nothing happened in the week and nothing is booked for the next one
+  const [ahead] = (await db.execute(sql`select count(*)::int as n from bookings b join sessions s on s.id = b.session_id
+    where b.status = 'confirmed' and s.status <> 'cancelled' and s.date >= ${due} and s.date < ${addDays(due, 7)}`)) as unknown as { n: number }[];
+  const nothing = !week.attended && !week.missed && !week.paid && !week.back && !week.courtesy && !week.answered && !Number(ahead?.n ?? 0);
   if (fourWeeks) {
     const f4 = addDays(due, -28);
     lines.push("────────", `آخر أربعة أسابيع: من ${fmtDate(f4, "ar")} إلى ${fmtDate(addDays(due, -1), "ar")}`, "", ...statLines(await periodStats(f4, due), on));
     if (on.money) lines.push("صافي الربح بعد المرتبات والمصاريف يُحسب بالشهر الميلادي، وتجده في صفحة «الأرباح».", "");
   }
   lines.push(`لتغيير محتوى هذا الملخص أو موعده أو إيقافه: ${env.appUrl()}/dashboard/clinic`);
-  return { text: lines.join("\n"), attended: week.attended };
+  return { text: lines.join("\n"), attended: week.attended, nothing };
 }
 
 /**
@@ -310,6 +327,8 @@ export async function weeklyDigestText(due: string, on: Sections, fourWeeks: boo
  * Called every hour and again by the daily job: it sends once per week — the first call at or after the chosen moment
  * claims that week — and never more than a day and a half late. With the monthly report set to "with the weekly
  * summary", each summary also carries the last four weeks for those who keep the monthly report on.
+ * Two summaries never go out within three and a half days of each other (changing the chosen day must not send a
+ * second one for the same week), and a week with nothing at all in it and nothing booked ahead sends nothing.
  */
 export async function sendWeeklyDigest(now: Date = new Date()) {
   const { getSettings, DEFAULTS } = await import("./settings");
@@ -320,12 +339,16 @@ export async function sendWeeklyDigest(now: Date = new Date()) {
   if (now.getTime() - due.at.getTime() > 36 * 3600_000) return 0;
   const to = await staffRecipients("weekly_digest");
   if (!to.length) return 0;
+  const sentBefore = await db.select({ value: schema.settings.value }).from(schema.settings).where(sql`${schema.settings.key} like 'weekly\\_digest\\_%' and ${schema.settings.key} <> ${`weekly_digest_${due.date}`}`);
+  if (sentBefore.some((m) => { const at = Date.parse(String((m.value as { at?: string })?.at ?? "")); return at <= now.getTime() && now.getTime() - at < 84 * 3600_000; })) return 0;
   const [claimed] = await db.insert(schema.settings).values({ key: `weekly_digest_${due.date}`, value: { at: now.toISOString(), to: to.length } }).onConflictDoNothing().returning();
   if (!claimed) return 0; // this week's summary already went out
   const on = { ...DEFAULTS.weeklyDigest.sections, ...w.sections };
   const monthlyToo = cfg.monthlyReport.enabled && cfg.monthlyReport.mode === "with_weekly" ? new Set(await staffRecipients("monthly_report")) : new Set<string>();
   const plain = await weeklyDigestText(due.date, on, false);
   const full = monthlyToo.size ? await weeklyDigestText(due.date, on, true) : plain;
-  for (const e of to) await sendEmail({ to: e, subject: `الملخص الأسبوعي: ${plain.attended} زيارة`, text: (monthlyToo.has(e) ? full : plain).text });
-  return to.length;
+  // an empty week goes only to those who also read the last four weeks in it
+  const readers = plain.nothing ? to.filter((e) => monthlyToo.has(e)) : to;
+  for (const e of readers) await sendEmail({ to: e, subject: `الملخص الأسبوعي: ${plain.attended} زيارة`, text: (monthlyToo.has(e) ? full : plain).text });
+  return readers.length;
 }

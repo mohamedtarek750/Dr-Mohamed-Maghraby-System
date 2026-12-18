@@ -134,7 +134,7 @@ export async function processGatewayResult(r: GatewayResult, from?: "mock" | "pa
   });
   if (outcome === "confirmed") { await notifyBooking(pay.bookingId, "confirmed"); if (pay.purpose === "booking") await notifyStaff(pay.bookingId, "paid"); }
   // the rest of a confirmed booking's price arrived: the booking stays as it is, the team hears about the money
-  if (outcome === "already_confirmed" && pay.purpose === "balance") await notifyStaff(pay.bookingId, "paid").catch(() => {});
+  if (outcome === "already_confirmed" && pay.purpose === "balance") await notifyStaff(pay.bookingId, "balance_paid").catch(() => {});
   if (outcome === "moved") await notifyBooking(pay.bookingId, "rescheduled");
   if (outcome === "needs_resolution") await autoRefundNoSeat(pay.bookingId, pay.id);
   if (outcome === "already_confirmed" || outcome === "paid_after_cancel") {

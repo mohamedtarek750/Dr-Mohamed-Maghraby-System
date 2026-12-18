@@ -266,3 +266,14 @@ in the EU jurisdiction). The database keeps only the metadata and the object key
 the bucket is never public. Files are still read on the server after the permission check and served from
 `/api/files/[id]` with a five-minute signed token, so no bucket address ever reaches a browser. Files saved before
 are not moved (they were test data): they stay in Postgres and still open. The database stays on Neon. The privacy text's defaults now say where files are kept; the live page is edited from the dashboard.
+
+### Reports stay silent when there is nothing to say (December 2026)
+
+The doctor received the morning summary on the weekly days off, with "no periods today" and zero patients. Rules now:
+the morning summary is skipped on a day with no open period and no confirmed patient unless a discount, a courtesy
+visit or a refund was recorded the day before (then the subject says so). A working day with no patients still gets
+it. The weekly summary is skipped for a week with nothing in it and nothing booked ahead, and two summaries never go
+out within three and a half days (changing the chosen weekday used to allow a second one). The monthly report is sent
+on the 1st or, if the daily job did not run then, on one of the four days after; under "with the weekly summary" it
+still goes on the 1st to anyone who switched the weekly summary off for themselves. The alert for the rest of a
+confirmed booking's price no longer says "new paid booking".

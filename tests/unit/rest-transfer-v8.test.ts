@@ -90,6 +90,8 @@ describe("rest-week dates (pure date arithmetic)", () => {
 describe("rest weeks close everything; patients only ever see «unavailable»", () => {
   beforeEach(resetDb);
   const restSat = () => addDays(weekStart(cairoDate()), 7); // next week is a rest week
+  /** A working period in the week after the rest week (a fixed number of hours ahead lands inside the rest week on some weekdays). */
+  const afterRestWeek = () => makeSession("mohandessin", (cairoToUtc(addDays(restSat(), 8), "13:00").getTime() - Date.now()) / 3600_000);
 
   it("a rest day and a fully booked day look exactly the same to patients, in the UI and in the public API", async () => {
     const owner = await staffActor("owner");
@@ -144,7 +146,7 @@ describe("rest weeks close everything; patients only ever see «unavailable»", 
     await expect(createManualBooking(yara, { sessionId: s.id, visitType: "regular", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("rest_week");
     await expect(createManualBooking(owner, { sessionId: s.id, visitType: "regular", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed" })).rejects.toThrow("rest_week");
     // a confirmed booking elsewhere cannot be moved into the rest week, by staff or by the patient's free change
-    const work = await makeSession("mohandessin", 30);
+    const work = await afterRestWeek();
     const b = await createManualBooking(owner, { sessionId: work.id, visitType: "regular", patientId: p.patient.id, payment: { method: "cash" }, saveAs: "confirmed", allowSameDay: true });
     await db.update(schema.bookings).set({ accountId: p.user.id, freeChangeUntil: work.startsAt }).where(eq(schema.bookings.id, b.id));
     await expect(rescheduleBooking(actorOf(owner), b.id, { sessionId: s.id, visitType: "regular" })).rejects.toThrow("rest_week");
@@ -174,7 +176,7 @@ describe("rest weeks close everything; patients only ever see «unavailable»", 
     const err = await saveRestCycle(owner, spec).catch((e) => e);
     expect(err.code).toBe("affected_bookings");
     expect((await getSetting("restCycle")).enabled).toBe(false);
-    const next = await makeSession("mohandessin", 30);
+    const next = await afterRestWeek();
     await rescheduleBooking(actorOf(owner), b.id, { sessionId: next.id, visitType: "regular", scheduleChange: true });
     await saveRestCycle(owner, spec);
     expect((await getSetting("restCycle")).enabled).toBe(true);

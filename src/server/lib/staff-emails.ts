@@ -14,15 +14,15 @@ export const STAFF_EMAILS: {
   needs?: (has: Has) => boolean;
 }[] = [
   { key: "morning_digest", ownerOnly: true, ar: "ملخص الصباح", en: "Morning summary",
-    hintAr: "كل صباح: عدد مرضى اليوم وأسماؤهم، وما سُجّل أمس من خصومات ومجاملات ومبالغ مرتجعة.", hintEn: "Every morning: today's patients, and yesterday's discounts, courtesy visits and money returned." },
+    hintAr: "صباح كل يوم عمل: عدد مرضى اليوم وأسماؤهم، وما سُجّل أمس من خصومات ومجاملات ومبالغ مرتجعة. لا يُرسَل في يوم بلا فترات عمل إلا إذا سُجّل شيء أمس.", hintEn: "Every working morning: today's patients, and yesterday's discounts, courtesy visits and money returned. Not sent on a day with no periods unless something was recorded the day before." },
   { key: "weekly_digest", ownerOnly: true, ar: "الملخص الأسبوعي", en: "Weekly summary",
-    hintAr: "مرة كل أسبوع: الزيارات والغياب والدخل وتقييم التحسّن وحجوزات الأسبوع القادم. اليوم والساعة والمحتوى من «إعدادات العيادة».", hintEn: "Once a week: visits, absences, income, progress answers and next week's bookings. The day, hour and content are set under Clinic settings." },
+    hintAr: "مرة كل أسبوع: الزيارات والغياب والدخل وتقييم التحسّن وحجوزات الأسبوع القادم. اليوم والساعة والمحتوى من «إعدادات العيادة». لا يُرسَل عن أسبوع خالٍ تمامًا.", hintEn: "Once a week: visits, absences, income, progress answers and next week's bookings. The day, hour and content are set under Clinic settings. Not sent for a week with nothing in it." },
   { key: "monthly_report", ownerOnly: true, ar: "التقرير الشهري", en: "Monthly report",
     hintAr: "أول كل شهر: عدد المرضى والإيرادات والمصاريف وصافي الربح للشهر الماضي. أو ضمن الملخص الأسبوعي إن اخترت ذلك من «إعدادات العيادة».", hintEn: "On the 1st: last month's patients, income, expenses and net profit. Or inside the weekly summary, if chosen under Clinic settings." },
   { key: "weekly_backup", ownerOnly: true, ar: "النسخة الاحتياطية الأسبوعية", en: "Weekly backup",
     hintAr: "كل أسبوع: ملف مضغوط محمي بكلمة سر فيه الحجوزات والمرضى والمدفوعات.", hintEn: "Every week: a password-protected file with bookings, patients and payments." },
   { key: "new_booking", needs: (has) => has("bookings.confirm_transfer"), ar: "حجز جديد من الموقع", en: "New booking from the site",
-    hintAr: "عند كل حجز جديد من الموقع: مدفوع، أو ينتظر تأكيد التحويل، أو رُفع له إيصال.", hintEn: "For each new site booking: paid, awaiting transfer confirmation, or a receipt was uploaded." },
+    hintAr: "عند كل حجز جديد من الموقع: مدفوع، أو ينتظر تأكيد التحويل، أو رُفع له إيصال. وعند دفع باقي مبلغ حجز مؤكد.", hintEn: "For each new site booking: paid, awaiting transfer confirmation, or a receipt was uploaded. Also when the rest of a confirmed booking's price is paid." },
   { key: "schedule_move", needs: (has) => has("bookings.confirm_transfer") || has("bookings.set_call_status"), ar: "نقل مرضى بسبب تغيير موعد فترة", en: "Patients moved by a schedule change",
     hintAr: "عند تغيير موعد فترة بها حجوزات: قائمة المرضى الذين نُقلوا للاتصال بهم.", hintEn: "When a period with bookings changes time: the list of patients moved, to call them." },
   { key: "online_no_time", needs: (has) => has("bookings.set_meeting_link"), ar: "استشارات أونلاين غدًا بلا ساعة", en: "Tomorrow's online consultations without a time",

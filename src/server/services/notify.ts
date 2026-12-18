@@ -95,7 +95,7 @@ export async function notifyBooking(bookingId: string, kind: Kind, extra?: { amo
 }
 
 /** Emails the booking staff (everyone allowed to confirm transfers) about new online bookings. */
-export async function notifyStaff(bookingId: string, kind: "paid" | "awaiting_transfer" | "receipt_uploaded") {
+export async function notifyStaff(bookingId: string, kind: "paid" | "balance_paid" | "awaiting_transfer" | "receipt_uploaded") {
   const { staffRecipients } = await import("../auth/core");
   const [row] = await db.select({ b: schema.bookings, s: schema.sessions, br: schema.branches, p: schema.patientProfiles })
     .from(schema.bookings)
@@ -108,15 +108,19 @@ export async function notifyStaff(bookingId: string, kind: "paid" | "awaiting_tr
   if (!to.length) return;
   const { b, s, br, p } = row;
   const when = `${fmtDate(s.date, "ar")} — ${whenLabel("ar", br, s, b)}`;
-  const subj = kind === "paid" ? `حجز جديد مدفوع — ${b.code}` : kind === "awaiting_transfer" ? `حجز جديد ينتظر تأكيد التحويل — ${b.code}` : `تم رفع إيصال تحويل — ${b.code}`;
-  const status = kind === "paid" ? `تم الدفع أونلاين (${b.amountPaid} جنيه).` : `لم يُدفع بعد — المريض اختار التحويل (إنستاباي / فودافون كاش) بمبلغ ${b.price - b.amountPaid} جنيه.`;
+  const settled = kind === "paid" || kind === "balance_paid";
+  const subj = kind === "paid" ? `حجز جديد مدفوع — ${b.code}` : kind === "balance_paid" ? `وصل باقي مبلغ الحجز — ${b.code}` : kind === "awaiting_transfer" ? `حجز جديد ينتظر تأكيد التحويل — ${b.code}` : `تم رفع إيصال تحويل — ${b.code}`;
+  const status = kind === "paid" ? `تم الدفع أونلاين (${b.amountPaid} جنيه).`
+    : kind === "balance_paid" ? `حجز مؤكد من قبل، ودفع المريض باقي المبلغ أونلاين — إجمالي المدفوع ${b.amountPaid} جنيه.`
+    : kind === "receipt_uploaded" ? `رفع المريض إيصال التحويل (إنستاباي / فودافون كاش) بمبلغ ${b.price - b.amountPaid} جنيه، وينتظر مراجعتكم.`
+    : `لم يُدفع بعد — المريض اختار التحويل (إنستاباي / فودافون كاش) بمبلغ ${b.price - b.amountPaid} جنيه.`;
   const lines = [
     subj, "",
     `رقم الحجز: ${b.code}`, `المريض: ${p.fullName}${p.age != null ? ` (${p.age} سنة)` : ""}`, `الهاتف: ${p.phone}`,
     `الفرع: ${br.nameAr}`, `الموعد: ${when}`, `نوع الكشف: ${b.visitType === "urgent" ? "مستعجل" : "عادي"}`, `حالة الدفع: ${status}`,
   ];
-  if (kind !== "paid" && b.holdExpiresAt) lines.push("", `⚠️ يجب تأكيد التحويل أو رفضه قبل: ${new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "long", hour: "2-digit", minute: "2-digit" }).format(b.holdExpiresAt)} — بعدها يتحرر المكان تلقائيًا.`);
-  if (br.isOnline) lines.push("", "استشارة أونلاين: راجع صورة الجواز وصورة التحويل، ثم حدّد ساعة الاستشارة ورابط زووم من صفحة الحجز.");
-  lines.push("", `فتح الحجز: ${env.appUrl()}/dashboard/bookings/${b.id}`, kind !== "paid" ? `قائمة انتظار التحويل: ${env.appUrl()}/dashboard/transfers` : "");
+  if (!settled && b.holdExpiresAt) lines.push("", `⚠️ يجب تأكيد التحويل أو رفضه قبل: ${new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: "Africa/Cairo", weekday: "long", hour: "2-digit", minute: "2-digit" }).format(b.holdExpiresAt)} — بعدها يتحرر المكان تلقائيًا.`);
+  if (br.isOnline && kind !== "balance_paid") lines.push("", "استشارة أونلاين: راجع صورة الجواز وصورة التحويل، ثم حدّد ساعة الاستشارة ورابط زووم من صفحة الحجز.");
+  lines.push("", `فتح الحجز: ${env.appUrl()}/dashboard/bookings/${b.id}`, !settled ? `قائمة انتظار التحويل: ${env.appUrl()}/dashboard/transfers` : "");
   for (const email of to) await sendEmail({ to: email, subject: subj, text: lines.join("\n") });
 }
