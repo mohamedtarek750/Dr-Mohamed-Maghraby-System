@@ -3,7 +3,9 @@ import { and, asc, eq, gt } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { resetDb, makePatient, makeSession, staffActor, branch } from "./helpers";
 import { cancelByStaff, createManualBooking } from "@/server/services/bookings";
-import { inviteStaff, overrideCapacity, savePrice } from "@/server/services/admin";
+import { emailAccessList, inviteStaff, overrideCapacity, savePrice, setEmailAccess } from "@/server/services/admin";
+import { staffRecipients } from "@/server/auth/core";
+import { alertPatientAdded } from "@/server/services/owner-alerts";
 import { saveProgress } from "@/server/services/portal";
 import { joinWaitlist } from "@/server/services/waitlist";
 import { afterBookingPlaced } from "@/server/services/owner-alerts";
@@ -12,14 +14,14 @@ import { ensureSessions, forgetSessionsMemo } from "@/server/services/schedule";
 import { followUpLists } from "@/server/services/business";
 import { sendDailyDigestIfDue, sendDayEnd, sendPeriodDigests, sendMonthlyReport, sendQuietPeriods, sendTransferWaiting, sendWeeklyAlerts, sendWeeklyDigest } from "@/server/services/digest";
 import { setSetting, DEFAULTS } from "@/server/services/settings";
-import { emailChoices, STAFF_EMAILS } from "@/server/lib/staff-emails";
+import { emailChoices, grantable, STAFF_EMAILS } from "@/server/lib/staff-emails";
 import { REST_CYCLE_DEFAULT } from "@/server/lib/rest-cycle";
 import { addDays, cairoDate, cairoTime, cairoToUtc, monthsBefore, weekdayOf } from "@/server/lib/time";
 
 beforeEach(resetDb);
 
 const NEW_KINDS = ["reception_booking", "period_full", "day_full", "schedule_change", "staff_added", "income_low", "lapsed_patients",
-  "day_end", "abroad_online", "waitlist_demand", "transfer_waiting", "money_exception", "sensitive_change", "period_quiet", "patient_worse"] as const;
+  "day_end", "abroad_online", "waitlist_demand", "transfer_waiting", "money_exception", "sensitive_change", "period_quiet", "patient_worse", "patient_added"] as const;
 const outbox = () => db.select().from(schema.emailOutbox);
 const mailsTo = async (email: string) => (await outbox()).filter((m) => m.to === email);
 /** An owner who switched the given e-mails on. */
@@ -424,5 +426,53 @@ describe("the suggested alerts, each off until the doctor switches it on", () =>
     expect(mail.body).toContain("• غائب: 1");
     expect(mail.body).toContain("• لم تُسجَّل حالتهم: 1");
     expect(mail.body).toContain("• عادي: 1 — مستعجل: 1");
+  });
+});
+
+describe("the doctor lets a team member switch an e-mail on", () => {
+  const fresh = async (id: string) => (await db.select().from(schema.users).where(eq(schema.users.id, id)))[0];
+  const offered = async (u: Awaited<ReturnType<typeof staffActor>>) => { const row = await fresh(u.id); return emailChoices(row.emailPrefs, false, (p) => u.perms.has(p as never), false, row.emailAccess); };
+
+  it("an allowed kind appears for that person switched off, and reaches them only once they switch it on", async () => {
+    const doctor = await ownerWith("period_quiet"), yara = await staffActor("booking_staff"), jana = await staffActor("confirmation_staff");
+    expect((await offered(yara)).some((c) => c.key === "period_quiet")).toBe(false);
+    await setEmailAccess(doctor, yara.id, "period_quiet", true);
+    expect((await offered(yara)).find((c) => c.key === "period_quiet")).toMatchObject({ on: false, allowedByOwner: true });
+    expect((await offered(jana)).some((c) => c.key === "period_quiet")).toBe(false); // nobody else gains it
+    expect(await staffRecipients("period_quiet")).toEqual([doctor.user.email]);
+    await db.update(schema.users).set({ emailPrefs: { period_quiet: true } }).where(eq(schema.users.id, yara.id));
+    expect((await staffRecipients("period_quiet")).sort()).toEqual([doctor.user.email, yara.user.email].sort());
+    // the doctor's own page lists her, with what she was allowed and what she switched on
+    const row = (await emailAccessList(doctor)).find((p) => p.id === yara.id)!;
+    expect(row.kinds.find((k) => k.key === "period_quiet")).toEqual({ key: "period_quiet", allowed: true, on: true });
+    // taking the offer back stops the e-mail even though her own switch is still on
+    await setEmailAccess(doctor, yara.id, "period_quiet", false);
+    expect(await staffRecipients("period_quiet")).toEqual([doctor.user.email]);
+    expect((await offered(yara)).some((c) => c.key === "period_quiet")).toBe(false);
+  });
+
+  it("only the owner may allow, never the weekly backup, never to another owner, and not what the job already gives", async () => {
+    const doctor = await staffActor("owner"), second = await staffActor("owner"), yara = await staffActor("booking_staff"), jana = await staffActor("confirmation_staff");
+    await expect(setEmailAccess(yara, jana.id, "day_end", true)).rejects.toMatchObject({ code: "owner_only" });
+    await expect(setEmailAccess(doctor, yara.id, "weekly_backup", true)).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(setEmailAccess(doctor, second.id, "day_end", true)).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(setEmailAccess(doctor, yara.id, "new_booking", true)).rejects.toMatchObject({ code: "invalid_input" }); // already hers by her job
+    await expect(setEmailAccess(doctor, yara.id, "no_such_kind", true)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(grantable((p) => yara.perms.has(p as never)).some((k) => k.key === "weekly_backup")).toBe(false);
+    // a kind tied to another job's work may be handed over too
+    await setEmailAccess(doctor, jana.id, "new_booking", true);
+    expect((await fresh(jana.id)).emailAccess).toEqual(["new_booking"]);
+    expect((await emailAccessList(doctor)).map((p) => p.id).sort()).toEqual([yara.id, jana.id].sort()); // owners are not listed
+  });
+
+  it("a new patient added by the team: the name and who added it, not the phone, and not to the person who added it", async () => {
+    const doctor = await ownerWith("patient_added"), yara = await staffActor("booking_staff");
+    const { patient } = await makePatient();
+    expect(await alertPatientAdded(yara.id, patient)).toBe(1);
+    const [m] = await mailsTo(doctor.user.email);
+    expect(m.subject).toContain(patient.fullName);
+    expect(m.body).toContain(yara.user.name || yara.user.email);
+    expect(m.body).not.toContain(patient.phone);
+    expect(await alertPatientAdded(doctor.id, patient)).toBe(0); // the doctor adding a patient tells nobody
   });
 });

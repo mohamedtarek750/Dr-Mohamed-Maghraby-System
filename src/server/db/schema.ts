@@ -64,6 +64,8 @@ export const users = pgTable("users", {
   removedAt: ts("removed_at"),
   /** automatic e-mails this staff member switched on or off themselves (kind → on); missing = the default */
   emailPrefs: jsonb("email_prefs").$type<Record<string, boolean>>().notNull().default({}),
+  /** e-mail kinds the owner allowed this staff member to switch on, beyond what their job already offers */
+  emailAccess: jsonb("email_access").$type<string[]>().notNull().default([]),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("users_email_kind_uq").on(t.email, t.kind)]);
 

@@ -47,7 +47,7 @@ export async function alertScheduleChange(actorId: string | null | undefined, c:
     return await tell(to, `تغيير في المواعيد: ${c.what} — ${branch}`, c.what, [
       ["من قام به", actor.name], ["المكان", branch], ["اليوم", c.day], ["كان", c.was], ["صار", c.now],
       ["الأماكن قبل", c.placesWas], ["الأماكن الآن", c.placesNow], ["مرضى نُقلوا معها", c.moved || null], ["ملاحظة", c.note],
-    ], ["صفحة المواعيد", "/dashboard/schedule"]);
+    ], ["صفحة «مواعيد العمل»", "/dashboard/schedule"]);
   } catch (e) { console.error("[owner alert] schedule change", e instanceof Error ? e.message : e); return 0; }
 }
 
@@ -63,6 +63,18 @@ export async function alertStaffAdded(actorId: string, added: { name: string; em
       ["ملاحظة", "وصلته دعوة بالبريد، ولا يدخل إلا بعد أن يختار كلمة المرور."],
     ], ["صفحة الموظفين والصلاحيات", "/dashboard/users"]);
   } catch (e) { console.error("[owner alert] staff added", e instanceof Error ? e.message : e); return 0; }
+}
+
+/** A team member created a new patient record from the dashboard: the name and who added it (never the phone). */
+export async function alertPatientAdded(actorId: string, patient: { id: string; fullName: string }) {
+  try {
+    const actor = await who(actorId);
+    const to = await listeners("patient_added", actor.email);
+    if (!to.length) return 0;
+    return await tell(to, `مريض جديد: ${patient.fullName}`, "أُضيف مريض جديد إلى النظام", [
+      ["من أضافه", actor.name], ["اسم المريض", patient.fullName],
+    ], ["ملف المريض", `/dashboard/patients/${patient.id}`]);
+  } catch (e) { console.error("[owner alert] patient added", e instanceof Error ? e.message : e); return 0; }
 }
 
 async function bookingRow(bookingId: string) {
@@ -136,8 +148,8 @@ export async function alertWaitlist(sessionId: string) {
     const branch = await branchName(s.branchId);
     return await tell(to, `${n.n} ينتظرون مكانًا — ${branch}، ${fmtDate(s.date, "ar")}`, "مرضى ينتظرون مكانًا في فترة ممتلئة", [
       ["المكان", branch], ["اليوم", fmtDate(s.date, "ar")], ["الفترة", span(s.startTime, s.endTime)], ["عدد المنتظرين", n.n],
-      ["ملاحظة", "يمكنك إضافة فترة لهذا اليوم أو زيادة عدد الأماكن من صفحة المواعيد، وسيصلهم بريد فور توفر مكان."],
-    ], ["صفحة المواعيد", "/dashboard/schedule"]);
+      ["ملاحظة", "يمكنك إضافة فترة لهذا اليوم أو زيادة عدد الأماكن من صفحة «مواعيد العمل»، وسيصلهم بريد فور توفر مكان."],
+    ], ["صفحة «مواعيد العمل»", "/dashboard/schedule"]);
   } catch (e) { console.error("[owner alert] waitlist", e instanceof Error ? e.message : e); return 0; }
 }
 
@@ -202,13 +214,13 @@ async function alertIfFull(sessionId: string) {
   if (periodTo.length && (await claim(`period_full_${s.id}`))) {
     sent += await tell(periodTo, `اكتملت فترة — ${branch}، ${fmtDate(s.date, "ar")}`, "اكتملت كل أماكن هذه الفترة", [
       ["المكان", branch], ["اليوم", fmtDate(s.date, "ar")], ["الفترة", span(s.startTime, s.endTime)], ["الحجوزات المؤكدة", `${mine.booked} من ${mine.places}`],
-    ], ["صفحة المواعيد", "/dashboard/schedule"]);
+    ], ["صفحة «مواعيد العمل»", "/dashboard/schedule"]);
   }
   if (dayTo.length && day.every((x) => Number(x.places) > 0 && Number(x.booked) >= Number(x.places)) && (await claim(`day_full_${s.branchId}_${s.date}`))) {
     sent += await tell(dayTo, `اكتمل يوم — ${branch}، ${fmtDate(s.date, "ar")}`, "اكتملت كل فترات هذا اليوم", [
       ["المكان", branch], ["اليوم", fmtDate(s.date, "ar")], ["عدد الفترات", day.length],
       ["الحجوزات المؤكدة", `${day.reduce((n, x) => n + Number(x.booked), 0)} من ${day.reduce((n, x) => n + Number(x.places), 0)}`],
-    ], ["صفحة المواعيد", "/dashboard/schedule"]);
+    ], ["صفحة «مواعيد العمل»", "/dashboard/schedule"]);
   }
   return sent;
 }

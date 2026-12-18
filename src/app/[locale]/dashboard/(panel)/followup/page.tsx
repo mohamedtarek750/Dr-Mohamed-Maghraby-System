@@ -36,7 +36,7 @@ export default async function FollowUp({ params, searchParams }: { params: Promi
             {contact && (
               <div className="flex gap-2">
                 <a href={`tel:${r.phone}`} className="btn btn-secondary btn-sm"><Phone size={15} /><span dir="ltr">{r.phone}</span></a>
-                <a href={`https://wa.me/2${String(r.phone).replace(/^\+?2?/, "")}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MessageCircle size={15} className="text-ok" />WhatsApp</a>
+                <a href={`https://wa.me/2${String(r.phone).replace(/^\+?2?/, "")}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noopener" className="btn btn-secondary btn-sm"><MessageCircle size={15} className="text-ok" />{L(locale, "واتساب", "WhatsApp")}</a>
               </div>
             )}
           </li>

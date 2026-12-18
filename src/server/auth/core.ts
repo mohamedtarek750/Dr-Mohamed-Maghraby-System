@@ -49,7 +49,7 @@ export async function destroyOtherSessions(userId: string, keepSid: string | nul
 }
 
 /* ------------ permissions ------------ */
-/** Active staff who receive one kind of automatic e-mail: allowed by their permissions and not switched off by them. */
+/** Active staff who receive one kind of automatic e-mail: offered by their job or allowed by the owner, and switched on. */
 export async function staffRecipients(kind: import("../lib/staff-emails").StaffEmailKind): Promise<string[]> {
   const { wantsEmail } = await import("../lib/staff-emails");
   const { and, isNull } = await import("drizzle-orm");
@@ -59,7 +59,7 @@ export async function staffRecipients(kind: import("../lib/staff-emails").StaffE
   const to: string[] = [];
   for (const { u, isOwner, roleKey } of staff) {
     const perms = await permissionsOf(u);
-    if (wantsEmail(kind, u.emailPrefs, isOwner, (p) => perms.has(p as Permission), !!FOLLOWS[roleKey])) to.push(u.email);
+    if (wantsEmail(kind, u.emailPrefs, isOwner, (p) => perms.has(p as Permission), !!FOLLOWS[roleKey], u.emailAccess)) to.push(u.email);
   }
   return to;
 }

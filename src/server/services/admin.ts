@@ -59,7 +59,7 @@ export async function inviteStaff(a: Actor, input: { email: string; name: string
   const invite = { name: input.name, roleId: input.roleId, inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) };
   // someone removed earlier comes back as a new invitation on the same record, so their old actions stay under their name
   const [u] = exists
-    ? await db.update(schema.users).set({ ...invite, active: true, removedAt: null, passwordHash: null, mustChangePassword: false, emailPrefs: {} }).where(eq(schema.users.id, exists.id)).returning()
+    ? await db.update(schema.users).set({ ...invite, active: true, removedAt: null, passwordHash: null, mustChangePassword: false, emailPrefs: {}, emailAccess: [] }).where(eq(schema.users.id, exists.id)).returning()
     : await db.insert(schema.users).values({ kind: "staff", email, ...invite }).returning();
   if (exists) await db.delete(schema.userPermissionOverrides).where(eq(schema.userPermissionOverrides.userId, exists.id));
   const link = await sendInvite(email, token);
@@ -77,6 +77,35 @@ async function sendInvite(email: string, token: string) {
  * Takes a deactivated staff member off the staff list (owner only). Their sign-in is wiped and the record is kept,
  * hidden, so the activity log and the money records keep showing who did what.
  */
+/** The owner lets one staff member switch an e-mail kind on for themself (or takes that offer back). */
+export async function setEmailAccess(a: Actor, userId: string, kind: string, on: boolean) {
+  if (!(await isOwner(a.id))) fail("owner_only", 403);
+  const [u] = await db.select().from(schema.users).where(and(eq(schema.users.id, userId), eq(schema.users.kind, "staff"), isNull(schema.users.removedAt)));
+  if (!u) fail("not_found", 404);
+  if (await isOwner(userId)) fail("invalid_input");
+  const { grantable } = await import("../lib/staff-emails");
+  const perms = await permissionsOf(u!);
+  if (!grantable((p) => perms.has(p as Permission)).some((k) => k.key === kind)) fail("invalid_input");
+  const next = on ? [...new Set([...u!.emailAccess, kind])] : u!.emailAccess.filter((k) => k !== kind);
+  await db.update(schema.users).set({ emailAccess: next }).where(eq(schema.users.id, userId));
+  await audit(a.id, "user.email_access", "user", userId, { kind, on, name: u!.name, email: u!.email });
+}
+/** Staff the owner may hand e-mail kinds to, with what each is offered now and what they switched on. */
+export async function emailAccessList(a: Actor) {
+  if (!(await isOwner(a.id))) fail("owner_only", 403);
+  const { grantable } = await import("../lib/staff-emails");
+  const rows = await db.select({ u: schema.users, roleAr: schema.roles.nameAr, roleEn: schema.roles.nameEn, isOwner: schema.roles.isOwner }).from(schema.users)
+    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
+    .where(and(eq(schema.users.kind, "staff"), eq(schema.users.active, true), isNull(schema.users.removedAt))).orderBy(asc(schema.users.name));
+  const out: { id: string; name: string; email: string; roleAr: string; roleEn: string; kinds: { key: string; allowed: boolean; on: boolean }[] }[] = [];
+  for (const r of rows) {
+    if (r.isOwner) continue;
+    const perms = await permissionsOf(r.u);
+    out.push({ id: r.u.id, name: r.u.name || r.u.email, email: r.u.email, roleAr: r.roleAr, roleEn: r.roleEn,
+      kinds: grantable((p) => perms.has(p as Permission)).map((k) => ({ key: k.key, allowed: r.u.emailAccess.includes(k.key), on: r.u.emailAccess.includes(k.key) && !!r.u.emailPrefs[k.key] })) });
+  }
+  return out;
+}
 export async function removeStaff(a: Actor, userId: string) {
   need(a, "users.manage");
   if (!(await isOwner(a.id))) fail("forbidden", 403);

@@ -308,3 +308,25 @@ else keeps the list on "My account"). The weekly and monthly cards moved there f
 - **A patient's own words are not e-mailed.** The "feels worse" alert carries the name and the visit date only.
 - `EMAIL_PREVIEW_DIR` (developer machines, log provider only) writes each e-mail's page to a folder to look at.
 
+### Staff e-mail access and the plain-words pass (December 2026)
+
+- **The doctor may let a team member switch an e-mail on.** `users.email_access` lists the kinds an owner allowed
+  that person beyond what the job gives. An allowed kind starts **off** and appears on the person's "My account";
+  the person switches it on. Withdrawing the permission stops the e-mail at once (the stored choice is ignored).
+  Only an owner may allow, never for another owner, never a kind the job already gives, and never `weekly_backup`
+  (`ownerKeeps`: a full copy of the clinic's data). When and in what form a report goes out stays the clinic
+  setting; a person who switches the weekly or monthly report on also turns the clinic-wide switch on, as an owner
+  does. Re-inviting a removed person clears the list.
+- **New alert `patient_added`** (owner only, starts off): a team member added a new patient, by manual booking or
+  from the patients page. Name and who added it, never the phone.
+- **One name per page.** The menu entry, the home tile and the page title now say the same words: "حجوزات الأسبوع"
+  (was "التقويم"), "مواعيد العمل" (was "المواعيد"), "تحويلات تنتظر التأكيد", "الإيرادات", "نصوص الموقع",
+  "الأسعار وإعدادات العيادة", "سجل الرسائل المرسلة", "حسابي".
+- **Words, not codes.** Place counts read "عادي: 1 من 15" (no single-letter forms, and a kind with nothing in it is
+  not shown); payment and outbox statuses are sentences; "WhatsApp" and "CSV" are written the way the team says
+  them.
+- **The new-booking calendar knows the working days** (`workingDays` in `schedule-changes.ts`, 62 days ahead):
+  days with periods carry a dot and the page opens on the nearest one, so reception never lands on a day off.
+- **Phone header keeps three things:** the menu button, the name and a labelled sign-out. Language and dark mode
+  moved to the foot of the menu on phones.
+

@@ -76,7 +76,9 @@ export async function manualBookingAction(input: z.infer<typeof ManualInput>) {
     if ("id" in d.patient) patientId = d.patient.id;
     else {
       if (!a.perms.has("patients.create")) fail("forbidden", 403);
-      patientId = (await createProfile({ accountId: null, fullName: d.patient.fullName, age: d.patient.age, phone: d.patient.phone, createdBy: a.id })).id;
+      const made = await createProfile({ accountId: null, fullName: d.patient.fullName, age: d.patient.age, phone: d.patient.phone, createdBy: a.id });
+      patientId = made.id;
+      await (await import("@/server/services/owner-alerts")).alertPatientAdded(a.id, made);
     }
     const em = d.visitType === "emergency" ? d.emergency : undefined;
     if (d.visitType === "emergency" && !em) fail("invalid_input");
@@ -95,6 +97,13 @@ export async function findPatientsAction(q: string) {
     const a = await staff("patients.view");
     const rows = await searchPatients(z.string().max(100).parse(q), 10);
     return Promise.all(rows.map(async (p) => ({ id: p.id, fileNo: p.fileNo, fullName: p.fullName, age: p.age, phone: a.perms.has("patients.view_contact") ? p.phone : "•••", hasAccount: !!p.accountId, cameBefore: await B.cameBefore(db, p.id), noShows: await B.noShowCount(db, p.id), upcoming: await B.upcomingFor(db, p.id) })));
+  });
+}
+/** The days in the coming two months on which a branch has a period that can still take bookings. */
+export async function workingDaysAction(branchId: string) {
+  return act(async () => {
+    await staff(["bookings.create_manual", "bookings.reschedule", "schedule.view"]);
+    return (await import("@/server/services/schedule-changes")).workingDays(uuid.parse(branchId));
   });
 }
 export async function sessionsForDateAction(branchId: string, date: string, includeEnded = false, bookingId?: string, who?: { residence: string; nationality: string }) {
@@ -300,7 +309,12 @@ export async function deleteDocumentAction(documentId: string) {
   return act(async () => { const a = await staff("documents.delete"); await deleteDocument(a.id, uuid.parse(documentId)); });
 }
 export async function createPatientAction(input: { fullName: string; age: number | null; phone: string; gender?: string | null }) {
-  return act(async () => { const a = await staff("patients.create"); return createProfile({ accountId: null, ...input, createdBy: a.id }); });
+  return act(async () => {
+    const a = await staff("patients.create");
+    const made = await createProfile({ accountId: null, ...input, createdBy: a.id });
+    await (await import("@/server/services/owner-alerts")).alertPatientAdded(a.id, made);
+    return made;
+  });
 }
 export async function editPatientAction(id: string, input: { fullName: string; age: number | null; phone: string; gender?: string | null; notes?: string }) {
   return act(async () => {
@@ -590,23 +604,31 @@ export async function saveContentAction(key: string, ar: string, en: string) {
 export async function removeStaffAction(userId: string) {
   return act(async () => { const a = await staff("users.manage"); await A.removeStaff(a, uuid.parse(userId)); });
 }
-/** Each staff member switches their own automatic e-mails on or off (only the kinds their permissions cover). */
+/** Each staff member switches their own automatic e-mails on or off (the kinds their job covers, and those the owner allowed them). */
 export async function setEmailPrefAction(kind: string, on: boolean) {
   return act(async () => {
     const a = await staff();
     const { emailChoices } = await import("@/server/lib/staff-emails");
     const [role] = a.user.roleId ? await db.select({ isOwner: schema.roles.isOwner }).from(schema.roles).where(eq(schema.roles.id, a.user.roleId)) : [];
     const k = z.string().max(40).parse(kind);
-    if (!emailChoices(a.user.emailPrefs, !!role?.isOwner, (p) => a.perms.has(p)).some((c) => c.key === k)) fail("forbidden", 403);
+    if (!emailChoices(a.user.emailPrefs, !!role?.isOwner, (p) => a.perms.has(p), false, a.user.emailAccess).some((c) => c.key === k)) fail("forbidden", 403);
     await db.update(schema.users).set({ emailPrefs: { ...a.user.emailPrefs, [k]: z.boolean().parse(on) } }).where(eq(schema.users.id, a.id));
     await audit(a.id, "account.email_choice", "user", a.id, { kind: k, on });
-    // the weekly summary and the monthly report also have a clinic-wide switch: the doctor switching one on turns that on too
-    if (on && role?.isOwner && (k === "weekly_digest" || k === "monthly_report")) {
+    // the weekly summary and the monthly report also have a clinic-wide switch: anyone entitled to one switching it on turns that on too
+    if (on && (k === "weekly_digest" || k === "monthly_report")) {
       const key = k === "weekly_digest" ? "weeklyDigest" : "monthlyReport";
       const cur = await getSetting(key);
-      if (!cur.enabled) await A.saveSetting(a, key, { ...cur, enabled: true } as never);
+      if (!cur.enabled) {
+        const { setSetting } = await import("@/server/services/settings");
+        await setSetting(key, { ...cur, enabled: true } as never);
+        await audit(a.id, `settings.${key}_changed`, "settings", key, { before: cur, after: { ...cur, enabled: true } });
+      }
     }
   });
+}
+/** The owner lets a staff member switch an e-mail kind on for themself, or takes the offer back. */
+export async function setEmailAccessAction(userId: string, kind: string, on: boolean) {
+  return act(async () => { const a = await staff(); await A.setEmailAccess(a, uuid.parse(userId), z.string().max(40).parse(kind), z.boolean().parse(on)); });
 }
 export async function inviteStaffAction(input: { email: string; name: string; roleId: string; salary?: number | null }) {
   return act(async () => {

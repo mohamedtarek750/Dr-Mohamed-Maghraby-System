@@ -101,6 +101,7 @@ const A: Record<string, T> = {
   "auth.signed_out_others": ["الخروج من الأجهزة الأخرى", "Signed out other devices"], "auth.unverified_discarded": ["حذف حساب لم يُؤكَّد بريده", "Unverified account discarded"],
   "account.email_changed": ["تغيير بريد الحساب", "Account e-mail changed"], "account.updated": ["تعديل بيانات الحساب", "Account details changed"],
   "account.email_choice": ["تغيير اختيار رسائل البريد", "E-mail choice changed"],
+  "user.email_access": ["إتاحة رسالة بريد لموظف", "E-mail offered to a staff member"],
 };
 const SETTING: Record<string, T> = {
   policy: ["قواعد الحجز والنقل والإلغاء", "Booking, move and cancellation rules"], contact: ["بيانات التواصل ومواعيده", "Contact details"],
@@ -192,6 +193,7 @@ function detail(r: Row, n: Names, locale: string): string {
     case "patient.email_fixed": return `${str(d.from)} ${i ? "→" : "←"} ${str(d.to)}`;
     case "content.changed": return str(r.entityId);
     case "question.hidden": case "question.shown": return QUESTIONS.find((q) => q.slug === r.entityId)?.ar.question ?? str(r.entityId);
+    case "user.email_access": { const k = STAFF_EMAILS.find((x) => x.key === d.kind); return `${str(d.name) || str(d.email)} — ${k ? (i ? k.en : k.ar) : str(d.kind)}: ${d.on ? t("متاحة", "offered") : t("أُلغيت", "withdrawn")}`; }
     case "account.email_choice": { const k = STAFF_EMAILS.find((x) => x.key === d.kind); return `${k ? (i ? k.en : k.ar) : str(d.kind)}: ${d.on ? t("تشغيل", "on") : t("إيقاف", "off")}`; }
   }
   // other settings: the fields whose value changed, as they are stored

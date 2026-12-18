@@ -273,12 +273,12 @@ export async function sendQuietPeriods(now: Date = new Date()) {
   if (!quiet.length) return 0;
   const line = (r: (typeof rows)[number]) => `${fmtDate(r.date, "ar")} — ${r.name_ar}، ${t12(r.start_time)} – ${t12(r.end_time)}`;
   const subject = quiet.length === 1 ? `فترة شبه فارغة: ${quiet[0].booked} مريض — ${fmtDate(quiet[0].date, "ar")}` : `فترات شبه فارغة: ${quiet.length}`;
-  const text = `فترات قريبة فيها أقل من ${below} مرضى مؤكدين:\n\n${quiet.map((r) => `• ${line(r)}: ${r.booked} من ${r.places}`).join("\n")}\n\nيمكنك دمجها مع فترة أخرى أو تغيير موعدها من صفحة المواعيد: ${env.appUrl()}/dashboard/schedule`;
+  const text = `فترات قريبة فيها أقل من ${below} مرضى مؤكدين:\n\n${quiet.map((r) => `• ${line(r)}: ${r.booked} من ${r.places}`).join("\n")}\n\nيمكنك دمجها مع فترة أخرى أو تغيير موعدها من صفحة «مواعيد العمل»: ${env.appUrl()}/dashboard/schedule`;
   const html = reportHtml(subject, [
     R.title("فترات قريبة شبه فارغة", `أقل من ${below} مرضى مؤكدين قبل الموعد بيوم`),
     R.table(["اليوم", "المكان والفترة", "المؤكدون"], quiet.map((r) => [fmtDate(r.date, "ar"), `${r.name_ar}، ${t12(r.start_time)} – ${t12(r.end_time)}`, `${r.booked} من ${r.places}`])),
     R.note("يمكنك دمج الفترة مع فترة أخرى في اليوم نفسه أو تغيير موعدها، وسيُبلَّغ المرضى تلقائيًا."),
-    R.button("صفحة المواعيد", `${env.appUrl()}/dashboard/schedule`),
+    R.button("صفحة «مواعيد العمل»", `${env.appUrl()}/dashboard/schedule`),
   ]);
   for (const e of to) await sendEmail({ to: e, subject, text, html });
   return to.length;

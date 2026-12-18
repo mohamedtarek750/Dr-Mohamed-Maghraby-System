@@ -67,7 +67,7 @@ function Prices({ branches, prices, seats, places }: { branches: Branch[]; price
   return (
     <section className="card p-4 sm:p-5">
       <h2 className="text-lg font-bold">{L(locale, "الأسعار وعدد الأماكن", "Prices and places")}</h2>
-      <p className="mb-2 text-sm text-muted">{L(locale, "السعر الجديد يُطبق على الحجوزات الجديدة فقط. عدد الأماكن يُحدَّد هنا، وصفحة «المواعيد» للأيام والأوقات فقط.", "A new price applies to new bookings only. The number of places is set here; the Schedule page is for days and times only.")}</p>
+      <p className="mb-2 text-sm text-muted">{L(locale, "السعر الجديد يُطبق على الحجوزات الجديدة فقط. عدد الأماكن يُحدَّد هنا، وصفحة «مواعيد العمل» للأيام والأوقات فقط.", "A new price applies to new bookings only. The number of places is set here; the Schedule page is for days and times only.")}</p>
       {branches.filter((b) => b.active && b.isOnline).map((b) => (
         <div key={b.id} className="mt-3 rounded-2xl bg-paper px-4 pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
@@ -335,7 +335,7 @@ function BranchSheet({ b, sort, onClose }: { b: Branch | null; sort: number; onC
         </div>
       )}
       {b && <p className="text-xs text-muted">{L(locale, "أسعار الفرع من تبويب «الأسعار». إيقاف الفرع أو تشغيله من تبويب «قرارات الطبيب» للطبيب وحده.", "Prices are on the Prices tab. Only the doctor opens or closes a branch, from the Doctor's rules tab.")}</p>}
-      {!b && <p className="text-xs text-muted">{L(locale, "بعد الحفظ أضيفوا مواعيد الفرع من صفحة «المواعيد».", "After saving, add the branch's periods on the Schedule page.")}</p>}
+      {!b && <p className="text-xs text-muted">{L(locale, "بعد الحفظ أضيفوا مواعيد الفرع من صفحة «مواعيد العمل».", "After saving, add the branch's periods on the Schedule page.")}</p>}
       {view}
     </Sheet>
   );

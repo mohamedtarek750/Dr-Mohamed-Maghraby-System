@@ -29,7 +29,7 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
                 </Link>
               );
             });
-        if (g === "more") return (
+        if (g === "more" && its.length > 1) return (
           <details key={g} open={its.some((i) => active(i.href))} className="group">
             <summary className="flex cursor-pointer list-none items-center justify-between rounded-xl px-3 py-2 text-xs font-bold text-muted hover:bg-paper">{title}<span className="transition group-open:rotate-180">▾</span></summary>
             {links}
@@ -37,11 +37,15 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
         );
         return (
           <div key={g}>
-            <p className="px-3 pb-1 text-xs font-bold text-muted">{title}</p>
+            {g !== "more" && <p className="px-3 pb-1 text-xs font-bold text-muted">{title}</p>}
             {links}
           </div>
         );
       })}
+      <div className="flex items-center gap-1 border-t border-line pt-3 sm:hidden">
+        <ThemeToggle dark={L(locale, "الوضع الليلي", "Dark mode")} light={L(locale, "الوضع النهاري", "Light mode")} />
+        <Link href={path} locale={locale === "ar" ? "en" : "ar"} replace className="btn btn-ghost btn-sm">{locale === "ar" ? "English" : "العربية"}</Link>
+      </div>
     </nav>
   );
   return (
@@ -54,9 +58,11 @@ export function DashNav({ items, groups, name, banner, children }: { items: { hr
           <span className="text-sm font-semibold">{name}</span>
         </div>
         <div className="flex items-center gap-1">
-          <ThemeToggle dark={L(locale, "الوضع الليلي", "Dark mode")} light={L(locale, "الوضع النهاري", "Light mode")} />
-          <Link href={path} locale={locale === "ar" ? "en" : "ar"} replace className="btn btn-ghost btn-sm">{locale === "ar" ? "English" : "العربية"}</Link>
-          <button className="btn btn-ghost btn-sm" onClick={async () => { await signOutAction(); router.replace("/dashboard/login"); router.refresh(); }}><LogOut size={16} /><span className="hidden sm:inline">{L(locale, "خروج", "Sign out")}</span></button>
+          <span className="hidden items-center gap-1 sm:flex">
+            <ThemeToggle dark={L(locale, "الوضع الليلي", "Dark mode")} light={L(locale, "الوضع النهاري", "Light mode")} />
+            <Link href={path} locale={locale === "ar" ? "en" : "ar"} replace className="btn btn-ghost btn-sm">{locale === "ar" ? "English" : "العربية"}</Link>
+          </span>
+          <button className="btn btn-ghost btn-sm" onClick={async () => { await signOutAction(); router.replace("/dashboard/login"); router.refresh(); }}><LogOut size={16} /><span>{L(locale, "خروج", "Sign out")}</span></button>
         </div>
       </header>
       {open && <div className="absolute inset-x-0 top-full z-40 h-[calc(100dvh-100%)] overflow-y-auto overscroll-contain bg-white pb-[max(2rem,env(safe-area-inset-bottom))] lg:hidden">{list}</div>}

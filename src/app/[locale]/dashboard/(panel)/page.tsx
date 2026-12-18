@@ -34,6 +34,8 @@ export default async function Overview({ params, searchParams }: { params: Promi
   const isOwner = ALL_PERMISSIONS.every((p) => v.perms.has(p));
   const occ = v.perms.has("bookings.view_occupancy");
   const lateReviews = isOwner ? await overdueReviews() : [];
+  // how many of tomorrow's patients are still to be called: the number sits on the button so nobody has to open the page to find out
+  const toCall = !isOwner && v.perms.has("bookings.set_call_status") ? (await (await import("@/server/services/staff-views")).callList(addDays(cairoDate(), 1))).filter((r) => r.b.callStatus === "not_called").length : 0;
   const byDay = new Map<string, typeof o.sessions>();
   for (const s of o.sessions) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
   // attach each emergency to the period it falls in (or the branch's first period that day)
@@ -51,14 +53,14 @@ export default async function Overview({ params, searchParams }: { params: Promi
         <div className="grid gap-3 sm:grid-cols-3">
           {v.perms.has("bookings.create_manual") && <Tile href="/dashboard/new-booking" icon={<Plus size={26} />} title={L(locale, "حجز جديد", "New booking")} hint={L(locale, "لمريض كلّمك على واتساب أو تليفون", "For a WhatsApp or phone patient")} />}
           {v.perms.has("bookings.confirm_transfer") && <Tile href="/dashboard/transfers" icon={<Wallet size={26} />} title={L(locale, "تحويلات تنتظر التأكيد", "Transfers to confirm")} hint={L(locale, "راجع التحويل وأكّد الحجز", "Check and confirm")} count={o.awaiting} />}
-          {v.perms.has("bookings.set_call_status") && <Tile href="/dashboard/calls" icon={<Phone size={26} />} title={L(locale, "مكالمات تأكيد الغد", "Tomorrow's calls")} hint={L(locale, "اتصل بالمرضى وسجّل النتيجة", "Call patients and record the result")} />}
+          {v.perms.has("bookings.set_call_status") && <Tile href="/dashboard/calls" icon={<Phone size={26} />} title={L(locale, "مكالمات تأكيد الغد", "Tomorrow's calls")} hint={L(locale, "اتصل بالمرضى وسجّل النتيجة", "Call patients and record the result")} count={toCall} />}
         </div>
       )}
       {isOwner && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Tile href="/dashboard/clinic-day" icon={<Stethoscope size={26} />} title={L(locale, "عيادة اليوم", "Clinic today")} hint={L(locale, "مرضى الفترة: علّم على كل مريض بعد الكشف", "This period's patients: tap each one when seen")} />
-          <Tile href="/dashboard/calendar" icon={<CalendarRange size={26} />} title={L(locale, "التقويم", "Calendar")} hint={L(locale, "فترات الأسبوع في كل الفروع ومرضى كل فترة", "The week's periods in every branch and each period's patients")} />
-          <Tile href="/dashboard/schedule" icon={<CalendarDays size={26} />} title={L(locale, "المواعيد", "Schedule")} hint={L(locale, "أيام وساعات العمل والإجازات", "Working days, hours and days off")} />
+          <Tile href="/dashboard/calendar" icon={<CalendarRange size={26} />} title={L(locale, "حجوزات الأسبوع", "This week's bookings")} hint={L(locale, "فترات الأسبوع في كل الفروع ومرضى كل فترة", "The week's periods in every branch and each period's patients")} />
+          <Tile href="/dashboard/schedule" icon={<CalendarDays size={26} />} title={L(locale, "مواعيد العمل", "Working hours")} hint={L(locale, "أيام وساعات العمل والإجازات", "Working days, hours and days off")} />
           <Tile href="/dashboard/profit" icon={<TrendingUp size={26} />} title={L(locale, "الأرباح", "Profit")} hint={L(locale, "الإيراد والمصروفات والربح شهريًا", "Monthly revenue, expenses and profit")} />
           <Tile href="/dashboard/followup" icon={<UserRoundSearch size={26} />} title={L(locale, "مرضى لم يعودوا", "Patients to follow up")} hint={L(locale, "جاؤوا مرة واحدة أو انقطعوا عن الحضور", "Came once or stopped coming")} />
         </div>
