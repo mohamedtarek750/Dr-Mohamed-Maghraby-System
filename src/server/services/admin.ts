@@ -64,6 +64,7 @@ export async function inviteStaff(a: Actor, input: { email: string; name: string
   if (exists) await db.delete(schema.userPermissionOverrides).where(eq(schema.userPermissionOverrides.userId, exists.id));
   const link = await sendInvite(email, token);
   await audit(a.id, "user.invited", "user", u.id, { email, roleId: input.roleId });
+  await (await import("./owner-alerts")).alertStaffAdded(a.id, { name: input.name, email, roleId: input.roleId });
   return { user: u, link: env.showCodesOnScreen() ? link : null };
 }
 async function sendInvite(email: string, token: string) {
@@ -215,6 +216,10 @@ export async function addTemplate(a: Actor, given: { branchId: string; weekday: 
   const input = { ...given, capacityRegular: places.regular, capacityUrgent: places.urgent };
   const [t] = await db.insert(schema.scheduleTemplates).values(input).returning();
   await audit(a.id, "schedule.template_added", "template", t.id, input);
+  {
+    const O = await import("./owner-alerts");
+    await O.alertScheduleChange(a.id, { what: "إضافة فترة أسبوعية", branchId: input.branchId, day: `كل ${O.dayName(input.weekday)}`, now: O.span(input.startTime, input.endTime), placesNow: O.places(input.capacityRegular, input.capacityUrgent) });
+  }
   const p = await getSetting("policy"); const today = cairoDate();
   forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [input.branchId]);
   await siteChanged();
@@ -253,6 +258,10 @@ export async function saveBranchPlaces(a: Actor, branchId: string, v: { regular:
   forgetSessionsMemo();
   await siteChanged();
   await audit(a.id, "settings.branchPlaces_changed", "branch", branchId, { before, after: v });
+  {
+    const O = await import("./owner-alerts");
+    if (before.regular !== v.regular || before.urgent !== v.urgent) await O.alertScheduleChange(a.id, { what: "تغيير عدد الأماكن في كل فترات الفرع", branchId, placesWas: O.places(before.regular, before.urgent), placesNow: O.places(v.regular, v.urgent) });
+  }
   const warnings: { date: string; startTime: string; booked: number; capacity: number }[] = [];
   for (const s of changed) {
     const r = await takenSeats(db, s.id, "regular"), u = await takenSeats(db, s.id, "urgent");
@@ -317,6 +326,7 @@ export async function closeDate(a: Actor, input: { branchId: string; date: strin
     }
   });
   await audit(a.id, "schedule.date_closed", "branch", input.branchId, input);
+  await (await import("./owner-alerts")).alertScheduleChange(a.id, { what: "إغلاق يوم", branchId: input.branchId, day: fmtDate(input.date, "ar"), note: input.reason });
   return { affected: 0 };
 }
 
@@ -326,6 +336,10 @@ export async function addExtraPeriod(a: Actor, input: { branchId: string; date: 
   const [e] = await db.insert(schema.scheduleExceptions).values({ ...input, kind: "extra" }).returning();
   forgetSessionsMemo(); await ensureSessions(input.date, input.date, [input.branchId]);
   await audit(a.id, "schedule.extra_period", "branch", input.branchId, input);
+  {
+    const O = await import("./owner-alerts");
+    await O.alertScheduleChange(a.id, { what: "إضافة فترة ليوم واحد", branchId: input.branchId, day: fmtDate(input.date, "ar"), now: O.span(input.startTime, input.endTime), placesNow: O.places(input.capacityRegular, input.capacityUrgent) });
+  }
   return e;
 }
 
@@ -339,6 +353,10 @@ export async function overrideCapacity(a: Actor, sessionId: string, cap: { capac
     if (s!.templateId) await tx.insert(schema.scheduleExceptions).values({ branchId: s!.branchId, date: s!.date, kind: "capacity", startTime: s!.startTime, endTime: s!.endTime, ...cap });
   });
   await audit(a.id, "schedule.capacity_override", "session", sessionId, cap);
+  {
+    const O = await import("./owner-alerts");
+    await O.alertScheduleChange(a.id, { what: "تغيير عدد أماكن فترة ليوم واحد", branchId: s!.branchId, day: `${fmtDate(s!.date, "ar")} — ${O.span(s!.startTime, s!.endTime)}`, placesWas: O.places(s!.capacityRegular, s!.capacityUrgent), placesNow: O.places(cap.capacityRegular, cap.capacityUrgent) });
+  }
   await (await import("./waitlist")).notifyWaitlist(sessionId); // more places: tell whoever is waiting
 }
 
@@ -445,9 +463,9 @@ export async function saveMethod(a: Actor, key: string, input: { enabled: boolea
   await siteChanged();
   await audit(a.id, "payment_method.changed", "payment_method", key, patch);
 }
-const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage", weeklyDigest: "roles.manage", questions: "content.manage" };
+const SETTING_PERM: Record<SettingKey, Permission> = { policy: "policies.manage", contact: "contact.manage", transfer: "payment_methods.manage", identity: "content.manage", onlinePricing: "prices.manage", onlineRules: "prices.manage", restCycle: "schedule.manage", clinicRules: "roles.manage", onlineSeats: "prices.manage", branchPlaces: "prices.manage", monthlyReport: "roles.manage", weeklyDigest: "roles.manage", dailyDigest: "roles.manage", mailAlerts: "roles.manage", questions: "content.manage" };
 /** Settings only the Owner (the doctor) may change, whatever permissions others were given. */
-const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport", "weeklyDigest"];
+const OWNER_ONLY: SettingKey[] = ["clinicRules", "monthlyReport", "weeklyDigest", "dailyDigest", "mailAlerts"];
 export async function saveSetting<K extends SettingKey>(a: Actor, key: K, value: (typeof DEFAULTS)[K]) {
   need(a, SETTING_PERM[key]);
   if (OWNER_ONLY.includes(key) && !(await isOwner(a.id))) fail("owner_only", 403);

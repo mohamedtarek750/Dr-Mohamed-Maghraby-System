@@ -2,16 +2,19 @@ import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
-import { addDays, cairoDate, cairoToUtc } from "../lib/time";
+import { addDays, cairoDate, cairoToUtc, monthsBefore } from "../lib/time";
+import { getSetting } from "./settings";
 
 type Actor = { id: string; perms: Set<string> };
 const need = (a: Actor, p: string) => { if (!a.perms.has(p)) fail("forbidden", 403); };
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /* ---------------- Patients who did not come back ---------------- */
-export async function followUpLists() {
-  // visits = confirmed bookings whose period has already started; patients with an upcoming booking are excluded
-  const rows = (await db.execute(sql`
+type Returning = { id: string; name: string; phone: string; visits: number; last_visit: string; has_upcoming: boolean };
+/** Every patient who has visited at least once: visits so far, the last one, and whether a booking is still ahead. */
+async function visitedPatients() {
+  // visits = confirmed bookings whose period has already started
+  return (await db.execute(sql`
     select p.id, p.full_name as name, p.phone,
       count(*) filter (where s.starts_at <= now())::int as visits,
       max(s.date) filter (where s.starts_at <= now()) as last_visit,
@@ -21,12 +24,29 @@ export async function followUpLists() {
     join sessions s on s.id = b.session_id
     where p.anonymized = false
     group by p.id, p.full_name, p.phone
-    having count(*) filter (where s.starts_at <= now()) > 0`)) as unknown as { id: string; name: string; phone: string; visits: number; last_visit: string; has_upcoming: boolean }[];
-  const cutoff = addDays(cairoDate(), -90);
-  const noUpcoming = rows.filter((r) => !r.has_upcoming);
+    having count(*) filter (where s.starts_at <= now()) > 0`)) as unknown as Returning[];
+}
+/**
+ * Patients to follow up: those who came once only, and those whose last visit is older than the number of months
+ * the doctor set (clinic setting `mailAlerts.lapsedMonths`). Patients with an upcoming booking are left out.
+ */
+export async function followUpLists() {
+  const months = (await getSetting("mailAlerts")).lapsedMonths;
+  const cutoff = monthsBefore(cairoDate(), months);
+  const noUpcoming = (await visitedPatients()).filter((r) => !r.has_upcoming);
   return {
+    months,
     once: noUpcoming.filter((r) => Number(r.visits) === 1).sort((a, b) => String(b.last_visit).localeCompare(String(a.last_visit))),
     lapsed: noUpcoming.filter((r) => String(r.last_visit) < cutoff).sort((a, b) => String(a.last_visit).localeCompare(String(b.last_visit))),
+  };
+}
+/** For the weekly e-mail due on `due`: who crossed `months` without a visit in the seven days before it, and how many are past it in all. */
+export async function newlyLapsed(due: string, months: number) {
+  const noUpcoming = (await visitedPatients()).filter((r) => !r.has_upcoming);
+  const now = monthsBefore(due, months), weekAgo = monthsBefore(addDays(due, -7), months);
+  return {
+    fresh: noUpcoming.filter((r) => String(r.last_visit) < now && String(r.last_visit) >= weekAgo).sort((a, b) => String(a.last_visit).localeCompare(String(b.last_visit))),
+    total: noUpcoming.filter((r) => String(r.last_visit) < now).length,
   };
 }
 

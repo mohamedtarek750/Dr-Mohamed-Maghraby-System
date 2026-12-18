@@ -489,13 +489,29 @@ export async function saveClinicRulesAction(v: typeof DEFAULTS.clinicRules) {
 export async function saveMonthlyReportAction(v: typeof DEFAULTS.monthlyReport) {
   return act(async () => { const a = await staff(); await A.saveSetting(a, "monthlyReport", z.object({ enabled: z.boolean(), mode: z.enum(["month_start", "with_weekly"]) }).parse(v)); });
 }
+/** The doctor's choices for the daily summary: the hour, one e-mail for the day, one before each period, or both. */
+export async function saveDailyDigestAction(v: typeof DEFAULTS.dailyDigest) {
+  return act(async () => {
+    const a = await staff();
+    const d = z.object({ hour: z.number().int().min(0).max(23), wholeDay: z.boolean(), perPeriod: z.boolean(), leadHours: z.number().int().min(1).max(6) }).parse(v);
+    if (!d.wholeDay && !d.perPeriod) fail("validation", 400);
+    await A.saveSetting(a, "dailyDigest", d);
+  });
+}
+/** How many months without a visit make a patient "stopped coming", and the weekly income below which the doctor is told. */
+export async function saveMailAlertsAction(v: typeof DEFAULTS.mailAlerts) {
+  return act(async () => {
+    const a = await staff();
+    await A.saveSetting(a, "mailAlerts", z.object({ lapsedMonths: z.number().int().min(1).max(36), incomeFloorWeekly: z.number().int().min(0).max(10_000_000), quietBelow: z.number().int().min(1).max(50), waitlistAtLeast: z.number().int().min(1).max(50) }).parse(v));
+  });
+}
 export async function saveWeeklyDigestAction(v: typeof DEFAULTS.weeklyDigest) {
   return act(async () => {
     const a = await staff();
     const flag = z.boolean();
     await A.saveSetting(a, "weeklyDigest", z.object({
       enabled: flag, day: z.number().int().min(0).max(6), hour: z.number().int().min(0).max(23),
-      sections: z.object({ visits: flag, absent: flag, money: flag, progress: flag, upcoming: flag }),
+      sections: z.object({ visits: flag, absent: flag, money: flag, compare: flag.default(true), progress: flag, upcoming: flag }),
     }).parse(v));
   });
 }
@@ -584,6 +600,12 @@ export async function setEmailPrefAction(kind: string, on: boolean) {
     if (!emailChoices(a.user.emailPrefs, !!role?.isOwner, (p) => a.perms.has(p)).some((c) => c.key === k)) fail("forbidden", 403);
     await db.update(schema.users).set({ emailPrefs: { ...a.user.emailPrefs, [k]: z.boolean().parse(on) } }).where(eq(schema.users.id, a.id));
     await audit(a.id, "account.email_choice", "user", a.id, { kind: k, on });
+    // the weekly summary and the monthly report also have a clinic-wide switch: the doctor switching one on turns that on too
+    if (on && role?.isOwner && (k === "weekly_digest" || k === "monthly_report")) {
+      const key = k === "weekly_digest" ? "weeklyDigest" : "monthlyReport";
+      const cur = await getSetting(key);
+      if (!cur.enabled) await A.saveSetting(a, key, { ...cur, enabled: true } as never);
+    }
   });
 }
 export async function inviteStaffAction(input: { email: string; name: string; roleId: string; salary?: number | null }) {

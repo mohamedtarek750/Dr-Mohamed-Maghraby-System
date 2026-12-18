@@ -132,10 +132,10 @@ export async function processGatewayResult(r: GatewayResult, from?: "mock" | "pa
     if (pay.purpose === "difference") return completeRescheduleAfterPayment(tx, pay.bookingId, pay.amount, pay.id);
     return confirmPaidBooking(tx, pay.bookingId, pay.amount, null, pay.id);
   });
-  if (outcome === "confirmed") { await notifyBooking(pay.bookingId, "confirmed"); if (pay.purpose === "booking") await notifyStaff(pay.bookingId, "paid"); }
+  if (outcome === "confirmed") { await notifyBooking(pay.bookingId, "confirmed"); if (pay.purpose === "booking") await notifyStaff(pay.bookingId, "paid"); await (await import("./owner-alerts")).afterBookingPlaced(pay.bookingId); }
   // the rest of a confirmed booking's price arrived: the booking stays as it is, the team hears about the money
   if (outcome === "already_confirmed" && pay.purpose === "balance") await notifyStaff(pay.bookingId, "balance_paid").catch(() => {});
-  if (outcome === "moved") await notifyBooking(pay.bookingId, "rescheduled");
+  if (outcome === "moved") { await notifyBooking(pay.bookingId, "rescheduled"); await (await import("./owner-alerts")).afterBookingPlaced(pay.bookingId, { moved: true }); }
   if (outcome === "needs_resolution") await autoRefundNoSeat(pay.bookingId, pay.id);
   if (outcome === "already_confirmed" || outcome === "paid_after_cancel") {
     const [extra] = await db.select().from(schema.refunds).where(and(eq(schema.refunds.paymentId, pay.id), eq(schema.refunds.status, "requested")));

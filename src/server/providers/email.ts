@@ -2,13 +2,22 @@ import { db, schema } from "../db";
 import { env } from "../lib/env";
 import { brandedHtml } from "./email-html";
 
-export interface EmailMessage { to: string; subject: string; text: string; attachments?: { filename: string; content: string | Buffer }[] }
+/** `html`: a ready-made designed body (the reports); without it the text is laid out in the clinic's frame. */
+export interface EmailMessage { to: string; subject: string; text: string; html?: string; attachments?: { filename: string; content: string | Buffer }[] }
+const htmlOf = (m: EmailMessage) => m.html ?? brandedHtml(m.subject, m.text);
 /** `send` may return a note when the message went out another way than the first choice (kept beside it in the outbox). */
 export interface EmailProvider { name: string; send(m: EmailMessage): Promise<void | { via: string; note: string }> }
 
 class LogEmailProvider implements EmailProvider {
   name = "log";
-  async send() { /* stored in outbox only */ }
+  /** Stored in the outbox only. On a developer's machine, EMAIL_PREVIEW_DIR also keeps the designed page as a file to look at. */
+  async send(m: EmailMessage) {
+    const dir = process.env.EMAIL_PREVIEW_DIR;
+    if (!dir || process.env.VERCEL) return;
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(dir, { recursive: true });
+    await writeFile(`${dir}/${Date.now()}-${m.subject.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60)}.html`, htmlOf(m));
+  }
 }
 
 const fromName = () => process.env.EMAIL_FROM_NAME || "Dr. Mohamed Maghraby";
@@ -25,7 +34,7 @@ class ResendEmailProvider implements EmailProvider {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [m.to], reply_to: replyTo, subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) }),
+      body: JSON.stringify({ from, to: [m.to], reply_to: replyTo, subject: m.subject, text: m.text, html: htmlOf(m), attachments: m.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) throw new Error(`resend ${res.status}`);
@@ -41,7 +50,7 @@ class GmailEmailProvider implements EmailProvider {
     if (!user || !pass) throw new Error("GMAIL_USER / GMAIL_APP_PASSWORD not configured");
     const nodemailer = (await import("nodemailer")).default;
     const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
-    await t.sendMail({ from: `"${fromName()}" <${user}>`, to: m.to, subject: m.subject, text: m.text, html: brandedHtml(m.subject, m.text), attachments: m.attachments });
+    await t.sendMail({ from: `"${fromName()}" <${user}>`, to: m.to, subject: m.subject, text: m.text, html: htmlOf(m), attachments: m.attachments });
   }
 }
 

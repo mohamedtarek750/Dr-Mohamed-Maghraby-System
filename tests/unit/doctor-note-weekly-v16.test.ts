@@ -143,7 +143,7 @@ describe("weekly summary", () => {
     const now = new Date();
     await setSetting("weeklyDigest", { ...dueNow(now), enabled: false });
     expect(await sendWeeklyDigest(now)).toBe(0);
-    await setSetting("weeklyDigest", { ...dueNow(now), sections: { visits: true, absent: true, money: false, progress: true, upcoming: true } });
+    await setSetting("weeklyDigest", { ...dueNow(now), sections: { visits: true, absent: true, money: false, compare: true, progress: true, upcoming: true } });
     expect(await sendWeeklyDigest(now)).toBe(1);
     const all = (await db.select().from(schema.emailOutbox)).filter((m) => m.subject.startsWith("الملخص الأسبوعي"));
     expect(all.map((m) => m.to)).toEqual([owner.user.email]);

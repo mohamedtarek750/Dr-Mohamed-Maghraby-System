@@ -92,10 +92,26 @@ const DEFAULT_SEAT_PRICES: Record<SeatKind, number> = { egypt: 3000, egyptianAbr
 /** The monthly summary e-mailed to the doctor (Owner accounts only, read at sending time). */
 /** mode: its own e-mail on the 1st, or a "last four weeks" part inside each weekly summary (no separate e-mail). */
 export type MonthlyReport = { enabled: boolean; mode: "month_start" | "with_weekly" };
-export const DIGEST_SECTIONS = ["visits", "absent", "money", "progress", "upcoming"] as const;
+export const DIGEST_SECTIONS = ["visits", "absent", "money", "compare", "progress", "upcoming"] as const;
 export type DigestSection = (typeof DIGEST_SECTIONS)[number];
 /** The weekly summary e-mail to the doctor: which weekday (0 = Sunday) and hour (0–23, Cairo time) it arrives, and what it holds. */
 export type WeeklyDigest = { enabled: boolean; day: number; hour: number; sections: Record<DigestSection, boolean> };
+/**
+ * The daily e-mail to the doctor: the hour it arrives (Cairo time), and its form — one e-mail for the whole day,
+ * one e-mail before each period (`leadHours` before it starts), or both.
+ */
+export type DailyDigest = { hour: number; wholeDay: boolean; perPeriod: boolean; leadHours: number };
+/**
+ * Numbers behind the doctor's optional alerts: after how many months without a visit a patient counts as not coming
+ * back (the follow-up list and its e-mail use the same number), and the weekly income below which he is told (0 = no limit set).
+ */
+export type MailAlerts = {
+  lapsedMonths: number; incomeFloorWeekly: number;
+  /** a period the next day with fewer confirmed patients than this is reported as almost empty */
+  quietBelow: number;
+  /** told once this many people wait for a place in one full period */
+  waitlistAtLeast: number;
+};
 
 export const DEFAULTS = {
   policy: {
@@ -131,7 +147,9 @@ export const DEFAULTS = {
   } as OnlineSeats,
   branchPlaces: {} as BranchPlaces,
   monthlyReport: { enabled: true, mode: "month_start" } as MonthlyReport,
-  weeklyDigest: { enabled: true, day: 6, hour: 8, sections: { visits: true, absent: true, money: true, progress: true, upcoming: true } } as WeeklyDigest,
+  weeklyDigest: { enabled: true, day: 6, hour: 8, sections: { visits: true, absent: true, money: true, compare: true, progress: true, upcoming: true } } as WeeklyDigest,
+  dailyDigest: { hour: 7, wholeDay: true, perPeriod: false, leadHours: 1 } as DailyDigest,
+  mailAlerts: { lapsedMonths: 3, incomeFloorWeekly: 0, quietBelow: 3, waitlistAtLeast: 3 } as MailAlerts,
   /** Question pages the clinic took off the site from the dashboard (by address). The texts live in src/content/questions. */
   questions: { hidden: [] as string[] },
   onlineRules: { urgentReleaseHours: 48, regularTiers: { egypt: true, egyptianAbroad: false, foreignAbroad: false }, urgentTiers: { egypt: true, egyptianAbroad: true, foreignAbroad: true }, sameDayUrgentFrom: "", abroadRegularOpenHours: 48, abroadSoonPriceDays: 7 } as OnlineRules,

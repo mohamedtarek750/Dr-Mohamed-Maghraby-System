@@ -31,7 +31,10 @@ export async function GET(req: Request) {
     await db.execute(sql`update email_outbox set body = '(removed after 180 days)' where created_at < now() - interval '180 days' and body <> '(removed after 180 days)'`);
     await db.execute(sql`delete from audit_log where created_at < now() - interval '2 years'`);
     // "this week's summary was sent" markers are only needed for a few days
-    await db.execute(sql`delete from settings where key like 'weekly\\_digest\\_%' and (value->>'at')::timestamptz < now() - interval '60 days'`);
+    await db.execute(sql`delete from settings where (key like 'weekly\\_digest\\_%' or key like 'weekly\\_alerts\\_%') and (value->>'at')::timestamptz < now() - interval '60 days'`);
+    // the same for "sent today", "sent for this period" and "told that this period / day is full"
+    await db.execute(sql`delete from settings where (key like 'daily\\_digest\\_%' or key like 'period\\_digest\\_%' or key like 'period\\_full\\_%' or key like 'day\\_full\\_%'
+      or key like 'day\\_end\\_%' or key like 'period\\_quiet\\_%' or key like 'transfer\\_wait\\_%' or key like 'waitlist\\_%' or key like 'abroad\\_%') and (value->>'at')::timestamptz < now() - interval '45 days'`);
   }, undefined);
   const today = cairoDate();
   const tomorrow = addDays(today, 1);
@@ -44,7 +47,8 @@ export async function GET(req: Request) {
     return rows.length;
   }, 0);
   const D = await import("@/server/services/digest");
-  const digests = await safe("digest", () => D.sendMorningDigest(today), 0);
+  // also sent by the hourly job at the hour the doctor chose; here it only catches a day that job missed
+  const digests = await safe("digest", () => D.sendDailyDigestIfDue(), 0);
   const onlineAlerts = await safe("online alert", () => D.alertUnscheduledOnline(tomorrow), 0);
   const phoneCalls = await safe("phone call alert", () => D.alertPhoneCalls(today), 0);
   // online: the place kept for Egypt opens to patients abroad near the day; tell those waiting for it
@@ -62,5 +66,9 @@ export async function GET(req: Request) {
   const monthly = await safe("monthly report", () => D.sendMonthlyReport(today), 0);
   // also sent by the hourly job at its chosen hour; here it only catches a week that job missed
   const weekly = await safe("weekly summary", () => D.sendWeeklyDigest(), 0);
-  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, monthly, weekly, reconciled, emailsRetried, filesRemoved, failed });
+  const weeklyAlerts = await safe("weekly alerts", () => D.sendWeeklyAlerts(), 0);
+  const dayEnd = await safe("end of day", () => D.sendDayEnd(), 0);
+  const quiet = await safe("quiet periods", () => D.sendQuietPeriods(), 0);
+  const transfers = await safe("waiting transfers", () => D.sendTransferWaiting(), 0);
+  return NextResponse.json({ expired, reminders, digests, onlineAlerts, phoneCalls, backups, monthly, weekly, weeklyAlerts, dayEnd, quiet, transfers, reconciled, emailsRetried, filesRemoved, failed });
 }

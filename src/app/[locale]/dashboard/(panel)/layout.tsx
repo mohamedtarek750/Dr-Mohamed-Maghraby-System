@@ -15,7 +15,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
   setRequestLocale(locale);
   const v = await requireStaff(locale);
   (await import("@/server/services/bookings")).sweepSoon(); // expired transfer holds are closed during the day too
-  const items: { href: string; label: string; icon: string; group: string; perm?: Permission[] }[] = [
+  const items: { href: string; label: string; icon: string; group: string; perm?: Permission[]; owner?: boolean }[] = [
     { group: "today", icon: "home", href: "/dashboard", label: L(locale, "الرئيسية", "Home") },
     { group: "today", icon: "stethoscope", href: "/dashboard/clinic-day", label: L(locale, "عيادة اليوم", "Clinic today"), perm: ["visits.mark_seen"] },
     { group: "today", icon: "plus", href: "/dashboard/new-booking", label: L(locale, "حجز جديد", "New booking"), perm: ["bookings.create_manual"] },
@@ -32,6 +32,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
     { group: "settings", icon: "settings", href: "/dashboard/clinic", label: L(locale, "الأسعار وإعدادات العيادة", "Prices & clinic settings"), perm: ["branches.manage", "prices.manage", "payment_methods.manage", "policies.manage", "contact.manage"] },
     { group: "settings", icon: "file", href: "/dashboard/content", label: L(locale, "نصوص الموقع", "Website text"), perm: ["content.manage"] },
     { group: "settings", icon: "video", href: "/dashboard/questions", label: L(locale, "أسئلة وإجابات", "Questions & answers"), perm: ["content.manage"] },
+    { group: "settings", icon: "mail", href: "/dashboard/emails", label: L(locale, "رسائل البريد", "E-mails"), owner: true },
     { group: "settings", icon: "shield", href: "/dashboard/users", label: L(locale, "الموظفون والصلاحيات", "Staff & permissions"), perm: ["users.view", "users.manage", "roles.manage"] },
     { group: "more", icon: "history", href: "/dashboard/audit", label: L(locale, "سجل العمليات", "Activity log"), perm: ["audit.view"] },
     { group: "more", icon: "mail", href: "/dashboard/outbox", label: L(locale, "الرسائل المرسلة", "Sent emails"), perm: ["email_outbox.view"] },
@@ -42,7 +43,7 @@ export default async function PanelLayout({ children, params }: { children: Reac
   const isOwner = ALL_PERMISSIONS.every((p) => v.perms.has(p));
   const hiddenForOwner = ["/dashboard/new-booking", "/dashboard/transfers", "/dashboard/calls", "/dashboard/refunds", "/dashboard/audit", "/dashboard/outbox"];
   if (isOwner) for (const i of items) if (hiddenForOwner.includes(i.href)) i.group = "more";
-  const visible = items.filter((i) => !i.perm || i.perm.some((p) => v.perms.has(p)));
+  const visible = items.filter((i) => (i.owner ? isOwner : !i.perm || i.perm.some((p) => v.perms.has(p)))).map(({ owner: _owner, ...i }) => i);
   return (
     <div className="min-h-dvh bg-paper">
       <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />

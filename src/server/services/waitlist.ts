@@ -17,6 +17,7 @@ export async function joinWaitlist(sessionId: string, emailRaw: string, userId: 
   if (s.status !== "open" || s.startsAt <= new Date()) fail("period_closed");
   await db.insert(schema.waitlist).values({ sessionId, email, userId, residenceCountry: who?.residence ?? null, nationality: who?.nationality ?? null })
     .onConflictDoUpdate({ target: [schema.waitlist.sessionId, schema.waitlist.email], set: { notifiedAt: null, residenceCountry: who?.residence ?? null, nationality: who?.nationality ?? null } });
+  await (await import("./owner-alerts")).alertWaitlist(sessionId);
 }
 
 /** Called whenever a seat may have been freed: emails everyone waiting for that period once. */

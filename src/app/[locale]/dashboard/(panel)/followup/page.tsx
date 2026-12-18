@@ -13,6 +13,7 @@ export default async function FollowUp({ params, searchParams }: { params: Promi
   const tab = (await searchParams).tab === "lapsed" ? "lapsed" : "once";
   const lists = await followUpLists();
   const rows = tab === "once" ? lists.once : lists.lapsed;
+  const m = lists.months, monthsAr = m === 1 ? "شهر" : m === 2 ? "شهرين" : m <= 10 ? `${m} أشهر` : `${m} شهرًا`;
   const contact = v.perms.has("patients.view_contact");
   const msg = L(locale, "السلام عليكم، نطمئن عليك من عيادة د. محمد مغربي. هل تحب نحجز لك موعد متابعة؟", "Hello from Dr. Mohamed Maghraby's clinic. Would you like to book a follow-up?");
   return (
@@ -23,7 +24,7 @@ export default async function FollowUp({ params, searchParams }: { params: Promi
       </div>
       <div className="grid grid-cols-2 gap-1 rounded-2xl bg-white p-1 ring-1 ring-line">
         <Link href="/dashboard/followup?tab=once" className={`btn btn-sm ${tab === "once" ? "bg-crimson text-white" : "btn-ghost"}`}>{L(locale, `جاء مرة واحدة فقط (${lists.once.length})`, `Came once only (${lists.once.length})`)}</Link>
-        <Link href="/dashboard/followup?tab=lapsed" className={`btn btn-sm ${tab === "lapsed" ? "bg-crimson text-white" : "btn-ghost"}`}>{L(locale, `آخر زيارة من أكثر من 3 شهور (${lists.lapsed.length})`, `Last visit 3+ months ago (${lists.lapsed.length})`)}</Link>
+        <Link href="/dashboard/followup?tab=lapsed" className={`btn btn-sm ${tab === "lapsed" ? "bg-crimson text-white" : "btn-ghost"}`}>{L(locale, `آخر زيارة من أكثر من ${monthsAr} (${lists.lapsed.length})`, `Last visit ${lists.months}+ month${lists.months === 1 ? "" : "s"} ago (${lists.lapsed.length})`)}</Link>
       </div>
       <ul className="space-y-2">
         {rows.map((r) => (
