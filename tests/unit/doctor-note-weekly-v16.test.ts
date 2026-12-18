@@ -91,6 +91,8 @@ describe("weekly summary", () => {
 
   it("goes once a week at the chosen hour, never before it, and at most a day and a half late", async () => {
     const owner = await staffActor("owner");
+    const { user, patient } = await makePatient();
+    await visit(patient.id, user.id, -48, { seenAt: new Date() });
     const now = new Date();
     const cfg = dueNow(now);
     await setSetting("weeklyDigest", cfg);
@@ -105,6 +107,26 @@ describe("weekly summary", () => {
     await db.delete(schema.settings).where(eq(schema.settings.key, `weekly_digest_${due.date}`));
     expect(await sendWeeklyDigest(new Date(due.at.getTime() + 40 * 3600_000))).toBe(0);
     expect(await sendWeeklyDigest(new Date(due.at.getTime() + 20 * 3600_000))).toBe(1);
+  });
+
+  it("says nothing about a week with nothing in it, and changing the chosen day never sends a second summary", async () => {
+    await staffActor("owner");
+    const now = new Date();
+    await setSetting("weeklyDigest", dueNow(now));
+    expect(await sendWeeklyDigest(now)).toBe(0); // the clinic was closed: nothing happened and nothing is booked
+    expect((await db.select().from(schema.emailOutbox)).filter((m) => m.subject.startsWith("الملخص الأسبوعي"))).toHaveLength(0);
+    await db.delete(schema.settings).where(eq(schema.settings.key, `weekly_digest_${cairoDate(now)}`));
+    const { user, patient } = await makePatient();
+    await visit(patient.id, user.id, -48, { seenAt: new Date() });
+    await visit(patient.id, user.id, 24 * 9); // booked for the week after next
+    expect(await sendWeeklyDigest(now)).toBe(1);
+    // the doctor moves the summary to the next weekday: its hour comes a day later and stays silent
+    const next = new Date(now.getTime() + 24 * 3600_000);
+    await setSetting("weeklyDigest", dueNow(next));
+    expect(await sendWeeklyDigest(next)).toBe(0);
+    expect(await sendWeeklyDigest(new Date(next.getTime() + 3600_000))).toBe(0);
+    // from the week after, it goes on the new day as usual
+    expect(await sendWeeklyDigest(new Date(next.getTime() + 7 * 86_400_000))).toBe(1);
   });
 
   it("can be switched off for the clinic or by each owner, and holds only the parts chosen", async () => {
@@ -160,6 +182,18 @@ describe("weekly summary", () => {
     await setSetting("weeklyDigest", dueNow(now));
     await setSetting("monthlyReport", { enabled: true, mode: "month_start" });
     expect(await sendMonthlyReport("2027-02-01")).toBe(1);
+  });
+});
+
+describe("monthly report inside the weekly summary", () => {
+  it("someone who switched the weekly summary off for themselves still gets the report on the 1st", async () => {
+    await staffActor("owner");
+    const quiet = await staffActor("owner");
+    await db.update(schema.users).set({ emailPrefs: { weekly_digest: false } }).where(eq(schema.users.id, quiet.id));
+    await setSetting("monthlyReport", { enabled: true, mode: "with_weekly" });
+    expect(await sendMonthlyReport("2027-03-01")).toBe(1);
+    const mails = (await db.select().from(schema.emailOutbox)).filter((m) => m.subject.startsWith("التقرير الشهري"));
+    expect(mails.map((m) => m.to)).toEqual([quiet.user.email]);
   });
 });
 

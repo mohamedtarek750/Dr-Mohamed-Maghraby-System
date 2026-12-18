@@ -10,7 +10,7 @@ import { siteChanged } from "../lib/site-cache";
 import { env } from "../lib/env";
 import { ALL_PERMISSIONS, FOLLOWS, type Permission } from "../lib/permissions";
 import { affectedBookings, futureSessionsOfTemplate, ensureSessions, forgetSessionsMemo, lockSessions, takenSeats } from "./schedule";
-import { cairoDate, cairoToUtc, addDays } from "../lib/time";
+import { cairoDate, cairoToUtc, addDays, fmtDate } from "../lib/time";
 import { getSetting, setSetting, type SettingKey, DEFAULTS } from "./settings";
 import { notifyBooking } from "./notify";
 
@@ -275,7 +275,7 @@ export async function notifyStaffScheduleMove(bookingIds: string[], from: string
   const rows = await db.select({ code: schema.bookings.code, name: schema.patientProfiles.fullName, phone: schema.patientProfiles.phone, date: schema.sessions.date })
     .from(schema.bookings).innerJoin(schema.patientProfiles, eq(schema.patientProfiles.id, schema.bookings.patientId))
     .innerJoin(schema.sessions, eq(schema.sessions.id, schema.bookings.sessionId)).where(inArray(schema.bookings.id, bookingIds));
-  const lines = [`تم تغيير موعد فترة من ${from} إلى ${to}، ونُقل ${rows.length} مريض تلقائيًا:`, "", ...rows.map((r) => `- ${r.date} · ${r.name} · ${r.phone} · ${r.code}`), "", "وصل لكل مريض بريد بالموعد الجديد. يُفضّل التواصل معهم على واتساب للتأكيد.", `${env.appUrl()}/dashboard/calls`];
+  const lines = [`تم تغيير موعد فترة من ${from} إلى ${to}، ونُقل ${rows.length} مريض تلقائيًا:`, "", ...rows.map((r) => `- ${fmtDate(r.date, "ar")} · ${r.name} · ${r.phone} · ${r.code}`), "", "وصل لكل مريض بريد بالموعد الجديد. يُفضّل التواصل معهم على واتساب للتأكيد.", `${env.appUrl()}/dashboard/calls`];
   const { staffRecipients } = await import("../auth/core");
   for (const email of await staffRecipients("schedule_move")) await sendEmail({ to: email, subject: `تنبيه: تغيير موعد ${rows.length} مريض`, text: lines.join("\n") });
 }

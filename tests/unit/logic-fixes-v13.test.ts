@@ -16,6 +16,8 @@ import { changePeriodForDay, mergePeriods, previewRestCycle, saveRestCycle } fro
 const booking = async (id: string) => (await db.select().from(schema.bookings).where(eq(schema.bookings.id, id)))[0];
 const actorOf = (a: { id: string; perms: Set<string> }) => ({ id: a.id, isPatient: false, perms: a.perms });
 const restSat = () => addDays(weekStart(cairoDate()), 7); // next week is the rest week in these tests
+/** A working period in the week after the rest week (a fixed number of hours ahead lands inside the rest week on some weekdays). */
+const afterRestWeek = () => makeSession("mohandessin", (cairoToUtc(addDays(restSat(), 8), "13:00").getTime() - Date.now()) / 3600_000);
 const spec = () => ({ enabled: true, workingWeeks: 3, restWeeks: 1, anchor: restSat() });
 
 /** A usual (weekly) period on a given date, as if generated from the weekly schedule. */
@@ -45,7 +47,7 @@ describe("1. a one-day time change or a merge of usual periods does not open a r
     expect((await previewRestCycle(spec())).affected.map((x: { id: string }) => x.id)).toEqual([b.id]);
     await expect(saveRestCycle(owner, spec())).rejects.toThrow("affected_bookings");
     // once it is moved away the cycle saves, and the changed period takes no new booking
-    await rescheduleBooking(actorOf(owner), b.id, { sessionId: (await makeSession("mohandessin", 30)).id, visitType: "regular", scheduleChange: true });
+    await rescheduleBooking(actorOf(owner), b.id, { sessionId: (await afterRestWeek()).id, visitType: "regular", scheduleChange: true });
     await saveRestCycle(owner, spec());
     expect(await closedForRest(db, changed)).toBe(true);
     const q = await makePatient();

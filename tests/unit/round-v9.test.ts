@@ -84,10 +84,20 @@ describe("owner decisions and staff safety", () => {
 describe("monthly report", () => {
   it("goes to the doctor once, on the first of the month", async () => {
     await staffActor("owner");
-    expect(await sendMonthlyReport("2026-12-02")).toBe(0);
+    expect(await sendMonthlyReport("2026-12-09")).toBe(0);
     expect(await sendMonthlyReport("2027-01-01")).toBe(1);
     expect(await sendMonthlyReport("2027-01-01")).toBe(0);
+    expect(await sendMonthlyReport("2027-01-02")).toBe(0); // the days after the 1st never repeat it
     const mails = await db.select().from(schema.emailOutbox);
-    expect(mails.filter((m) => m.subject.includes("2026-12")).length).toBe(1);
+    expect(mails.filter((m) => m.subject === "التقرير الشهري — ديسمبر 2026").length).toBe(1);
+  });
+  it("still arrives when the job did not run on the 1st, within the four days after it", async () => {
+    await staffActor("owner");
+    expect(await sendMonthlyReport("2027-02-03")).toBe(1);
+    expect(await sendMonthlyReport("2027-02-04")).toBe(0);
+    expect(await sendMonthlyReport("2027-03-06")).toBe(0); // too late: the month has moved on
+    const mails = await db.select().from(schema.emailOutbox);
+    expect(mails.map((m) => m.subject)).toEqual(["التقرير الشهري — يناير 2027"]);
+    expect(mails[0].body).toContain("تقرير شهر يناير 2027");
   });
 });
