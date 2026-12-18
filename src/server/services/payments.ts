@@ -8,6 +8,7 @@ import { takenSeats } from "./schedule";
 import { getSetting } from "./settings";
 import { notifyBooking, notifyStaff } from "./notify";
 import { audit, rateLimit } from "../lib/audit";
+import { siteCached } from "../lib/site-cache";
 
 export type Method = typeof schema.paymentMethods.$inferSelect;
 
@@ -31,6 +32,9 @@ export async function availableMethods(opts: { online: boolean; atCheckout?: boo
     return true;
   });
 }
+
+/** The methods listed on the public "payment methods" page, from the shared copy (never used at checkout). */
+export const listedMethods = siteCached("methods", () => availableMethods({ online: true }));
 
 /** Start a gateway payment for a booking hold, a reschedule difference, or the rest of a confirmed booking's price
  *  (e.g. after the team moved it to a dearer period). Amount always computed on the server. */

@@ -6,7 +6,7 @@ import { Link } from "@/i18n/navigation";
 import { requireStaff } from "@/server/web/current";
 import { bookingDetail } from "@/server/services/views";
 import { displayStatus, holdActive, noShowCount, bookingMoney, isFollowUpVisit } from "@/server/services/bookings";
-import { getClinic } from "@/server/services/clinic";
+import { getClinicFresh as getClinic } from "@/server/services/clinic";
 import { fmtDate, fmtDateTime, fmtTime12 } from "@/server/lib/time";
 import { STATUS, CALL_STATUS, methodName } from "@/lib/status";
 import { Section, ActionButton } from "@/components/dash/kit";

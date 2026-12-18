@@ -555,6 +555,7 @@ export async function saveOnlineCutoffAction(time: string) {
     const { getSetting } = await import("@/server/services/settings");
     const cur = await getSetting("onlineRules");
     await db.insert(schema.settings).values({ key: "onlineRules", value: { ...cur, sameDayUrgentFrom: t } }).onConflictDoUpdate({ target: schema.settings.key, set: { value: { ...cur, sameDayUrgentFrom: t } } });
+    await (await import("@/server/lib/site-cache")).siteChanged();
     await audit(a.id, "settings.online_cutoff", "setting", null, { time: t });
   });
 }

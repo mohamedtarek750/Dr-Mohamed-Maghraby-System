@@ -1,5 +1,5 @@
 import { setRequestLocale } from "next-intl/server";
-import { getClinic } from "@/server/services/clinic";
+import { getClinicFresh as getClinic } from "@/server/services/clinic";
 export default async function AuthLayout({ children, params }: { children: React.ReactNode; params: Promise<{ locale: string }> }) {
   const { locale } = await params; setRequestLocale(locale);
   const c = await getClinic();

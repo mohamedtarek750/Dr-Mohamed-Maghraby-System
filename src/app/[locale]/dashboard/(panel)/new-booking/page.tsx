@@ -1,6 +1,6 @@
 import { setRequestLocale } from "next-intl/server";
 import { requireStaff } from "@/server/web/current";
-import { getClinic } from "@/server/services/clinic";
+import { getClinicFresh as getClinic } from "@/server/services/clinic";
 import { ManualBooking } from "@/components/dash/manual-booking";
 import { L } from "@/lib/l";
 

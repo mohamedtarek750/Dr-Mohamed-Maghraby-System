@@ -159,7 +159,7 @@ export async function createPatientHold(input: {
   residenceCountry?: string | null; nationality?: string | null; passportDocId?: string | null;
 }) {
   await rateLimit(`hold:${input.accountId}`, 10, 3600);
-  if (input.ip) await rateLimit(`hold-ip:${input.ip}`, 30, 3600);
+  if (input.ip) await rateLimit(`hold-ip:${input.ip}`, 120, 3600); // many patients share one mobile-network address; each account keeps its own limit above
   const policy = await getSetting("policy");
   const contact = await getSetting("contact");
   const [user] = await db.select().from(schema.users).where(eq(schema.users.id, input.accountId));

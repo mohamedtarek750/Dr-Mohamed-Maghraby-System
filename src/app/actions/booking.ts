@@ -5,7 +5,6 @@ import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { act, clientIp, currentViewer } from "@/server/web/current";
 import { fail } from "@/server/lib/errors";
 import { db, schema } from "@/server/db";
-import { branchAvailability } from "@/server/services/schedule";
 import { createProfile, myProfiles, removeProfile, updateProfile } from "@/server/services/patients";
 /** Only these fields ever reach the patient's browser (never staff notes or internal flags). */
 const safeProfile = (p: { id: string; fullName: string; age: number | null; phone: string; gender: string | null; fileNo?: number }) =>
@@ -24,9 +23,9 @@ async function patient() {
 export async function availabilityAction(branchId: string, who?: { residence: string; nationality: string }) {
   const cc = z.string().regex(/^[A-Z]{2}$/);
   return act(async () => {
-    await (await import("@/server/lib/audit")).rateLimit(`avail:${await clientIp()}`, 120, 60); // the page computes every place on each look
+    (await import("@/server/web/availability")).countLook(await clientIp());
     (await import("@/server/services/bookings")).sweepSoon(); // a freed place shows up (and the waiting list hears) without waiting for the morning job
-    return branchAvailability(z.string().uuid().parse(branchId), new Date(), who ? { residence: cc.parse(who.residence), nationality: cc.parse(who.nationality) } : undefined);
+    return (await import("@/server/web/availability")).sharedAvailability(z.string().uuid().parse(branchId), who ? { residence: cc.parse(who.residence), nationality: cc.parse(who.nationality) } : undefined);
   });
 }
 

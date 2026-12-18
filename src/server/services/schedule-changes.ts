@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { siteChanged } from "../lib/site-cache";
 import { db, schema, type DbOrTx } from "../db";
 import { fail } from "../lib/errors";
 import { audit } from "../lib/audit";
@@ -99,6 +100,7 @@ async function applyCycle(a: Actor, before: RestCycle, next: RestCycle, action: 
   const p = await getSetting("policy"); const today = cairoDate();
   // the new rest days lose their (unbooked) periods now; days that are no longer rest get theirs back
   forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays));
+  await siteChanged();
   return { next: nextRestWeeks(next, today, 6) };
 }
 
@@ -291,6 +293,7 @@ export async function updateTemplate(a: Actor, id: string, input: TemplateInput,
   if (moved.length) await (await import("./admin")).notifyStaffScheduleMove(moved.map((m) => m.bookingId), `${t!.startTime}–${t!.endTime}`, `${input.startTime}–${input.endTime}`);
   const p = await getSetting("policy");
   forgetSessionsMemo(); await ensureSessions(today, addDays(today, p.bookingWindowDays), [t!.branchId]);
+  await siteChanged();
   if (!timeChanged && input.active && (input.capacityRegular > t!.capacityRegular || input.capacityUrgent > t!.capacityUrgent)) {
     const { notifyWaitlist } = await import("./waitlist");
     for (const s of future) await notifyWaitlist(s.id); // more places in every upcoming period of this template
@@ -468,6 +471,7 @@ export async function mergePeriods(a: Actor, input: MergeInput, opts: { single?:
   }
   if (moved.length) await (await import("./admin")).notifyStaffScheduleMove(moved.map((m) => m.bookingId), label(sources), `${input.startTime}–${input.endTime}`);
   forgetSessionsMemo(); await ensureSessions(input.date, input.date, [input.branchId]);
+  await siteChanged();
   if (input.capacityRegular > bookedR || input.capacityUrgent > bookedU) await (await import("./waitlist")).notifyWaitlist(targetId);
   return { sessionId: targetId, moved: moved.length };
 }
